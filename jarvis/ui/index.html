@@ -49,8 +49,9 @@
   @media (prefers-reduced-motion: reduce) {
     .soft, .soft.out, #said .w { filter: none; transform: none; transition: opacity .4s ease; }
   }
-  /* kiosk: solo Jarvis e i timer, nient'altro sullo schermo */
-  .kiosk .bar, .kiosk .mark, .kiosk .captions { display: none; }
+  /* kiosk: solo Jarvis, i timer e sotto quello che dice */
+  .kiosk .bar, .kiosk .mark, .kiosk #heard { display: none; }
+  .kiosk .captions { bottom: max(36px, env(safe-area-inset-bottom)); }
   .kiosk canvas { cursor: none; }
   .kiosk #aura { background: radial-gradient(ellipse 75% 60% at 50% 50%, currentColor, transparent 70%); }
   .kiosk #timers { top: max(18px, env(safe-area-inset-top)); left: auto; right: 22px; justify-items: end; }
@@ -107,7 +108,7 @@
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const DEMO = params.has('demo');
-  const KIOSK = params.has('kiosk');  // tablet a parete: solo Jarvis e i timer, niente scritte né barra
+  const KIOSK = params.has('kiosk');  // tablet a parete: solo Jarvis, i timer e il testo della risposta, niente barra
   if (KIOSK) { document.body.classList.add('kiosk'); navigator.wakeLock?.request('screen').catch(() => {}); }
   const ROOM = params.get('room') || '';
   const CLIENT = Math.random().toString(36).slice(2);
@@ -312,7 +313,7 @@
   let W = 0, H = 0, M = 0, cx = 0, cy = 0;
   function resize() {
     const d = Math.min(devicePixelRatio || 1, 2);
-    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.5 : 0.44);  // in kiosk non c'è nulla sotto: Jarvis sta al centro
+    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.46 : 0.44);  // in kiosk sotto c'è solo il testo della risposta: Jarvis sta quasi al centro
     cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
   }
   addEventListener('resize', resize); resize();
