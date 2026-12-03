@@ -42,7 +42,11 @@
   @media (prefers-reduced-motion: reduce) {
     .soft, .soft.out, #said .w { filter: none; transform: none; transition: opacity .4s ease; }
   }
-  .kiosk .bar { display: none; }
+  /* kiosk: solo Jarvis e i timer, nient'altro sullo schermo */
+  .kiosk .bar, .kiosk .mark, .kiosk .captions { display: none; }
+  .kiosk canvas { cursor: none; }
+  .kiosk #aura { background: radial-gradient(ellipse 75% 60% at 50% 50%, currentColor, transparent 70%); }
+  .kiosk #timers { top: max(18px, env(safe-area-inset-top)); left: auto; right: 22px; justify-items: end; }
   .bar { position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 8px; align-items: center; width: min(520px, calc(100vw - 32px)); opacity: .5; transition: opacity .3s; }
   .bar:hover, .bar:focus-within { opacity: 1; }
@@ -93,7 +97,7 @@
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const DEMO = params.has('demo');
-  const KIOSK = params.has('kiosk');  // tablet a parete: solo display, niente barra
+  const KIOSK = params.has('kiosk');  // tablet a parete: solo Jarvis e i timer, niente scritte né barra
   if (KIOSK) { document.body.classList.add('kiosk'); navigator.wakeLock?.request('screen').catch(() => {}); }
   const ROOM = params.get('room') || '';
   const CLIENT = Math.random().toString(36).slice(2);
@@ -297,7 +301,7 @@
   let W = 0, H = 0, M = 0, cx = 0, cy = 0;
   function resize() {
     const d = Math.min(devicePixelRatio || 1, 2);
-    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * 0.44;
+    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.5 : 0.44);  // in kiosk non c'è nulla sotto: Jarvis sta al centro
     cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
   }
   addEventListener('resize', resize); resize();
