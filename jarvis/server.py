@@ -357,6 +357,7 @@ _APP_FILES = {
     "icon-192.png": "image/png",
     "icon-512.png": "image/png",
     "apple-touch-icon.png": "image/png",
+    "cast-keepalive.js": "text/javascript",  # tiene sveglio il Nest Hub quando la pagina è castata
 }
 
 

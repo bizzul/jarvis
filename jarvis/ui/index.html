@@ -946,25 +946,37 @@
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
     catch (err) { rec = null; return micError(err); }
     if (pending.cancelled) { stream.getTracks().forEach((t) => t.stop()); rec = null; return; }
-    const mr = new MediaRecorder(stream), chunks = [];
-    const ear = audio().createAnalyser(); ear.fftSize = 2048;  // ~40 ms: abbastanza per sentire se la voce ha un'intonazione
-    const src = actx.createMediaStreamSource(stream); src.connect(ear);  // non va alle casse
-    const buf = new Uint8Array(ear.fftSize), t0 = performance.now();
-    let spoke = 0, quietSince = 0, floor = 0.02, frames = 0, sung = 0;
+    const chunks = [];
+    let mr;
+    try { mr = new MediaRecorder(stream); }
+    catch (err) { stream.getTracks().forEach((t) => t.stop()); rec = null; return micError(err); }
+    // L'orecchio misura il volume per capire quando hai finito. Firefox (e Zen) non collega il microfono
+    // a un contesto audio con un'altra frequenza di campionamento: si prova con un contesto a parte,
+    // e se non va nemmeno quello si registra lo stesso, senza orecchio.
+    let ear = null, src = null, earCtx = null;
+    const wire = (ctx) => { const a = ctx.createAnalyser(); a.fftSize = 2048; const s = ctx.createMediaStreamSource(stream); s.connect(a); ear = a; src = s; };  // ~40 ms: abbastanza per sentire l'intonazione; non va alle casse
+    try { wire(audio()); }
+    catch {
+      try { const rate = stream.getAudioTracks()[0]?.getSettings?.().sampleRate; earCtx = new (window.AudioContext || window.webkitAudioContext)(rate ? { sampleRate: rate } : undefined); wire(earCtx); }
+      catch { earCtx?.close(); earCtx = ear = src = null; }
+    }
+    const buf = new Uint8Array(2048), t0 = performance.now();
+    let spoke = ear ? 0 : t0, quietSince = 0, floor = 0.02, frames = 0, sung = 0;
     setState('listening'); setText($('heard'), ''); sayNote('');
     const timer = setInterval(() => {
+      if (!ear) { mic = 0.08; if (performance.now() - t0 > 12000) mr.stop(); return; }  // senza orecchio: si chiude toccando di nuovo, o dopo 12 secondi
       ear.getByteTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += (v - 128) ** 2;
       const rms = Math.sqrt(sum / buf.length) / 128, now = performance.now(); mic = rms;
       if (!spoke) floor = Math.min(0.06, floor * 0.9 + rms * 0.1);  // rumore di fondo
-      if (rms > Math.max(0.025, floor * 2.5)) { spoke = spoke || now; quietSince = 0; frames++; if (voiced(buf, actx.sampleRate)) sung++; }
+      if (rms > Math.max(0.025, floor * 2.5)) { spoke = spoke || now; quietSince = 0; frames++; if (voiced(buf, ear.context.sampleRate)) sung++; }
       else if (spoke && !quietSince) quietSince = now;
       const done = spoke ? (quietSince && now - quietSince > 1100) || now - t0 > 45000 : now - t0 > 7000;
       if (done) mr.stop();
     }, 60);
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     mr.onstop = async () => {
-      clearInterval(timer); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); rec = null;
+      clearInterval(timer); src?.disconnect(); earCtx?.close(); stream.getTracks().forEach((t) => t.stop()); rec = null;
       if (!spoke) { if (state === 'listening') setState('idle'); return; }
       setState('thinking');
       try {
@@ -982,6 +994,7 @@
     if (rec) return rec.stop();
     speechSynthesis?.cancel(); stopAudio(); audio();
     if (serverVoice && canRecord) return record();
+    if (!window.isSecureContext) return sayNote('Su questo indirizzo il browser non concede il microfono: serve l\'indirizzo https di Jarvis.');
     if (!SR) return $('text').focus();
     rec = new SR(); rec.lang = 'it-IT'; rec.interimResults = true;
     let final = '';
@@ -1031,5 +1044,6 @@
   window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; } };
 })();
 </script>
+<script src="/cast-keepalive.js" defer></script>
 </body>
 </html>
