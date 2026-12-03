@@ -11,6 +11,7 @@ from .config import Settings
 from .ha import HomeAssistant
 from .mail import Mail
 from .mcp_client import McpHub
+from .paperclip import Paperclip
 from .memory import Memory
 
 log = logging.getLogger("jarvis.tools")
@@ -118,9 +119,36 @@ MAIL_READ = _tool(
 )
 MAIL_TOOLS = [MAIL_LIST, MAIL_READ]
 
+PAPERCLIP_TOOLS = [
+    _tool(
+        "paperclip_status",
+        "Stato dell'azienda di agenti di Omar su Paperclip: agenti e loro stato, approvazioni in attesa, "
+        "cruscotto (attività, costi). Usalo per 'come vanno gli agenti', 'fammi un rapporto'.",
+        {},
+        [],
+    ),
+    _tool(
+        "paperclip_ask",
+        "Passa una richiesta o una domanda a un agente di Paperclip (di base il CEO): crea un compito e lo "
+        "sveglia. La risposta NON arriva subito: arriva dopo qualche minuto e viene detta dallo speaker. "
+        "Riporta la richiesta di Omar con parole sue, completa, senza aggiungere nulla.",
+        {
+            "message": {"type": "string", "description": "La richiesta, completa e autosufficiente."},
+            "agent": {"type": "string", "description": "Nome o ruolo dell'agente. Vuoto = CEO."},
+        },
+        ["message"],
+    ),
+    _tool(
+        "paperclip_replies",
+        "Le ultime richieste passate agli agenti di Paperclip e le risposte ricevute.",
+        {},
+        [],
+    ),
+]
+
 CONVERSATION_TOOLS = [HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, SPEAK)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, SPEAK)}
 
 
 class ToolBox:
@@ -128,6 +156,7 @@ class ToolBox:
         self.s, self.ha, self.memory = settings, ha, memory
         self.mail = Mail(settings)
         self.mcp = McpHub(settings.data_dir)
+        self.paperclip = Paperclip(settings)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
@@ -151,6 +180,15 @@ class ToolBox:
         except Exception as err:  # noqa: BLE001 - l'errore torna al modello
             log.warning("tool %s fallito: %s", name, err)
             return f"errore: {err}", True
+
+    async def _paperclip_status(self) -> str:
+        return await self.paperclip.status()
+
+    async def _paperclip_ask(self, message: str, agent: str = "") -> str:
+        return await self.paperclip.ask(message, agent)
+
+    async def _paperclip_replies(self) -> str:
+        return self.paperclip.replies()
 
     async def _mail_list(self, query: str = "", unread_only: bool = True, limit: int = 10) -> str:
         return await asyncio.to_thread(self.mail.list, query, unread_only, limit)

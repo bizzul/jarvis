@@ -1,0 +1,12 @@
+[Unit]
+Description=Tunnel SSH da Jarvis a Paperclip sul Mac mini
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -i /root/.ssh/paperclip_tunnel -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:3100:127.0.0.1:3100 obmd@192.168.2.243
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

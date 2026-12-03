@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     mail_user: str = ""
     mail_password: str = ""
 
+    # Paperclip (azienda di agenti sul Mac mini), raggiunto dal tunnel jarvis-paperclip-tunnel.
+    # La chiave è una "board API key" creata in Paperclip. Vuota = Paperclip spento.
+    paperclip_url: str = "http://127.0.0.1:3100"
+    paperclip_key: str = ""
+    paperclip_company: str = ""  # vuoto = la prima azienda visibile
+
     speaker_audio_tags: bool = False
     follow_up: bool = True  # dopo ogni risposta lo speaker resta in ascolto qualche secondo, senza parola di attivazione  # true solo se il TTS della pipeline HA capisce le indicazioni
 

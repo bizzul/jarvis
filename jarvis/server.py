@@ -51,11 +51,21 @@ async def lifespan(_: FastAPI):
     await voice.start()
     await ha.start()
     await tools.mcp.start()
+
+    async def paperclip_reply(text: str) -> bool:  # la risposta di un agente: detta appena si può
+        if bg._may_speak(priority=True) or not tools.on_speak:
+            return False
+        await tools.on_speak(text, False)
+        return True
+
+    tools.paperclip.on_reply = paperclip_reply
+    await tools.paperclip.start()
     bg.start()
     ui_bridge.start()
     state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, mcp=tools.mcp)
     yield
     ui_bridge.stop()
+    await tools.paperclip.stop()
     bg.stop()
     await voice.stop()
     await ha.stop()
