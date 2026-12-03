@@ -49,6 +49,7 @@ async def lifespan(_: FastAPI):
     ui_bridge.on_expire = timer_done
     await voice.start()
     await ha.start()
+    await tools.mcp.start()
     bg.start()
     ui_bridge.start()
     state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge)

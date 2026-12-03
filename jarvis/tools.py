@@ -10,6 +10,7 @@ import jsonschema
 from .config import Settings
 from .ha import HomeAssistant
 from .mail import Mail
+from .mcp_client import McpHub
 from .memory import Memory
 
 log = logging.getLogger("jarvis.tools")
@@ -126,11 +127,18 @@ class ToolBox:
     def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory) -> None:
         self.s, self.ha, self.memory = settings, ha, memory
         self.mail = Mail(settings)
+        self.mcp = McpHub(settings.data_dir)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
     async def run(self, name: str, args: object) -> tuple[str, bool]:
         """Esegue uno strumento. Ritorna (risultato, is_error)."""
+        if self.mcp.has(name):
+            try:
+                return await self.mcp.call(name, args if isinstance(args, dict) else {})
+            except Exception as err:  # noqa: BLE001 - l'errore torna al modello
+                log.warning("strumento MCP %s fallito: %r", name, err)
+                return f"errore: {err or type(err).__name__}", True
         schema = _SCHEMAS.get(name)
         if schema is None:
             return f"strumento sconosciuto: {name}", True

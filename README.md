@@ -31,6 +31,17 @@ cancellare né segnare come letto.
    `client_secret*.json` in `~/Downloads`) e scrive `data/google.json`.
 3. Copia `data/google.json` nella cartella `data/` del server e riavvia il servizio.
 
+## Server MCP
+
+Gli strumenti di server MCP remoti diventano strumenti di Jarvis. Ogni server è un file
+`data/mcp/<nome>.json`, creato da (su un computer con browser, se il server chiede l'accesso):
+
+    python -m jarvis.mcp_client add <nome> <url>            # libero, oppure OAuth nel browser
+    python -m jarvis.mcp_client add <nome> <url> --bearer   # chiede un token
+    python -m jarvis.mcp_client add <nome> <url> --basic    # chiede utente e token API
+
+`--only a,b,c` tiene solo alcuni strumenti. Poi copia il file in `data/mcp/` sul server e riavvia.
+
 ## Deploy
 
 Il server gira in un container su Proxmox (`/opt/jarvis`, servizio systemd `jarvis`).
