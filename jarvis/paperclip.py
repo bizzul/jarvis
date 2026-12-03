@@ -105,18 +105,27 @@ class Paperclip:
         )
         lines = []
         if isinstance(agents, list):
-            lines.append("Agenti:")
+            by: dict[str, int] = {}
             for a in agents:
-                role = a.get("title") or a.get("role") or ""
-                extra = [f"stato {a['status']}"] if a.get("status") else []
-                if a.get("lastHeartbeatAt"):
-                    extra.append(f"ultimo giro {str(a['lastHeartbeatAt'])[:16]}")
-                lines.append(f"- {a.get('name', '?')}" + (f" ({role})" if role else "") + (": " + ", ".join(extra) if extra else ""))
+                by[a.get("status") or "?"] = by.get(a.get("status") or "?", 0) + 1
+            lines.append(f"Agenti: {len(agents)} (" + ", ".join(f"{n} {k}" for k, n in by.items()) + ")")
+            for a in agents:
+                last = f", ultimo giro {str(a['lastHeartbeatAt'])[:10]}" if a.get("lastHeartbeatAt") else ""
+                why = f", motivo pausa: {a['pauseReason']}" if a.get("pauseReason") else ""
+                err = f", errore: {a['errorReason']}" if a.get("errorReason") else ""
+                lines.append(f"- {a.get('name', '?')} ({a.get('title') or a.get('role') or ''}): {a.get('status', '?')}{last}{why}{err}")
+        if isinstance(dashboard, dict) and dashboard:
+            t, c = dashboard.get("tasks") or {}, dashboard.get("costs") or {}
+            if t:
+                lines.append(f"Compiti: {t.get('open', 0)} aperti, {t.get('inProgress', 0)} in corso, {t.get('blocked', 0)} bloccati, {t.get('done', 0)} fatti")
+            if c:
+                lines.append(f"Spesa del mese: {c.get('monthSpendCents', 0) / 100:.2f} su budget {c.get('monthBudgetCents', 0) / 100:.2f}")
+            runs = [r for r in dashboard.get("runActivity") or [] if isinstance(r, dict)][-7:]
+            if runs:
+                lines.append(f"Giri negli ultimi 7 giorni: {sum(r.get('total', 0) for r in runs)}, falliti {sum(r.get('failed', 0) for r in runs)}")
         if isinstance(approvals, (list, dict)):
             waiting = [x for x in _rows(approvals) if x.get("status") in ("pending", "revision_requested")]
             lines.append(f"Approvazioni in attesa: {len(waiting)}" + "".join(f"\n- {x.get('type', '?')}" for x in waiting[:5]))
-        if isinstance(dashboard, dict) and dashboard:
-            lines.append("Cruscotto: " + _short(dashboard, 1800))
         open_asks = [a for a in self._asked if not a.get("answered")]
         if open_asks:
             lines.append("Richieste di Omar ancora senza risposta: " + "; ".join(f"a {a['agent']}: {a['text'][:80]}" for a in open_asks))
@@ -153,7 +162,13 @@ class Paperclip:
             "text": message.strip()[:300], "at": time.time(), "seen": [], "answered": False, "replies": [],
         })
         self._save()
-        return f"richiesta passata a {match.get('name')} ({issue.get('identifier') or 'compito creato'}). La risposta arriva tra qualche minuto e verrà detta dallo speaker."
+        ref = issue.get("identifier") or "compito creato"
+        if match.get("status") == "paused":
+            return (
+                f"richiesta registrata per {match.get('name')} ({ref}), ma l'agente è in pausa: non risponderà finché "
+                "Omar non lo riattiva in Paperclip. Dillo chiaramente. Quando risponderà verrà detto dallo speaker."
+            )
+        return f"richiesta passata a {match.get('name')} ({ref}). La risposta arriva tra qualche minuto e verrà detta dallo speaker."
 
     def replies(self) -> str:
         """Le ultime richieste fatte da qui e cosa è stato risposto."""
