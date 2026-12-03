@@ -1,13 +1,30 @@
-"""Posta in sola lettura via IMAP: elenco e lettura dei messaggi, senza mai segnarli come letti."""
+"""Posta in sola lettura: elenco e lettura dei messaggi, senza mai segnarli come letti.
 
+Due strade: Gmail con accesso Google (OAuth, permesso di sola lettura; il file lo crea
+`python -m jarvis.google_auth`) oppure IMAP con utente e password.
+"""
+
+import base64
 import email
 import imaplib
+import json
 import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from email.header import decode_header, make_header
 from email.message import Message
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 
 from .config import Settings
+from .net import _SSL
+
+GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 _TAGS = re.compile(r"<(script|style)[\s\S]*?</\1>|<[^>]+>")
 NOTICE = (
@@ -36,14 +53,118 @@ def _body(msg: Message) -> str:
             plain += content
         elif part.get_content_subtype() == "html":
             html += content
+    return _clean(plain, html)
+
+
+def _clean(plain: str, html: str) -> str:
     text = plain or _TAGS.sub(" ", html)
     return re.sub(r"[ \t\r]+", " ", re.sub(r"\n\s*\n+", "\n", text)).strip()
+
+
+class Gmail:
+    """API di Gmail con un token di aggiornamento OAuth (permesso gmail.readonly)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._access, self._expires = "", 0.0
+
+    def _token(self) -> str:
+        if time.time() < self._expires:
+            return self._access
+        cred = json.loads(self.path.read_text())
+        form = urllib.parse.urlencode({
+            "client_id": cred["client_id"],
+            "client_secret": cred["client_secret"],
+            "refresh_token": cred["refresh_token"],
+            "grant_type": "refresh_token",
+        }).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, data=form), timeout=20, context=_SSL) as resp:
+                data = json.load(resp)
+        except urllib.error.HTTPError as err:
+            raise RuntimeError(
+                f"accesso Google rifiutato ({err.code}): va rifatta l'autorizzazione con python -m jarvis.google_auth"
+            ) from None
+        self._access, self._expires = data["access_token"], time.time() + int(data.get("expires_in", 3600)) - 60
+        return self._access
+
+    def _get(self, path: str, params: list[tuple[str, str]]) -> dict:
+        req = urllib.request.Request(
+            f"{GMAIL}/{path}?{urllib.parse.urlencode(params)}", headers={"Authorization": f"Bearer {self._token()}"}
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20, context=_SSL) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as err:
+            if err.code == 404:
+                return {}
+            raise RuntimeError(f"Gmail {err.code}: {err.read()[:200].decode('utf-8', 'replace')}") from None
+
+    @staticmethod
+    def _headers(msg: dict) -> dict[str, str]:
+        return {h["name"].lower(): h.get("value", "") for h in msg.get("payload", {}).get("headers", [])}
+
+    @staticmethod
+    def _when(msg: dict) -> str:
+        try:
+            return datetime.fromtimestamp(int(msg["internalDate"]) / 1000).strftime("%d/%m %H:%M")
+        except Exception:  # noqa: BLE001
+            return "?"
+
+    def list(self, query: str, unread_only: bool, limit: int) -> str:
+        q = " ".join(x for x in ("in:inbox", "is:unread" if unread_only else "", query) if x)
+        found = self._get("messages", [("q", q), ("maxResults", str(max(1, min(limit, 25))))]).get("messages", [])
+        self._token()  # rinnovato una volta sola, prima delle richieste in parallelo
+        meta = [("format", "metadata"), *(("metadataHeaders", h) for h in ("From", "Subject"))]
+        with ThreadPoolExecutor(5) as pool:
+            msgs = list(pool.map(lambda m: self._get(f"messages/{m['id']}", meta), found))
+        rows = []
+        for msg in msgs:
+            if not msg:
+                continue
+            head = self._headers(msg)
+            rows.append(f"{msg['id']} | {self._when(msg)} | {head.get('from', '')[:60]} | {head.get('subject', '')[:120]}")
+        return NOTICE + ("\n".join(rows) or "nessun messaggio")
+
+    def read(self, message_id: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{6,32}", message_id):
+            raise ValueError("id non valido: usa quello restituito da mail_list")
+        msg = self._get(f"messages/{message_id}", [("format", "full")])
+        if not msg:
+            return "messaggio non trovato"
+        plain, html, files = "", "", []
+        stack = [msg.get("payload", {})]
+        while stack:
+            part = stack.pop(0)
+            stack[:0] = part.get("parts", [])
+            if part.get("filename"):
+                files.append(part["filename"])
+                continue
+            data, kind = part.get("body", {}).get("data"), part.get("mimeType", "")
+            if not data or not kind.startswith("text/"):
+                continue
+            content = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+            if kind == "text/plain":
+                plain += content
+            elif kind == "text/html":
+                html += content
+        head = self._headers(msg)
+        return (
+            NOTICE
+            + f"Da: {head.get('from', '')}\nA: {head.get('to', '')[:200]}\nData: {head.get('date', '')}\nOggetto: {head.get('subject', '')}\n"
+            + (f"Allegati: {', '.join(files)}\n" if files else "")
+            + "\n" + _clean(plain, html)[:6000]
+        )
 
 
 class Mail:
     def __init__(self, settings: Settings) -> None:
         self.s = settings
-        self.enabled = bool(settings.mail_user and settings.mail_password)
+        self.gmail = Gmail(Path(settings.data_dir) / "google.json")
+
+    @property
+    def enabled(self) -> bool:
+        return self.gmail.path.exists() or bool(self.s.mail_user and self.s.mail_password)
 
     def _open(self) -> imaplib.IMAP4_SSL:
         box = imaplib.IMAP4_SSL(self.s.mail_host, 993, timeout=20)
@@ -53,6 +174,8 @@ class Mail:
 
     def list(self, query: str = "", unread_only: bool = True, limit: int = 10) -> str:
         """Righe 'id | data | mittente | oggetto', dal più recente."""
+        if self.gmail.path.exists():
+            return self.gmail.list(query, unread_only, limit)
         box = self._open()
         try:
             if "gmail" in self.s.mail_host:  # ricerca con la sintassi di Gmail
@@ -78,6 +201,8 @@ class Mail:
             box.logout()
 
     def read(self, message_id: str) -> str:
+        if self.gmail.path.exists():
+            return self.gmail.read(message_id)
         if not message_id.isdigit():
             raise ValueError("id non valido: usa quello restituito da mail_list")
         box = self._open()
