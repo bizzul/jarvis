@@ -1,0 +1,315 @@
+"""Lavori in background: archiviazione conversazioni, apprendimento abitudini, proattività."""
+
+import asyncio
+import logging
+import time
+from collections import Counter
+from datetime import datetime, timedelta
+
+from .brain import Brain, transcript
+from .config import Settings
+from .ha import HomeAssistant
+from .memory import Memory
+from .tools import PROACTIVE_TOOLS, ToolBox
+
+log = logging.getLogger("jarvis.background")
+
+# Sensori che giustificano un avviso immediato, a qualsiasi ora.
+SAFETY = {"smoke": "fumo", "gas": "una fuga di gas", "carbon_monoxide": "monossido di carbonio", "moisture": "una perdita d'acqua"}
+OPENINGS = {"door", "window", "garage_door", "opening"}
+
+ARCHIVE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "profile": {"type": "array", "items": {"type": "string"}},
+        "facts": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["summary", "profile", "facts"],
+    "additionalProperties": False,
+}
+HABITS_SCHEMA = {
+    "type": "object",
+    "properties": {"habits": {"type": "array", "items": {"type": "string"}}},
+    "required": ["habits"],
+    "additionalProperties": False,
+}
+
+
+class Background:
+    def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory, brain: Brain, tools: ToolBox) -> None:
+        self.s, self.ha, self.memory, self.brain, self.tools = settings, ha, memory, brain, tools
+        self._tasks: list[asyncio.Task] = []
+        self._spoken_today: list[tuple[float, str]] = []
+        self._open: dict[str, float] = {}  # porte e finestre aperte: da quando
+        self._told: set[str] = set()  # motivi già segnalati (impegni, aperture, allarmi)
+        self._alarms: dict[str, float] = {}
+        brain.on_session_end = self.archive_session
+        tools.on_speak = self._speak
+        ha.listeners.append(self._on_state)
+
+    def start(self) -> None:
+        self._tasks = [asyncio.create_task(self._habits_loop()), asyncio.create_task(self._proactive_loop())]
+
+    def stop(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+
+    # ---------- Eventi di casa ----------
+
+    async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
+        domain = entity_id.split(".", 1)[0]
+        if not old or not new or old["state"] == new["state"]:
+            return
+        if new["state"] in ("unavailable", "unknown") or old["state"] in ("unavailable", "unknown"):
+            return
+        name = new["attributes"].get("friendly_name", entity_id)
+        if entity_id == self.s.default_satellite:  # lo speaker ascolta / elabora / parla: il display lo segue
+            self.brain.bus.publish({"type": "satellite", "state": new["state"]})
+        if domain == "binary_sensor":
+            kind = new["attributes"].get("device_class")
+            if kind in SAFETY and new["state"] == "on":
+                asyncio.create_task(self._alarm(entity_id, name, SAFETY[kind]))
+            elif kind in OPENINGS:
+                if new["state"] == "on":
+                    self._open[entity_id] = time.time()
+                else:
+                    self._open.pop(entity_id, None)
+                    self._told.discard(f"open:{entity_id}")
+        if domain not in self.s.tracked:
+            return
+        self.memory.log_event(entity_id, old["state"], new["state"])
+        if domain == "person" and new["state"] == "home":
+            asyncio.create_task(self._delayed_tick(90, f"{name} è appena rientrato a casa"))
+        now = self.brain.now()
+        if self.s.quiet_end_hour <= now.hour < self.s.quiet_end_hour + 3 and self.memory.get("briefing_day") != f"{now:%Y-%m-%d}":
+            self.memory.set("briefing_day", f"{now:%Y-%m-%d}")
+            asyncio.create_task(self._delayed_tick(60, "prima attività in casa della mattina: se in agenda o nel meteo di oggi c'è qualcosa che merita, dillo in un breve buongiorno"))
+
+    async def _alarm(self, entity_id: str, name: str, what: str) -> None:
+        """Pericolo: avviso diretto, senza passare dal modello e senza limiti di orario."""
+        if not self.s.proactive or time.time() - self._alarms.get(entity_id, 0) < 1800:
+            return
+        self._alarms[entity_id] = time.time()
+        log.warning("allarme: %s (%s)", name, what)
+        try:
+            await self._speak(f"Attenzione: il sensore {name} segnala {what}.", False)
+        except Exception:  # noqa: BLE001
+            log.exception("avviso di allarme fallito")
+
+    async def _delayed_tick(self, delay: float, reason: str) -> None:
+        await asyncio.sleep(delay)
+        await self.proactive_tick(reason)
+
+    # ---------- Archiviazione conversazioni ----------
+
+    async def archive_session(self, messages: list) -> None:
+        """A sessione chiusa: riassunto episodico + fatti duraturi nella memoria."""
+        text = transcript(messages)
+        if len(text) < 80:
+            return
+        try:
+            data = await self.brain.ask_json(
+                f"Questa è una conversazione vocale appena conclusa tra {self.s.user_name} e Jarvis, il suo "
+                f"assistente di casa ({self.brain.now():%d/%m/%Y %H:%M}).\n\n<conversazione>\n{text}\n</conversazione>\n\n"
+                "Prepara ciò che Jarvis deve ricordare in futuro:\n"
+                "- summary: due o tre frasi, con la data, su cosa si è parlato, a che punto è rimasto il "
+                "ragionamento e cosa resta aperto.\n"
+                "- profile: fatti stabili sulla persona emersi qui (gusti, relazioni, lavoro, salute, preferenze "
+                "sulla casa). Frasi complete e autosufficienti. Vuoto se non c'è nulla di nuovo.\n"
+                "- facts: informazioni puntuali utili più avanti (decisioni, impegni con data, cose da fare). "
+                "Vuoto se non c'è nulla.\n"
+                "Non includere comandi di routine alla casa.",
+                ARCHIVE_SCHEMA,
+            )
+        except Exception:  # noqa: BLE001
+            log.exception("archiviazione sessione fallita")
+            return
+        await asyncio.to_thread(self.memory.add, data["summary"], "episode")
+        for t in data["profile"]:
+            await asyncio.to_thread(self.memory.add, t, "profile")
+        for t in data["facts"]:
+            await asyncio.to_thread(self.memory.add, t, "fact")
+        log.info("sessione archiviata: %d profile, %d fact", len(data["profile"]), len(data["facts"]))
+
+    # ---------- Abitudini ----------
+
+    def _event_stats(self) -> str:
+        """Riassume gli eventi: per entità e transizione, quante volte per fascia (feriale/weekend, ora)."""
+        tz = self.brain.now().tzinfo
+        counts: Counter = Counter()
+        for ts, entity_id, _old, new in self.memory.events_since(time.time() - self.s.habits_days * 86400):
+            dt = datetime.fromtimestamp(ts, tz)
+            counts[(entity_id, new, "weekend" if dt.weekday() >= 5 else "feriale", dt.hour)] += 1
+        rows = [
+            f"{e} -> {new} | {day} | ore {hour:02d} | {n} volte"
+            for (e, new, day, hour), n in sorted(counts.items(), key=lambda kv: -kv[1])
+            if n >= 3
+        ]
+        return "\n".join(rows[:400])
+
+    async def learn_habits(self) -> int:
+        stats = self._event_stats()
+        if not stats:
+            return 0
+        names = "\n".join(
+            self.ha.describe(e) for e in sorted({r.split(" -> ")[0] for r in stats.splitlines()}) if e in self.ha.states
+        )
+        data = await self.brain.ask_json(
+            f"Sono gli eventi della casa di {self.s.user_name} negli ultimi {self.s.habits_days} giorni, aggregati "
+            "per entità, nuovo stato, tipo di giorno e ora.\n\n"
+            f"<eventi>\n{stats}\n</eventi>\n\n<entità>\n{names}\n</entità>\n\n"
+            "Deduci le abitudini reali e ricorrenti della persona (orari di sveglia e rientro, routine serali, "
+            "uso di luci, clima, musica e tv, differenze tra feriali e weekend). Ogni abitudine è una frase "
+            "completa in italiano con orari indicativi, scritta per un assistente che vuole anticipare i "
+            "bisogni. Riporta solo schemi sostenuti dai dati; ignora rumore e automazioni evidenti. Massimo venti.",
+            HABITS_SCHEMA,
+        )
+        await asyncio.to_thread(self.memory.replace_kind, "habit", data["habits"])
+        self.memory.prune_events()
+        log.info("abitudini aggiornate: %d", len(data["habits"]))
+        return len(data["habits"])
+
+    async def _habits_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1800)
+            now = self.brain.now()
+            today = f"{now:%Y-%m-%d}"
+            if now.hour == self.s.habits_hour and self.memory.get("habits_day") != today:
+                self.memory.set("habits_day", today)
+                try:
+                    await self.learn_habits()
+                except Exception:  # noqa: BLE001
+                    log.exception("apprendimento abitudini fallito")
+
+    # ---------- Proattività ----------
+
+    async def _speak(self, message: str, expects_reply: bool) -> None:
+        service = "start_conversation" if expects_reply else "announce"
+        key = "start_message" if expects_reply else "message"
+        await self.ha.call_service("assist_satellite", service, {"entity_id": self.s.default_satellite, key: message})
+        self._spoken_today.append((time.time(), message))
+        self.brain.session.notes.append(message)
+        self.brain.bus.publish({"type": "say", "text": message})
+
+    def _may_speak(self, priority: bool = False) -> str | None:
+        """None se può parlare, altrimenti il motivo per cui deve tacere."""
+        now = self.brain.now()
+        q0, q1 = self.s.quiet_start_hour, self.s.quiet_end_hour
+        if (q0 > q1 and (now.hour >= q0 or now.hour < q1)) or (q0 <= q1 and q0 <= now.hour < q1):
+            return "ore di silenzio"
+        day_start = now.replace(hour=0, minute=0, second=0).timestamp()
+        self._spoken_today = [x for x in self._spoken_today if x[0] >= day_start]
+        if not priority and len(self._spoken_today) >= self.s.proactive_max_per_day:
+            return "limite giornaliero raggiunto"
+        if not priority and self._spoken_today and time.time() - self._spoken_today[-1][0] < self.s.proactive_min_gap_minutes * 60:
+            return "ha parlato da poco"
+        if time.time() - self.brain.session.last_active < 300:
+            return "conversazione in corso"
+        if not any(s["state"] == "home" for e, s in self.ha.states.items() if e.startswith("person.")):
+            return "nessuno in casa"
+        return None
+
+    async def _agenda(self) -> list[str]:
+        """Impegni delle prossime 24 ore, da tutti i calendari di Home Assistant."""
+        calendars = [e for e in self.ha.states if e.startswith("calendar.")]
+        if not calendars:
+            return []
+        now = self.brain.now()
+        try:
+            data = await self.ha.service_response(
+                "calendar", "get_events",
+                {"entity_id": calendars, "start_date_time": now.isoformat(), "end_date_time": (now + timedelta(hours=24)).isoformat()},
+            )
+        except Exception as err:  # noqa: BLE001
+            log.warning("agenda non disponibile: %s", err)
+            return []
+        rows = []
+        for cal, body in data.items():
+            for ev in body.get("events", []):
+                where = f" ({ev['location']})" if ev.get("location") else ""
+                rows.append((str(ev.get("start")), f"{ev.get('start')} {ev.get('summary')}{where} [{cal.split('.', 1)[1]}]"))
+        return [r for _, r in sorted(rows)][:25]
+
+    async def proactive_tick(self, reason: str = "controllo periodico", force: bool = False, priority: bool = False) -> str:
+        if not self.s.proactive and not force:
+            return "proattività disattivata"
+        if not self.ha.connected:
+            return "HA non connesso"
+        if (why := self._may_speak(priority)) and not force:
+            return why
+        now = self.brain.now()
+        recent = [
+            f"{datetime.fromtimestamp(ts, now.tzinfo):%H:%M} {self.ha.describe(e).split(' | ')[1] or e}: {old} -> {new}"
+            for ts, e, old, new in self.memory.events_since(time.time() - 3600)[-40:]
+        ]
+        people = [self.ha.describe(e) for e in self.ha.states if e.startswith("person.")]
+        weather = [self.ha.describe(e) for e in self.ha.states if e.startswith("weather.")][:2]
+        habits = [m["text"] for m in self.memory.list("habit", 25)]
+        todo = [m["text"] for m in self.memory.list("fact", 15)]
+        said = [f"{datetime.fromtimestamp(ts, now.tzinfo):%H:%M} {m}" for ts, m in self._spoken_today]
+        agenda = await self._agenda()
+        prompt = (
+            f"<contesto>\nOra: {now:%A %d %B %Y, %H:%M}\nMotivo del controllo: {reason}\n"
+            f"Persone:\n" + "\n".join(people) + "\nMeteo:\n" + "\n".join(weather) + "\n"
+            "Eventi dell'ultima ora:\n" + ("\n".join(recent) or "nessuno") + "\n"
+            "Agenda delle prossime 24 ore:\n" + ("\n".join(agenda) or "nessun impegno") + "\n"
+            "Abitudini note:\n" + ("\n".join(habits) or "ancora nessuna") + "\n"
+            "Fatti e impegni ricordati:\n" + ("\n".join(todo) or "nessuno") + "\n"
+            "Già detto oggi di tua iniziativa:\n" + ("\n".join(said) or "niente") + "\n</contesto>\n\n"
+            f"Questo non è un messaggio di {self.s.user_name}: ti sei attivato per il motivo indicato sopra. "
+            "Guarda il contesto, verifica con gli strumenti ciò che serve e decidi se c'è qualcosa "
+            f"che {self.s.user_name} vorrebbe davvero sentirsi dire adesso: un consiglio utile, un impegno che "
+            "si avvicina, qualcosa di anomalo o dimenticato, un'abitudine che puoi anticipare. Se sì, dillo "
+            "con speak in una o due frasi. Se no, non parlare: il silenzio è la scelta giusta la maggior parte "
+            "delle volte, e ripetere cose già dette oggi è peggio che tacere. Chiudi con una riga che spiega "
+            "la decisione."
+        )
+        messages = [{"role": "user", "content": prompt}]
+        out = "".join([d async for d in self.brain.run(messages, PROACTIVE_TOOLS, self.s.bg_model, self.s.bg_effort)])
+        log.info("proattivo (%s): %s", reason, out.strip()[:200])
+        return out.strip()
+
+    async def _watch(self) -> None:
+        """Controlli locali, senza modello: cerca un motivo valido per attivarsi."""
+        now = self.brain.now()
+        for entity_id, state in list(self.ha.states.items()):
+            if not entity_id.startswith("calendar."):
+                continue
+            a = state["attributes"]
+            if a.get("all_day") or not a.get("start_time"):
+                continue
+            try:
+                start = datetime.strptime(a["start_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=now.tzinfo)
+            except ValueError:
+                continue
+            minutes = (start - now).total_seconds() / 60
+            key = f"cal:{entity_id}:{a['start_time']}:{a.get('message')}"
+            if 0 < minutes <= self.s.calendar_lead_minutes and key not in self._told:
+                self._told.add(key)
+                where = f", luogo: {a['location']}" if a.get("location") else ""
+                await self.proactive_tick(
+                    f"tra {round(minutes)} minuti inizia l'impegno «{a.get('message')}» (calendario {a.get('friendly_name', entity_id)}{where})",
+                    priority=True,
+                )
+        for entity_id, since in list(self._open.items()):
+            key = f"open:{entity_id}"
+            if time.time() - since > self.s.open_alert_minutes * 60 and key not in self._told:
+                self._told.add(key)
+                name = self.ha.states.get(entity_id, {}).get("attributes", {}).get("friendly_name", entity_id)
+                await self.proactive_tick(f"{name} risulta aperta da {round((time.time() - since) / 60)} minuti")
+
+    async def _proactive_loop(self) -> None:
+        last_periodic = time.time()
+        while True:
+            await asyncio.sleep(60)
+            if not self.s.proactive or not self.ha.connected:
+                continue
+            try:
+                await self._watch()
+                every = self.s.proactive_interval_minutes * 60
+                if every and time.time() - last_periodic >= every:
+                    last_periodic = time.time()
+                    await self.proactive_tick()
+            except Exception:  # noqa: BLE001
+                log.exception("controllo proattivo fallito")

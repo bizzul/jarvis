@@ -1,0 +1,142 @@
+"""Strumenti che Claude può usare: casa (Home Assistant) e memoria."""
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+
+import jsonschema
+
+from .config import Settings
+from .ha import HomeAssistant
+from .memory import Memory
+
+log = logging.getLogger("jarvis.tools")
+
+
+def _tool(name: str, description: str, properties: dict, required: list[str]) -> dict:
+    return {
+        "name": name,
+        "description": description,
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "properties": properties, "required": required, "additionalProperties": False},
+    }
+
+
+HOME_SEARCH = _tool(
+    "home_search",
+    "Cerca entità di casa per parole chiave (nome, entity_id, stanza). Restituisce righe "
+    "'entity_id | nome | stanza | stato'. Usalo prima di agire se non conosci l'entity_id esatto.",
+    {
+        "query": {"type": "string", "description": "Parole chiave, es. 'luce cucina' o 'temperatura'. Vuoto = tutte."},
+        "domain": {"type": "string", "description": "Filtro dominio opzionale: light, climate, cover, sensor, media_player..."},
+        "area": {"type": "string", "description": "Filtro stanza opzionale."},
+    },
+    [],
+)
+HOME_GET = _tool(
+    "home_get",
+    "Legge stato e attributi completi di una o più entità.",
+    {"entity_ids": {"type": "array", "items": {"type": "string"}}},
+    ["entity_ids"],
+)
+HOME_CALL = _tool(
+    "home_call",
+    "Esegue un servizio Home Assistant (accendere luci, clima, tapparelle, scene, script, media, aspirapolvere...). "
+    "Esempio: domain=light, service=turn_on, entity_id=['light.cucina'], data={'brightness_pct': 40}.",
+    {
+        "domain": {"type": "string"},
+        "service": {"type": "string"},
+        "entity_id": {"type": "array", "items": {"type": "string"}},
+        "data": {"type": "object", "description": "Parametri aggiuntivi del servizio."},
+        "want_response": {"type": "boolean", "description": "true per servizi che restituiscono dati (es. weather.get_forecasts, calendar.get_events)."},
+    },
+    ["domain", "service"],
+)
+REMEMBER = _tool(
+    "remember",
+    "Salva nella memoria a lungo termine qualcosa che varrà anche in futuro: preferenze, fatti personali, "
+    "decisioni, promemoria. Scrivi una frase completa e autosufficiente.",
+    {"text": {"type": "string"}, "kind": {"type": "string", "enum": ["profile", "fact"]}},
+    ["text", "kind"],
+)
+RECALL = _tool(
+    "recall",
+    "Cerca nella memoria a lungo termine (ricordi, abitudini, conversazioni passate) per significato.",
+    {"query": {"type": "string"}},
+    ["query"],
+)
+FORGET = _tool(
+    "forget",
+    "Elimina un ricordo per id (quando è sbagliato o l'utente chiede di dimenticarlo).",
+    {"id": {"type": "integer"}},
+    ["id"],
+)
+SPEAK = _tool(
+    "speak",
+    "Parla ad alta voce dallo speaker di casa. Usalo solo se hai qualcosa che vale davvero l'interruzione.",
+    {
+        "message": {"type": "string", "description": "Cosa dire, breve e naturale."},
+        "expects_reply": {"type": "boolean", "description": "true se è una domanda e lo speaker deve restare in ascolto."},
+    },
+    ["message"],
+)
+
+CONVERSATION_TOOLS = [HOME_SEARCH, HOME_GET, HOME_CALL, REMEMBER, RECALL, FORGET]
+PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, SPEAK)}
+
+
+class ToolBox:
+    def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory) -> None:
+        self.s, self.ha, self.memory = settings, ha, memory
+        self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
+
+    async def run(self, name: str, args: object) -> tuple[str, bool]:
+        """Esegue uno strumento. Ritorna (risultato, is_error)."""
+        schema = _SCHEMAS.get(name)
+        if schema is None:
+            return f"strumento sconosciuto: {name}", True
+        try:
+            jsonschema.validate(args, schema)
+        except jsonschema.ValidationError as err:
+            return json.dumps({"INVALID_JSON": err.message}), True
+        try:
+            return await getattr(self, f"_{name}")(**args), False  # type: ignore[arg-type]
+        except Exception as err:  # noqa: BLE001 - l'errore torna al modello
+            log.warning("tool %s fallito: %s", name, err)
+            return f"errore: {err}", True
+
+    async def _home_search(self, query: str = "", domain: str = "", area: str = "") -> str:
+        rows = self.ha.search(query, domain, area)
+        return "\n".join(rows) or "nessuna entità trovata"
+
+    async def _home_get(self, entity_ids: list[str]) -> str:
+        return "\n".join(self.ha.describe(e, full=True) for e in entity_ids[:20])
+
+    async def _home_call(
+        self, domain: str, service: str, entity_id: list[str] | None = None, data: dict | None = None, want_response: bool = False
+    ) -> str:
+        if f"{domain}.{service}" in self.s.blocked:
+            return f"{domain}.{service} è bloccato per sicurezza: l'utente deve farlo di persona."
+        payload = dict(data or {})
+        if entity_id:
+            payload["entity_id"] = entity_id
+        log.info("home_call %s.%s %s", domain, service, payload)
+        return str(await self.ha.call_service(domain, service, payload, want_response))
+
+    async def _remember(self, text: str, kind: str) -> str:
+        return f"salvato (id {await asyncio.to_thread(self.memory.add, text, kind)})"
+
+    async def _recall(self, query: str) -> str:
+        hits = await asyncio.to_thread(self.memory.search, query, 8, None, 0.25)
+        return "\n".join(f"[{m['id']}] ({m['kind']}) {m['text']}" for m in hits) or "nessun ricordo pertinente"
+
+    async def _forget(self, id: int) -> str:  # noqa: A002
+        return "eliminato" if self.memory.delete(id) else "id non trovato"
+
+    async def _speak(self, message: str, expects_reply: bool = False) -> str:
+        if self.on_speak is None:
+            return "speaker non disponibile"
+        await self.on_speak(message, expects_reply)
+        return "detto"

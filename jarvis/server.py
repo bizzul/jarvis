@@ -1,0 +1,206 @@
+"""API HTTP: l'integrazione Home Assistant manda qui il testo riconosciuto e riceve la risposta in streaming."""
+
+import asyncio
+import json
+import logging
+import secrets
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from pathlib import Path
+
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from .background import Background
+from .brain import Brain
+from .config import Settings
+from .ha import HomeAssistant
+from .memory import Memory
+from .tools import ToolBox
+from .tts import FILLERS, Voice, strip_tags, strip_tags_stream
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("jarvis")
+
+settings = Settings()
+state: dict = {}
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if not settings.api_token:
+        log.warning("JARVIS_API_TOKEN vuoto: chiunque raggiunga questa porta può usare Jarvis e comandare la casa")
+    memory = Memory(settings.data_dir, settings.embed_model, settings.embed_cache_dir)
+    asyncio.get_running_loop().run_in_executor(None, memory.warmup)
+    ha = HomeAssistant(settings.ha_url, settings.ha_token)
+    tools = ToolBox(settings, ha, memory)
+    brain = Brain(settings, memory, tools)
+    bg = Background(settings, ha, memory, brain, tools)
+    voice = Voice(settings)
+    await voice.start()
+    await ha.start()
+    bg.start()
+    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice)
+    yield
+    bg.stop()
+    await voice.stop()
+    await ha.stop()
+
+
+app = FastAPI(title="Jarvis", lifespan=lifespan)
+
+
+def auth(authorization: str = Header(default="")) -> None:
+    if settings.api_token and not secrets.compare_digest(authorization, f"Bearer {settings.api_token}"):
+        raise HTTPException(401, "token non valido")
+
+
+class ConverseIn(BaseModel):
+    text: str
+    room: str = ""
+    client: str = ""  # id dell'interfaccia che ha fatto la richiesta (vuoto = speaker di casa)
+    audio_tags: bool | None = None  # il client sa pronunciare le indicazioni [tra quadre]
+
+
+class TtsIn(BaseModel):
+    text: str
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {"ok": True, "ha_connected": state["ha"].connected, "entities": len(state["ha"].states), "memory_ready": state["memory"].ready, "voice": state["voice"].enabled, "model": settings.model}
+
+
+@app.post("/v1/converse", dependencies=[Depends(auth)])
+async def converse(body: ConverseIn) -> StreamingResponse:
+    bus = state["brain"].bus
+
+    async def gen():
+        full = ""
+        bus.publish({"type": "user", "text": body.text, "client": body.client})
+        tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
+        stream = state["brain"].converse(body.text, body.room)
+        try:
+            async for delta in stream if tags else strip_tags_stream(stream):
+                full += delta
+                bus.publish({"type": "delta", "text": delta, "client": body.client})
+                yield _sse("delta", {"text": delta})
+            yield _sse("done", {"continue_conversation": full.rstrip().endswith("?")})
+        finally:
+            bus.publish({"type": "done", "text": strip_tags(full), "client": body.client})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@app.get("/v1/events", dependencies=[Depends(auth)])
+async def events() -> StreamingResponse:
+    """Flusso live per l'interfaccia: user / delta / done / say."""
+    bus = state["brain"].bus
+
+    async def gen():
+        q = bus.subscribe()
+        try:
+            yield ": connesso\n\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=20)
+                    yield _sse(event["type"], event)
+                except TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            bus.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+def _voice() -> Voice:
+    if not state["voice"].enabled:
+        raise HTTPException(503, "voce non configurata: imposta ELEVENLABS_API_KEY")
+    return state["voice"]
+
+
+@app.post("/v1/tts", dependencies=[Depends(auth)])
+async def tts(body: TtsIn) -> StreamingResponse:
+    """Audio di una frase. L'errore del fornitore arriva come 502 prima che parta lo stream."""
+    stream = _voice().stream(body.text)
+    try:
+        first = await anext(stream)
+    except StopAsyncIteration:
+        raise HTTPException(502, "audio vuoto") from None
+    except Exception as err:  # noqa: BLE001
+        log.error("tts fallito: %s", err)
+        raise HTTPException(502, str(err)) from None
+
+    async def gen():
+        yield first
+        async for chunk in stream:
+            yield chunk
+
+    return StreamingResponse(gen(), media_type="audio/mpeg")
+
+
+@app.post("/v1/stt", dependencies=[Depends(auth)])
+async def stt(request: Request) -> dict:
+    """Trascrive una registrazione del microfono: il corpo della richiesta è il file audio."""
+    audio = await request.body()
+    if len(audio) < 800:
+        return {"text": ""}
+    if len(audio) > 8_000_000:
+        raise HTTPException(413, "registrazione troppo lunga")
+    try:
+        return {"text": await _voice().transcribe(audio, request.headers.get("content-type", "audio/webm"))}
+    except RuntimeError as err:
+        log.error("stt fallito: %s", err)
+        raise HTTPException(502, str(err)) from None
+
+
+@app.get("/v1/tts/fillers", dependencies=[Depends(auth)])
+async def fillers() -> dict:
+    return {"count": len(FILLERS) if state["voice"].enabled else 0}
+
+
+@app.get("/v1/tts/filler/{index}", dependencies=[Depends(auth)])
+async def filler(index: int) -> Response:
+    try:
+        return Response(await _voice().filler(index), media_type="audio/mpeg")
+    except RuntimeError as err:
+        raise HTTPException(502, str(err)) from None
+
+
+@app.get("/v1/tts/voices", dependencies=[Depends(auth)])
+async def voices() -> list[dict]:
+    try:
+        return await _voice().voices()
+    except RuntimeError as err:
+        raise HTTPException(502, str(err)) from None
+
+
+@app.get("/", include_in_schema=False)
+async def ui() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "index.html")
+
+
+@app.get("/v1/memories", dependencies=[Depends(auth)])
+async def memories(kind: str | None = None, q: str | None = None) -> list[dict]:
+    mem: Memory = state["memory"]
+    return mem.search(q, k=20, min_score=0.0) if q else mem.list(kind, 200)
+
+
+@app.delete("/v1/memories/{memory_id}", dependencies=[Depends(auth)])
+async def forget(memory_id: int) -> dict:
+    return {"deleted": state["memory"].delete(memory_id)}
+
+
+@app.post("/v1/habits/learn", dependencies=[Depends(auth)])
+async def learn() -> dict:
+    return {"habits": await state["bg"].learn_habits()}
+
+
+@app.post("/v1/proactive/tick", dependencies=[Depends(auth)])
+async def tick(force: bool = False) -> dict:
+    return {"result": await state["bg"].proactive_tick("richiesta manuale", force=force)}

@@ -1,0 +1,12 @@
+{
+  "domain": "jarvis",
+  "name": "Jarvis",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["conversation", "tts"],
+  "documentation": "https://www.home-assistant.io/integrations/conversation",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "0.2.0"
+}

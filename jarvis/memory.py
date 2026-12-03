@@ -1,0 +1,157 @@
+"""Memoria a lungo termine: SQLite + embedding locali (RAG) + log eventi di casa per le abitudini.
+
+Tipi di ricordo (kind):
+  profile  - fatti stabili sulla persona (gusti, famiglia, lavoro, preferenze)
+  fact     - informazioni utili da ricordare (promemoria, decisioni, cose dette)
+  habit    - abitudini dedotte dagli eventi di casa (rigenerate ogni notte)
+  episode  - riassunto di una conversazione passata
+"""
+
+from __future__ import annotations  # il metodo `list` oscura il builtin nelle annotazioni
+
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    embedding BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memories_kind ON memories(kind);
+CREATE TABLE IF NOT EXISTS events (
+    ts REAL NOT NULL,
+    entity_id TEXT NOT NULL,
+    old TEXT,
+    new TEXT
+);
+CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+class Memory:
+    def __init__(self, data_dir: str, embed_model: str, cache_dir: str = "") -> None:
+        Path(data_dir).mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(Path(data_dir) / "jarvis.db", check_same_thread=False)
+        self._db.executescript(SCHEMA)
+        self._lock = threading.Lock()
+        self._embed_lock = threading.Lock()
+        self._embed_model = embed_model
+        self._cache_dir = cache_dir or str(Path(data_dir) / "models")
+        self.ready = False  # True quando il modello di embedding è caricato
+        self._embedder = None
+
+    # ---------- Embedding ----------
+
+    def _embed(self, text: str) -> np.ndarray:
+        with self._embed_lock:  # un solo caricamento del modello e un'inferenza alla volta
+            if self._embedder is None:
+                from fastembed import TextEmbedding
+
+                self._embedder = TextEmbedding(self._embed_model, cache_dir=self._cache_dir)
+                self.ready = True
+            vec = np.asarray(next(iter(self._embedder.embed([text]))), dtype=np.float32)
+        return vec / (np.linalg.norm(vec) or 1.0)
+
+    def warmup(self) -> None:
+        self._embed("ciao")
+
+    # ---------- Ricordi ----------
+
+    def add(self, text: str, kind: str = "fact") -> int:
+        """Salva un ricordo; se ne esiste uno quasi identico dello stesso tipo lo aggiorna."""
+        text = text.strip()
+        vec = self._embed(text)
+        now = time.time()
+        with self._lock:
+            for mid, blob in self._db.execute("SELECT id, embedding FROM memories WHERE kind=?", (kind,)):
+                if float(np.frombuffer(blob, dtype=np.float32) @ vec) > 0.92:
+                    self._db.execute(
+                        "UPDATE memories SET text=?, updated=?, embedding=? WHERE id=?",
+                        (text, now, vec.tobytes(), mid),
+                    )
+                    self._db.commit()
+                    return mid
+            cur = self._db.execute(
+                "INSERT INTO memories(kind, text, created, updated, embedding) VALUES (?,?,?,?,?)",
+                (kind, text, now, now, vec.tobytes()),
+            )
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def search(self, query: str, k: int = 6, kinds: tuple[str, ...] | None = None, min_score: float = 0.3) -> list[dict]:
+        vec = self._embed(query)
+        sql, args = "SELECT id, kind, text, updated, embedding FROM memories", ()
+        if kinds:
+            sql += f" WHERE kind IN ({','.join('?' * len(kinds))})"
+            args = kinds
+        with self._lock:
+            rows = self._db.execute(sql, args).fetchall()
+        scored = [
+            {"id": r[0], "kind": r[1], "text": r[2], "updated": r[3], "score": float(np.frombuffer(r[4], dtype=np.float32) @ vec)}
+            for r in rows
+        ]
+        scored = [m for m in scored if m["score"] >= min_score]
+        return sorted(scored, key=lambda m: m["score"], reverse=True)[:k]
+
+    def list(self, kind: str | None = None, limit: int = 100) -> list[dict]:
+        sql = "SELECT id, kind, text, updated FROM memories"
+        args: tuple = ()
+        if kind:
+            sql += " WHERE kind=?"
+            args = (kind,)
+        sql += " ORDER BY updated DESC LIMIT ?"
+        with self._lock:
+            rows = self._db.execute(sql, (*args, limit)).fetchall()
+        return [{"id": r[0], "kind": r[1], "text": r[2], "updated": r[3]} for r in rows]
+
+    def delete(self, memory_id: int) -> bool:
+        with self._lock:
+            cur = self._db.execute("DELETE FROM memories WHERE id=?", (memory_id,))
+            self._db.commit()
+            return cur.rowcount > 0
+
+    def replace_kind(self, kind: str, texts: list[str]) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM memories WHERE kind=?", (kind,))
+            self._db.commit()
+        for t in texts:
+            self.add(t, kind)
+
+    # ---------- Eventi di casa ----------
+
+    def log_event(self, entity_id: str, old: str | None, new: str | None) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO events VALUES (?,?,?,?)", (time.time(), entity_id, old, new))
+            self._db.commit()
+
+    def events_since(self, since_ts: float, limit: int = 100000) -> list[tuple]:
+        with self._lock:
+            return self._db.execute(
+                "SELECT ts, entity_id, old, new FROM events WHERE ts>=? ORDER BY ts LIMIT ?", (since_ts, limit)
+            ).fetchall()
+
+    def prune_events(self, keep_days: int = 90) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM events WHERE ts<?", (time.time() - keep_days * 86400,))
+            self._db.commit()
+
+    # ---------- KV ----------
+
+    def get(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set(self, key: str, value: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO kv VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+            self._db.commit()

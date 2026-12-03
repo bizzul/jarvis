@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#06080c">
+<title>Jarvis</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); overflow: hidden;
+    font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; touch-action: manipulation; }
+  .mark { position: fixed; top: max(18px, env(safe-area-inset-top)); left: 22px; display: flex; gap: 10px; align-items: baseline;
+    font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); pointer-events: none; }
+  .mark b { color: var(--ink); font-weight: 600; }
+  .captions { position: fixed; left: 0; right: 0; bottom: 96px; padding: 0 24px; text-align: center; pointer-events: none; }
+  .captions p { margin: 0 auto; max-width: 46ch; }
+  #heard { color: var(--dim); font-size: 14px; min-height: 1.45em; margin-bottom: 8px; text-wrap: balance; }
+  #said { font-size: clamp(17px, 2.3vw, 22px); height: 4.35em; }  /* tre righe fisse: il testo non sposta nulla */
+  /* Dissolvenze: tutto il testo entra ed esce piano, mai di colpo. */
+  .soft { transition: opacity .6s ease, filter .6s ease, transform .6s cubic-bezier(.22,.61,.36,1); }
+  .soft.out { opacity: 0; filter: blur(6px); transform: translateY(5px); transition-duration: .32s; }
+  #said .w { display: inline-block; opacity: 0; filter: blur(5px); transform: translateY(.3em);
+    transition: opacity .75s ease, filter .75s ease, transform .9s cubic-bezier(.2,.7,.2,1); }
+  #said .w.on { opacity: 1; filter: blur(0); transform: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .soft, .soft.out, #said .w { filter: none; transform: none; transition: opacity .4s ease; }
+  }
+  .kiosk .bar { display: none; }
+  .bar { position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    display: flex; gap: 8px; align-items: center; width: min(520px, calc(100vw - 32px)); opacity: .5; transition: opacity .3s; }
+  .bar:hover, .bar:focus-within { opacity: 1; }
+  .bar input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--line);
+    background: rgba(255,255,255,.04); color: var(--ink); font: inherit; outline: none; }
+  .bar input:focus { border-color: rgba(232,237,245,.4); }
+  .bar input::placeholder { color: var(--dim); }
+  button.ic { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: rgba(255,255,255,.04);
+    color: var(--ink); display: grid; place-items: center; cursor: pointer; padding: 0; }
+  button.ic:hover { background: rgba(255,255,255,.1); }
+  button.ic:focus-visible, .gate button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  button.ic[aria-pressed="false"] { color: var(--dim); }
+  button.ic svg { width: 18px; height: 18px; }
+  .gate { position: fixed; inset: 0; display: none; place-items: center; background: rgba(6,8,12,.86); padding: 24px; }
+  .gate.on { display: grid; }
+  .gate form { width: min(360px, 100%); display: grid; gap: 12px; }
+  .gate h1 { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; margin: 0; font-weight: 600; }
+  .gate p { margin: 0; color: var(--dim); font-size: 14px; }
+  .gate input { height: 46px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--ink); font: inherit; }
+  .gate button { height: 46px; border-radius: 10px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Jarvis. Tocca per parlare."></canvas>
+<div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
+<div class="captions" aria-live="polite"><p id="heard" class="soft"></p><p id="said" class="soft"></p></div>
+<form class="bar" id="bar">
+  <button class="ic" type="button" id="mic" title="Parla (spazio)" aria-label="Parla">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+  </button>
+  <input id="text" placeholder="Scrivi a Jarvis…" autocomplete="off" aria-label="Messaggio">
+  <button class="ic" type="button" id="voice" title="Voce" aria-label="Voce" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
+  </button>
+</form>
+<div class="gate" id="gate">
+  <form id="gateForm">
+    <h1>Jarvis</h1>
+    <p>Inserisci il token del server (JARVIS_API_TOKEN). Resta salvato solo in questo browser.</p>
+    <input id="token" type="password" autocomplete="off" aria-label="Token" required>
+    <button>Entra</button>
+  </form>
+</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const DEMO = params.has('demo');
+  const KIOSK = params.has('kiosk');  // tablet a parete: solo display, niente barra
+  if (KIOSK) { document.body.classList.add('kiosk'); navigator.wakeLock?.request('screen').catch(() => {}); }
+  const ROOM = params.get('room') || '';
+  const CLIENT = Math.random().toString(36).slice(2);
+  const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  let token = store.get('jarvis_token') || '';
+
+  // ---------- Stato ----------
+  const LABEL = { idle: 'in attesa', listening: 'ti ascolto', thinking: 'sto pensando', speaking: 'sto parlando' };
+  const TINT = { idle: [150, 170, 200], listening: [90, 220, 200], thinking: [172, 148, 255], speaking: [255, 228, 196] };
+  let state = 'idle', changed = 0;
+  function setState(s) {
+    if (s === state) return;
+    state = s; changed = performance.now(); setText($('status'), LABEL[s]);
+    if (s === 'thinking' || s === 'speaking') gesture = null;  // la figura lascia il posto alla voce
+    if (s === 'listening') rings.push({ r: M * 0.08, t: 0 });  // un'onda quando apre l'orecchio
+  }
+
+  // ---------- Testi in dissolvenza ----------
+  // swap: fa uscire piano ciò che c'è, poi scrive il nuovo contenuto e lo fa entrare. Le richieste
+  // ravvicinate si fondono: vince l'ultima, senza lampeggi.
+  function swap(el, build) {
+    el._build = build;
+    if (el._t) return;
+    const run = () => { el._t = 0; el._build(); void el.offsetWidth; el.classList.remove('out'); };
+    if (el.firstChild && !el.classList.contains('out')) { el.classList.add('out'); el._t = setTimeout(run, 320); return; }
+    el.style.transition = 'none'; el.classList.add('out'); void el.offsetWidth; el.style.transition = '';
+    run();
+  }
+  function setText(el, text, live) {  // live: testo che cresce mentre si parla, si aggiorna senza dissolvenza
+    const had = el._text ?? el.textContent;
+    if (had === text) return;
+    el._text = text;
+    if (live && had && text) { if (!el._t) el.textContent = text; return; }
+    swap(el, () => { el.textContent = el._text; });
+  }
+  // Ciò che dice Jarvis: a pagine (come sottotitoli), ogni parola entra da sola quando viene detta.
+  const said = { el: $('said'), src: null, cap: 110, pages: [[]], page: -1, built: false, spans: [] };
+  function sayNote(msg) { said.page = -1; said.built = false; swap(said.el, () => { said.el.textContent = msg; }); if (msg) gest('alert'); }
+  function measure() {  // quanti caratteri stanno in tre righe
+    said.cap = Math.max(40, Math.floor(said.el.clientWidth / (parseFloat(getComputedStyle(said.el).fontSize) * 0.5) * 3 * 0.78));
+    said.src = null;
+  }
+  addEventListener('resize', measure); measure();
+  function paginate() {  // dipende solo dal testo già arrivato: le pagine non cambiano mentre il testo cresce
+    const pages = [[]];
+    let len = 0;
+    for (const m of speech.text.matchAll(/\S+/g)) {
+      let pg = pages[pages.length - 1];
+      if (pg.length && (pg.brk || len + 1 + m[0].length > said.cap)) { pg = []; pages.push(pg); len = 0; }
+      pg.push({ at: m.index, text: m[0] }); len += m[0].length + 1;
+      if (len >= said.cap * 0.5 && /[.!?…]["»”)]?$/.test(m[0])) pg.brk = true;
+    }
+    said.pages = pages;
+  }
+  function drawSaid(pos) {
+    if (speech.text !== said.src) { said.src = speech.text; paginate(); }
+    const pages = said.pages, el = said.el;
+    let pi = 0;
+    while (pi + 1 < pages.length && pages[pi + 1][0].at <= pos) pi++;
+    const pg = pages[pi];
+    if (pi !== said.page || said.spans.length > pg.length) {
+      said.page = pi; said.built = false; said.spans = [];
+      swap(el, () => { el.textContent = ''; said.spans = []; said.built = true; });
+    }
+    if (!said.built) return;
+    const lead = pos > 0 ? 3 : 0;  // la parola comincia a comparire un attimo prima di essere detta
+    for (let i = 0; i < pg.length; i++) {
+      let s = said.spans[i];
+      if (!s) {
+        if (i) el.append(' ');
+        s = said.spans[i] = document.createElement('span'); s.className = 'w'; s.textContent = s._w = pg[i].text; el.append(s);
+        continue;  // si accende dal fotogramma dopo, così la transizione parte
+      }
+      if (s._w !== pg[i].text) s.textContent = s._w = pg[i].text;
+      if (!s._on && pg[i].at < pos + lead) { s._on = true; s.classList.add('on'); }
+    }
+  }
+
+  // Parlato: il testo guida la bocca carattere per carattere.
+  const speech = { raw: '', text: '', pos: 0, sync: -1, done: true, tts: false, cont: false };
+  const cleanText = (t) => t.replace(/\[[^\[\]\n]{1,30}\]\s?/g, '').replace(/\[[^\]\n]{0,30}$/, '');  // via le indicazioni di tono
+  function resetSpeech(tts) {
+    speechSynthesis?.cancel(); stopAudio();
+    Object.assign(speech, { raw: '', text: '', pos: 0, sync: -1, done: false, tts: !!tts && voiceOn && (serverVoice || 'speechSynthesis' in window), cont: false });
+    pending = ''; queued = 0; sayNote('');
+  }
+  let pending = '', queued = 0, spokenOffset = 0, hold = false, holdTimer = 0;
+  function feed(t) {
+    if (!speech.raw) spokenOffset = 0;
+    speech.raw += t; speech.text = cleanText(speech.raw);
+    setState(hold ? 'thinking' : 'speaking');  // dagli speaker: la bocca parte quando lo speaker parla davvero
+    if (!speech.tts) return;
+    pending += t;
+    let m;
+    while ((m = pending.match(/^[\s\S]*?[.!?…:;](\s+|$)/)) && m[0].length < pending.length) { utter(m[0]); pending = pending.slice(m[0].length); }
+  }
+  function finish(cont) {
+    if (speech.tts && pending.trim()) utter(pending);
+    pending = ''; speech.done = true; speech.cont = !!cont;
+  }
+  function utter(sentence) {
+    if (serverVoice) return say(sentence);
+    sentence = cleanText(sentence);
+    const u = new SpeechSynthesisUtterance(sentence), offset = spokenOffset;
+    spokenOffset += sentence.length;
+    u.lang = 'it-IT'; u.rate = 1.05;
+    const v = speechSynthesis.getVoices().find((x) => x.lang.startsWith('it'));
+    if (v) u.voice = v;
+    u.onstart = () => { speech.sync = offset; };
+    u.onboundary = (e) => { speech.sync = offset + e.charIndex; };
+    u.onend = u.onerror = () => { queued--; speech.sync = offset + sentence.length; };
+    queued++; speechSynthesis.speak(u);
+  }
+  const OPEN = { a: 1, à: 1, o: .82, ò: .82, e: .62, è: .62, é: .62, u: .42, ù: .42, i: .36, ì: .36 };
+  function openFor(ch) {
+    if (!ch) return 0;
+    ch = ch.toLowerCase();
+    if (ch in OPEN) return OPEN[ch];
+    if ('mbp'.includes(ch)) return 0.02;
+    if (' \n'.includes(ch)) return 0.1;
+    if ('.,!?;:…—'.includes(ch)) return 0;
+    return 0.24;
+  }
+
+  // ---------- Voce del server ----------
+  let serverVoice = false, actx = null, analyser = null, wave = null, gen = 0, playing = null, chain = Promise.resolve(), busy = 0, fillers = [], fillerTimer = 0;
+  function audio() {
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = actx.createAnalyser(); analyser.fftSize = 512; wave = new Uint8Array(analyser.fftSize);
+      analyser.connect(actx.destination);
+    }
+    if (actx.state === 'suspended') actx.resume();
+    return actx;
+  }
+  function level() {  // volume istantaneo 0..1, -1 se non sta suonando nulla
+    if (!playing) return -1;
+    analyser.getByteTimeDomainData(wave);
+    let sum = 0;
+    for (const v of wave) sum += (v - 128) ** 2;
+    return Math.min(1, Math.pow(Math.sqrt(sum / wave.length) / 128 * 3.4, 0.85));
+  }
+  function play(buf, offset, len) {
+    return new Promise((ok) => {
+      const src = actx.createBufferSource();
+      src.buffer = buf; src.connect(analyser);
+      playing = { src, t0: actx.currentTime, dur: buf.duration, offset, len };
+      src.onended = () => { if (playing?.src === src) playing = null; ok(); };
+      src.start();
+    });
+  }
+  function stopAudio() {
+    gen++; clearTimeout(fillerTimer); busy = 0; chain = Promise.resolve();
+    if (playing) { const src = playing.src; playing = null; try { src.stop(); } catch {} }
+  }
+  async function fetchAudio(path, body) {
+    try {
+      const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify(body) } : { headers: auth() });
+      return r.ok ? await audio().decodeAudioData(await r.arrayBuffer()) : null;
+    } catch { return null; }
+  }
+  async function timed(offset, len, my) {  // senza audio: avanza col ritmo del parlato
+    const t0 = performance.now(), dur = len / 15 * 1000;
+    while (my === gen) {
+      const k = Math.min(1, (performance.now() - t0) / dur);
+      speech.sync = offset + k * len;
+      if (k >= 1) break;
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  }
+  function say(sentence) {
+    const my = gen, len = cleanText(sentence).length, offset = spokenOffset;
+    spokenOffset += len;
+    clearTimeout(fillerTimer);
+    const ready = fetchAudio('/v1/tts', { text: sentence });  // parte subito, suona al suo turno
+    busy++;
+    chain = chain.then(async () => {
+      const buf = await ready;
+      if (my !== gen) return;
+      if (buf) await play(buf, offset, len); else await timed(offset, len, my);
+      if (my === gen) { speech.sync = offset + len; busy--; }
+    });
+  }
+  function hum() {  // "mmh…" mentre pensa, se la risposta tarda
+    if (!fillers.length || !speech.tts || !serverVoice) return;
+    const my = gen, buf = fillers[Math.floor(Math.random() * fillers.length)];
+    busy++;
+    chain = chain.then(async () => { if (my === gen) { await play(buf); if (my === gen) busy--; } });
+  }
+  async function loadVoice() {
+    try { serverVoice = !!(await (await fetch('/health')).json()).voice; } catch {}
+    if (!serverVoice) return;
+    try {
+      const { count } = await (await fetch('/v1/tts/fillers', { headers: auth() })).json();
+      for (let i = 0; i < count; i++) fetchAudio('/v1/tts/filler/' + i).then((b) => b && fillers.push(b));
+    } catch {}
+  }
+
+  // ---------- Particelle ----------
+  const cv = $('c'), g = cv.getContext('2d');
+  let W = 0, H = 0, M = 0, cx = 0, cy = 0;
+  function resize() {
+    const d = Math.min(devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * 0.44;
+    cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+  }
+  addEventListener('resize', resize); resize();
+  const N = 260, LIPS = Math.floor(N * 0.74), TAU = Math.PI * 2, R = Math.random;
+  const P = Array.from({ length: N }, (_, i) => ({
+    x: R() * W, y: R() * H, vx: 0, vy: 0,
+    hx: (R() + R() + R()) / 1.5 - 1, hy: (R() + R() + R()) / 1.5 - 1,
+    ph: R() * TAU, s: 0.7 + R() * 1.5, k: 0.8 + R() * 0.5, off: (R() - 0.5) * 2, a: 0, i,
+  }));
+  const rings = [];
+  let open = 0, openV = 0, lastRing = 0, tint = [...TINT.idle];
+
+  // ---------- Figure ----------
+  // A fine risposta lo sciame disegna per qualche secondo un segno legato a ciò che è stato detto:
+  // un punto di domanda se Jarvis aspetta una risposta, una spunta se ha fatto, un ombrello se piove…
+  // Ogni figura è un insieme di tratti in coordinate -1..1, ricampionato in un punto per puntino.
+  const GLYPH = (() => {
+    const arc = (x, y, rx, ry, a0, a1, n = 48) => Array.from({ length: n + 1 }, (_, i) => {
+      const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; return [x + Math.cos(a) * rx, y + Math.sin(a) * ry]; });
+    const dot = (x, y) => [arc(x, y, 0.075, 0.075, 0, 360, 12), arc(x, y, 0.03, 0.03, 0, 360, 8)];
+    const far = (cx, cy) => ([x, y]) => Math.hypot(x - cx, y - cy);
+    const shapes = {
+      ask: [[...arc(0, -0.42, 0.42, 0.42, 185, 415), [0.02, 0.1], [0, 0.4]], ...dot(0, 0.82)],
+      alert: [[[-0.07, -0.9], [0, 0.36], [0.07, -0.9], [-0.07, -0.9]], ...dot(0, 0.8)],
+      check: [[[-0.78, 0.05], [-0.27, 0.6], [0.8, -0.58]]],
+      heart: [arc(0, 0, 1, 1, 0, 360, 72).map((_, i) => { const a = i / 72 * TAU;
+        return [Math.sin(a) ** 3 * 0.92, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 17 - 0.08]; })],
+      moon: [arc(0, 0, 0.8, 0.8, 0, 360, 90).filter((q) => far(0.42, -0.12)(q) > 0.7), arc(0.42, -0.12, 0.7, 0.7, 0, 360, 90).filter((q) => far(0, 0)(q) < 0.8)],
+      sun: [arc(0, 0, 0.4, 0.4, 0, 360), ...Array.from({ length: 8 }, (_, i) => { const a = i / 8 * TAU; return [[Math.cos(a) * 0.6, Math.sin(a) * 0.6], [Math.cos(a) * 0.93, Math.sin(a) * 0.93]]; })],
+      rain: [[...arc(0, -0.1, 0.88, 0.75, 180, 360), [-0.88, -0.1]], [[0, -0.1], [0, 0.62]], arc(0.17, 0.62, 0.17, 0.2, 180, 0, 16), [[0, -0.85], [0, -0.98]]],
+      note: [[[0.3, 0.5], [0.3, -0.85], [0.72, -0.5]], [[0.3, -0.58], [0.72, -0.23]], arc(0.02, 0.52, 0.29, 0.21, 0, 360, 24), arc(0.02, 0.52, 0.14, 0.1, 0, 360, 12)],
+    };
+    const out = {};
+    for (const name in shapes) {
+      const segs = [];
+      let total = 0;
+      for (const st of shapes[name]) for (let i = 1; i < st.length; i++) { const l = Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); segs.push([st[i - 1], st[i], l]); total += l; }
+      let k = 0, acc = 0;
+      out[name] = Array.from({ length: LIPS }, (_, i) => {
+        const d = (i + 0.5) / LIPS * total;
+        while (k < segs.length - 1 && acc + segs[k][2] < d) acc += segs[k++][2];
+        const [a, b, l] = segs[k], u = l ? (d - acc) / l : 0;
+        return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+      });
+    }
+    return out;
+  })();
+  const GTINT = { ask: [120, 225, 215], alert: [255, 138, 118], check: [140, 232, 170], heart: [255, 150, 185], moon: [186, 198, 255], sun: [255, 212, 120], rain: [130, 190, 255], note: [200, 160, 255] };
+  const MOODS = [  // la prima che corrisponde vince
+    ['ask', (t) => /\?["»”)]?\s*$/.test(t)],
+    ['alert', (t) => /non riesco|non sono riuscit|errore|attenzione|purtroppo|non posso/i.test(t)],
+    ['moon', (t) => /buonanotte|buona notte|sogni d'oro/i.test(t)],
+    ['rain', (t) => /piov|pioggia|ombrello|temporal/i.test(t)],
+    ['sun', (t) => /buongiorno|\bsole\b|soleggiat|sereno/i.test(t)],
+    ['note', (t) => /musica|canzon|brano|playlist/i.test(t)],
+    ['heart', (t, h) => /grazie/i.test(h) || /\bprego\b|con piacere|figurati/i.test(t)],
+    ['check', (t) => /^(ecco )?fatto\b|^(ok|va bene|certo|subito|d'accordo)\b|\b(ho|è stat[oa]|sono stat[ei]) (acces|spent|apert|chius|impostat|avviat|aggiunt|fatto)/i.test(t)],
+  ];
+  let gesture = null, gz = null;
+  function gest(name, ms = 3400) {
+    if (!GLYPH[name]) return;
+    gesture = { name, pts: GLYPH[name], tint: GTINT[name], end: performance.now() + ms };
+    changed = performance.now();
+  }
+  function react() {  // sceglie la figura dalla risposta appena detta
+    const t = speech.text.trim(), h = $('heard')._text || '';
+    const m = MOODS.find(([, test]) => test(t, h));
+    if (m) gest(m[0]);
+  }
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Moto soffice: ogni puntino raggiunge il bersaglio con uno smorzamento critico (soluzione esatta,
+  // indipendente dal frame rate): parte piano, arriva piano, non supera mai il bersaglio e non rimbalza.
+  // Per stato: [tempo di inseguimento appena cambiato stato, a regime], in secondi.
+  const SOFT = { idle: [1.5, 1.5], listening: [0.9, 0.42], thinking: [0.75, 0.3], speaking: [0.6, 0.06] };
+  const ease = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+  function glide(x, v, to, time, dt) {  // -> [nuova posizione, nuova velocità]
+    const w = 2 / time, e = Math.exp(-w * dt), d = x - to, tmp = (v + w * d) * dt;
+    return [to + (d + tmp) * e, (v - w * tmp) * e];
+  }
+
+  function target(p, t) {
+    const drift = calm ? 4 : 16;
+    if (gz && p.i < LIPS) {  // figura: un puntino per punto del disegno, che galleggia appena
+      const q = gz.pts[p.i], S = M * 0.2, bob = calm ? 0 : Math.sin(t * 1.3) * M * 0.006;
+      return [cx + q[0] * S + p.off * 1.6, cy + q[1] * S + bob + Math.sin(t * 0.9 + p.ph) * 1.6];
+    }
+    const ix = cx + p.hx * W * 0.47 + Math.sin(t * 0.21 + p.ph) * drift;
+    const iy = H / 2 + p.hy * H * 0.45 + Math.cos(t * 0.17 + p.ph * 1.3) * drift;
+    if (state === 'listening') {
+      const outer = p.i >= LIPS, a = p.ph + t * (outer ? -0.1 : 0.16);
+      const r = M * (outer ? 0.36 : 0.2) * (1 + 0.07 * Math.sin(t * 3.2 + p.ph * 3)) + p.off * 7;
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    }
+    if (state === 'thinking') {
+      const band = p.i % 3, a = p.ph + t * (1.7 - band * 0.45) * (band % 2 ? -1 : 1);
+      const r = M * (0.09 + band * 0.055) * (1 + 0.3 * open) + p.off * 5;
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.9];
+    }
+    if (state === 'speaking') {
+      if (p.i < LIPS) {
+        const j = p.i >> 1, u = (j + 0.5) / (LIPS / 2), arc = Math.sin(Math.PI * u);
+        const w = M * 0.44 * (1 - 0.16 * open), h = M * 0.17;
+        const base = cy + arc * w * 0.05;  // linea neutra: accenno di sorriso
+        const y = p.i & 1 ? base + open * h * 0.95 * arc : base - open * h * 0.5 * arc;
+        return [cx + (u - 0.5) * w + p.off * 1.5, y + p.off * (1.2 + open * 1.6)];
+      }
+      const push = 1 + open * 0.06;  // la polvere attorno respira con la voce
+      return [cx + (ix - cx) * push, cy + (iy - cy) * push];
+    }
+    return [ix, iy];
+  }
+
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - prev) / 1000, 0.05), t = now / 1000; prev = now;
+
+    // avanzamento del parlato
+    let want = 0;
+    const lvl = level();
+    if (playing?.len != null) speech.sync = playing.offset + Math.min(1, (actx.currentTime - playing.t0) / playing.dur) * playing.len;
+    if (state === 'thinking' && lvl > 0) want = lvl;
+    if (state === 'speaking') {
+      const len = speech.text.length;
+      speech.pos = Math.min(len, speech.pos + 15 * dt);
+      if (speech.tts) {  // resta agganciato alla voce reale
+        if (speech.sync < 0) speech.pos = 0;
+        else speech.pos = Math.max(speech.sync, Math.min(speech.pos, speech.sync + 14));
+      }
+      const at = Math.floor(speech.pos);  // media con il carattere dopo: labbra meno nervose
+      want = Math.max(0.07, openFor(speech.text[at]) * 0.65 + openFor(speech.text[at + 1] ?? ' ') * 0.35);
+      if (lvl >= 0) want = Math.max(0.05, lvl);  // audio vero: la bocca segue il volume
+      const ttsBusy = speech.tts && (busy > 0 || queued > 0 || !!window.speechSynthesis?.speaking);
+      if (speech.done && speech.pos >= len - 0.5 && !ttsBusy) {
+        const again = speech.cont || talk;
+        setState('idle'); react();
+        if (again) listen();
+      }
+    }
+    // didascalia: finché parla segue la voce, a risposta finita lascia comparire le ultime parole
+    if (state === 'speaking') drawSaid(speech.pos); else if (said.page >= 0 && speech.done) drawSaid(Infinity);
+    [open, openV] = glide(open, openV, want, want > open ? 0.06 : 0.11, dt);  // si apre svelta, si richiude morbida
+    if (open < 0) open = 0;
+    if (state === 'speaking' && open > 0.5 && now - lastRing > 230) { rings.push({ r: M * 0.2, t: 0 }); lastRing = now; }
+
+    if (gesture && now > gesture.end) { gesture = null; changed = now; }
+    gz = gesture;
+    const goal = gz ? gz.tint : TINT[state], mix = 1 - Math.exp(-dt * 2.2);
+    for (let c = 0; c < 3; c++) tint[c] += (goal[c] - tint[c]) * mix;
+    const rgb = `${tint[0] | 0},${tint[1] | 0},${tint[2] | 0}`;
+
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = 'rgba(6,8,12,0.3)';  // scia leggera
+    g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const ring = rings[i];
+      ring.r += M * 0.3 * dt; ring.t += dt;
+      if (ring.t >= 1.5) { rings.splice(i, 1); continue; }
+      g.strokeStyle = `rgba(${rgb},${0.2 * ease(ring.t / 0.35) * (1 - ring.t / 1.5) ** 1.5})`; g.lineWidth = 1;  // nasce e muore in dissolvenza
+      g.beginPath(); g.ellipse(cx, cy, ring.r, ring.r * 0.62, 0, 0, TAU); g.stroke();
+    }
+
+    const settle = ease((now - changed) / 1700), glow = 1 - Math.exp(-dt * 2.4);
+    const follow = SOFT[state][0] + (SOFT[state][1] - SOFT[state][0]) * settle;
+    for (const p of P) {
+      const [tx, ty] = target(p, t);
+      const dust = state === 'speaking' && p.i >= LIPS;
+      // ognuno col suo passo, così lo sciame non si muove in blocco; a regime le labbra restano compatte
+      const fig = gz && p.i < LIPS;
+      const time = fig ? (0.8 - 0.45 * settle) * p.k : dust ? 1.7 * p.k : follow * (1 + (p.k - 1) * (state === 'speaking' ? 1 - 0.6 * settle : 1));
+      [p.x, p.vx] = glide(p.x, p.vx, tx, time, dt);
+      [p.y, p.vy] = glide(p.y, p.vy, ty, time, dt);
+      const lit = fig ? 0.95 : state === 'idle' ? 0.42 : p.i < LIPS || state !== 'speaking' ? 0.9 : 0.28;
+      p.a += (lit - p.a) * glow;
+      g.fillStyle = `rgba(${rgb},${p.a * (0.55 + 0.45 * Math.sin(t * 1.3 + p.ph))})`;
+      g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- Rete ----------
+  async function* sse(resp) {
+    const reader = resp.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buf += dec.decode(value, { stream: true });
+      let cut;
+      while ((cut = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, cut); buf = buf.slice(cut + 2);
+        let event = '', data = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event: ')) event = line.slice(7);
+          else if (line.startsWith('data: ')) data += line.slice(6);
+        }
+        if (event && data) yield [event, JSON.parse(data)];
+      }
+    }
+  }
+  const auth = () => ({ Authorization: 'Bearer ' + token });
+  function gate() { $('gate').classList.add('on'); $('token').focus(); }
+
+  async function send(text) {
+    text = text.trim();
+    if (!text) return;
+    setText($('heard'), text);
+    setState('thinking'); resetSpeech(true);
+    if (DEMO) return demoReply();
+    if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 900); }
+    try {
+      const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
+        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice }) });
+      if (r.status === 401) { setState('idle'); return gate(); }
+      if (!r.ok) throw new Error(r.status);
+      let cont = false;
+      for await (const [event, data] of sse(r)) {
+        if (event === 'delta') feed(data.text);
+        else if (event === 'done') cont = data.continue_conversation;
+      }
+      finish(cont);
+    } catch {
+      speech.tts = false; feed('Non riesco a raggiungere il server.'); finish(false);
+    }
+  }
+
+  // Stato dello speaker di casa: in ascolto dopo la parola di attivazione, poi pensa, poi parla.
+  function release() { clearTimeout(holdTimer); hold = false; if (state === 'thinking' && speech.text) setState('speaking'); }
+  function satellite(s) {
+    if (rec || speech.tts && !speech.done) return;  // qui sta già parlando o ascoltando la pagina
+    if (s === 'listening') { hold = true; resetSpeech(false); speech.done = true; setText($('heard'), ''); setText($('said'), ''); setState('listening'); }
+    else if (s === 'processing') { hold = true; if (state === 'listening') setState('thinking'); }
+    else if (s === 'responding') release();
+    else if (s === 'idle') { release(); if ((state === 'listening' || state === 'thinking') && !speech.text) setState('idle'); }
+  }
+
+  async function follow() {  // ciò che succede dagli speaker di casa
+    for (;;) {
+      try {
+        const r = await fetch('/v1/events', { headers: auth() });
+        if (r.status === 401) return gate();
+        for await (const [event, data] of sse(r)) {
+          if (event === 'satellite') { satellite(data.state); continue; }
+          if (data.client === CLIENT) continue;
+          if (event === 'user') { setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
+          else if (event === 'delta') feed(data.text);
+          else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
+          else if (event === 'say') { setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
+        }
+      } catch {}
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  }
+
+  // ---------- Voce in ingresso ----------
+  // Con la voce del server il microfono viene registrato e trascritto dal server (funziona in ogni
+  // browser e chiede sempre il permesso); altrimenti si usa il riconoscimento vocale del browser.
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  let rec = null, talk = false;  // talk: conversazione a voce in corso, dopo ogni risposta riascolta
+  function micError(err) {
+    const n = err?.name || err?.error || '';
+    sayNote(
+      n === 'NotAllowedError' || n === 'not-allowed' || n === 'service-not-allowed' ? 'Microfono bloccato: consenti l\'accesso al microfono per questa pagina nelle impostazioni del browser.'
+      : n === 'NotFoundError' ? 'Non trovo nessun microfono.'
+      : 'Il microfono non parte' + (n ? ' (' + n + ').' : '.'));
+    if (state === 'listening') setState('idle');
+  }
+  async function record() {
+    let stream;
+    rec = { stop() { this.cancelled = true; } };  // segnaposto finché il permesso non arriva
+    const pending = rec;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (err) { rec = null; return micError(err); }
+    if (pending.cancelled) { stream.getTracks().forEach((t) => t.stop()); rec = null; return; }
+    const mr = new MediaRecorder(stream), chunks = [];
+    const ear = audio().createAnalyser(); ear.fftSize = 512;
+    const src = actx.createMediaStreamSource(stream); src.connect(ear);  // non va alle casse
+    const buf = new Uint8Array(ear.fftSize), t0 = performance.now();
+    let spoke = 0, quietSince = 0, floor = 0.02;
+    setState('listening'); setText($('heard'), ''); sayNote('');
+    const timer = setInterval(() => {
+      ear.getByteTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += (v - 128) ** 2;
+      const rms = Math.sqrt(sum / buf.length) / 128, now = performance.now();
+      if (!spoke) floor = Math.min(0.06, floor * 0.9 + rms * 0.1);  // rumore di fondo
+      if (rms > Math.max(0.035, floor * 2.5)) { spoke = spoke || now; quietSince = 0; }
+      else if (spoke && !quietSince) quietSince = now;
+      const done = spoke ? (quietSince && now - quietSince > 1100) || now - t0 > 45000 : now - t0 > 7000;
+      if (done) mr.stop();
+    }, 60);
+    mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    mr.onstop = async () => {
+      clearInterval(timer); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); rec = null;
+      if (!spoke) { if (state === 'listening') setState('idle'); return; }
+      setState('thinking');
+      try {
+        const type = mr.mimeType || 'audio/webm';
+        const r = await fetch('/v1/stt', { method: 'POST', headers: { 'Content-Type': type, ...auth() }, body: new Blob(chunks, { type }) });
+        if (!r.ok) throw new Error(r.status);
+        const { text } = await r.json();
+        if (text) { talk = true; return send(text); }
+        setState('idle');
+      } catch { setState('idle'); sayNote('Non sono riuscito a capire l\'audio.'); }
+    };
+    rec = mr; mr.start(250);
+  }
+  function listen() {
+    if (rec) return rec.stop();
+    speechSynthesis?.cancel(); stopAudio(); audio();
+    if (serverVoice && canRecord) return record();
+    if (!SR) return $('text').focus();
+    rec = new SR(); rec.lang = 'it-IT'; rec.interimResults = true;
+    let final = '';
+    rec.onstart = () => { setState('listening'); setText($('heard'), ''); sayNote(''); };
+    rec.onresult = (e) => {
+      const said = [...e.results].map((x) => x[0].transcript).join('');
+      setText($('heard'), said, true);
+      if (e.results[e.results.length - 1].isFinal) final = said;
+    };
+    rec.onerror = micError;
+    rec.onend = () => { rec = null; if (final) { talk = true; send(final); } else if (state === 'listening') setState('idle'); };
+    try { rec.start(); } catch (err) { rec = null; micError(err); }
+  }
+
+  // ---------- Comandi ----------
+  let voiceOn = store.get('jarvis_voice') !== 'off';
+  $('voice').setAttribute('aria-pressed', voiceOn);
+  $('voice').onclick = () => { voiceOn = !voiceOn; store.set('jarvis_voice', voiceOn ? 'on' : 'off'); $('voice').setAttribute('aria-pressed', voiceOn); if (!voiceOn) { speechSynthesis?.cancel(); stopAudio(); } };
+  $('mic').onclick = cv.onclick = listen;
+  if (!SR && !canRecord) $('mic').hidden = true;
+  $('bar').onsubmit = (e) => { e.preventDefault(); talk = false; const v = $('text').value; $('text').value = ''; send(v); };
+  addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); listen(); } });
+  $('gateForm').onsubmit = (e) => { e.preventDefault(); token = $('token').value.trim(); store.set('jarvis_token', token); $('gate').classList.remove('on'); follow(); loadVoice(); };
+
+  // ---------- Avvio ----------
+  const DEMO_LINES = ['Buonasera Omar. In casa è tutto tranquillo: ventun gradi in soggiorno e le luci del corridoio sono ancora accese. Vuoi che le spenga?',
+    'Domani mattina piove fino alle dieci, poi schiarisce. Se devi uscire presto, prendi l\'ombrello.'];
+  let demoN = 0;
+  async function demoReply() {
+    await new Promise((ok) => setTimeout(ok, 1800));
+    for (const w of DEMO_LINES[demoN++ % DEMO_LINES.length].split(/(?<= )/)) { feed(w); await new Promise((ok) => setTimeout(ok, 45)); }
+    finish(false);
+  }
+  if (DEMO) {
+    if (params.get('demo') === 'auto') (async () => {
+      for (;;) {
+        await new Promise((ok) => setTimeout(ok, 2500));
+        const q = 'com\'è la situazione in casa?';
+        setState('listening'); setText($('heard'), q);
+        await new Promise((ok) => setTimeout(ok, 2500));
+        voiceOn = false; await send(q);
+        while (state !== 'idle') await new Promise((ok) => setTimeout(ok, 300));
+      }
+    })();
+  } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, glyphs: Object.keys(GLYPH) };
+})();
+</script>
+</body>
+</html>

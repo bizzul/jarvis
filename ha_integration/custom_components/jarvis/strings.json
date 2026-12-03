@@ -1,0 +1,11 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Jarvis",
+        "data": { "url": "URL del server Jarvis", "token": "Token API (JARVIS_API_TOKEN)" }
+      }
+    },
+    "error": { "cannot_connect": "Server Jarvis non raggiungibile" }
+  }
+}

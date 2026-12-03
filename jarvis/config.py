@@ -1,0 +1,75 @@
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="JARVIS_", extra="ignore")
+
+    # Home Assistant
+    ha_url: str = "http://homeassistant.local:8123"
+    ha_token: str = ""
+
+    # Bearer token che l'integrazione HA usa per parlare con questo server
+    api_token: str = ""
+
+    # Claude: la chiave si legge da ANTHROPIC_API_KEY (ambiente o .env)
+    anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
+    model: str = "claude-sonnet-5-5"  # chi conversa
+    advisor_model: str = "claude-opus-5-5"  # consultato da solo quando il ragionamento si fa complesso; vuoto = mai
+    effort: str = "low"  # voce: latenza bassa. medium/high per ragionamenti più profondi
+    bg_model: str = "claude-haiku-5-5"  # riassunti, estrazione ricordi, abitudini, proattività
+    bg_effort: str = "medium"
+    web_search: bool = True
+
+    # Voce (ElevenLabs). Senza chiave l'interfaccia usa la voce del browser.
+    elevenlabs_api_key: str = Field(default="", validation_alias="ELEVENLABS_API_KEY")
+    tts_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"  # scegli una voce italiana: GET /v1/tts/voices
+    tts_model: str = "eleven_v4_turbo"  # tempo reale, capisce le indicazioni [tra quadre]
+    tts_fallback_model: str = "eleven_v4"  # usato se l'endpoint rifiuta il modello sopra
+    tts_stability: float = 0.4  # più basso = più espressivo, più alto = più uniforme
+    tts_format: str = "mp3_44100_128"
+    tts_api_url: str = "https://api.elevenlabs.io/v1"
+    stt_model: str = "scribe_v3"
+    stt_language: str = "it"
+    speaker_audio_tags: bool = False  # true solo se il TTS della pipeline HA capisce le indicazioni
+
+    # Persona
+    user_name: str = "Omar"
+    language: str = "italiano"
+    timezone: str = "Europe/Zurich"
+
+    # Memoria
+    data_dir: str = "./data"
+    embed_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    embed_cache_dir: str = ""  # vuoto = <data_dir>/models
+    session_gap_minutes: int = 20  # oltre questa pausa la conversazione viene archiviata
+
+    # Proattività
+    proactive: bool = True
+    proactive_interval_minutes: int = 0  # controllo periodico "a vuoto": spento, parla solo per un motivo
+    calendar_lead_minutes: int = 30  # preavviso per gli impegni in calendario
+    open_alert_minutes: int = 30  # porta o finestra aperta da troppo
+    proactive_max_per_day: int = 4
+    proactive_min_gap_minutes: int = 60
+    quiet_start_hour: int = 22
+    quiet_end_hour: int = 8
+    default_satellite: str = "assist_satellite.home_assistant_voice_09cae1_assist_satellite"
+
+    # Apprendimento abitudini
+    habits_hour: int = 3
+    habits_days: int = 21
+    tracked_domains: str = "light,switch,climate,cover,media_player,person,lock,vacuum,fan,scene,script"
+
+    # Servizi che Jarvis non può mai chiamare da solo
+    blocked_services: str = (
+        "lock.unlock,lock.open,alarm_control_panel.alarm_disarm,"
+        "homeassistant.restart,homeassistant.stop,hassio.host_shutdown,hassio.host_reboot"
+    )
+
+    @property
+    def tracked(self) -> set[str]:
+        return {d.strip() for d in self.tracked_domains.split(",") if d.strip()}
+
+    @property
+    def blocked(self) -> set[str]:
+        return {s.strip() for s in self.blocked_services.split(",") if s.strip()}

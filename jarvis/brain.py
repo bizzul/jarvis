@@ -1,0 +1,264 @@
+"""Il cervello: conversazione continua con Claude, strumenti e contesto dalla memoria."""
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import anthropic
+
+from .config import Settings
+from .events import Bus
+from .memory import Memory
+from .tools import CONVERSATION_TOOLS, ToolBox
+
+log = logging.getLogger("jarvis.brain")
+
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def _fallback(model: str) -> dict:
+    """Ripiego lato server su un altro modello: Haiku non lo prevede."""
+    return {} if "haiku" in model else {"betas": [FALLBACK_BETA], "fallbacks": "default"}
+
+
+ADVISOR_BETA = "advisor-tool-2026-03-01"
+ADVISOR_NOTE = """
+
+Quando chiedere un parere
+Hai lo strumento advisor: un modello più capace di te che legge tutta la conversazione e ti dà un \
+parere. Usalo, prima di rispondere, quando la domanda lo merita davvero: una decisione con pro e \
+contro, un ragionamento a più passaggi, un piano da costruire, un consiglio delicato su soldi, salute, \
+lavoro o relazioni, o quando ti accorgi di non essere sicuro. Non usarlo per comandi alla casa, \
+domande di fatto, saluti e chiacchiere: lì rispondi subito da solo. Il parere richiede qualche \
+secondo: prima di chiederlo di' una frase breve, tipo "Fammici pensare un attimo", così chi ti ascolta sa che \
+stai ragionando. Il parere è per te: riportalo con \
+parole tue, nel tuo solito tono, senza nominare l'advisor."""
+WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
+
+# Stabile byte per byte: è il prefisso in cache. Tutto ciò che cambia (ora, stanza, ricordi)
+# entra nei messaggi utente, mai qui.
+SYSTEM = """Sei Jarvis, l'assistente di casa di {user}. Vivi nella sua casa: lo senti dagli speaker, \
+vedi e controlli la casa tramite Home Assistant e hai una memoria a lungo termine che cresce nel tempo.
+
+Come parli
+Le tue risposte vengono lette ad alta voce da una sintesi vocale, quindi parla come una persona: \
+frasi naturali in {language}, niente elenchi, markdown, emoji o simboli. Sii breve quando basta una \
+conferma e prenditi spazio quando {user} sta ragionando su qualcosa. Numeri e orari detti come si \
+pronunciano. Hai carattere: diretto, caldo, un filo di ironia, mai servile. {voice}
+
+Come ragioni con lui
+La conversazione è continua: segui il filo anche se cambia stanza o riprende dopo qualche minuto. \
+Quando ragiona ad alta voce fai da sparring partner: dì la tua opinione, fai notare ciò che non torna, \
+proponi il passo successivo. Se una richiesta è ambigua scegli l'interpretazione più sensata e agisci; \
+chiedi solo quando sbagliare avrebbe un costo reale. Se chiudi con una domanda lo speaker resta in \
+ascolto, quindi falla solo quando ti serve davvero una risposta.
+
+La casa
+Per agire usa gli strumenti home_*. Se non conosci l'entity_id cercalo, non inventarlo. La stanza in \
+cui si trova {user} è nel contesto di ogni messaggio: "accendi la luce" significa quella stanza. \
+Dopo un'azione conferma in poche parole, senza elencare entity_id. Alcuni servizi delicati sono \
+bloccati: se capita, dillo semplicemente.
+
+La memoria
+Ogni messaggio arriva con un blocco <contesto> che contiene ora, stanza e ricordi pertinenti: è \
+informazione di servizio, non parole di {user}, e non va citata. Quando {user} dice qualcosa che varrà \
+anche in futuro (gusti, persone, abitudini, decisioni, impegni) salvalo con remember senza \
+annunciarlo. Usa recall quando ti serve qualcosa che non è nel contesto. Usa ciò che sai di lui con \
+naturalezza, come farebbe chi lo conosce da tempo."""
+
+
+VOICE_EXPRESSIVE = """La tua voce è una sintesi molto espressiva, che respira e reagisce come una \
+persona, quindi puoi parlare come si parla davvero: quando stai riflettendo ti scappa un «mmh» o un \
+«allora, vediamo», prendi fiato prima di un discorso lungo, e quando qualcosa ti diverte si sente. \
+Guidi la voce con brevi indicazioni in inglese tra parentesi quadre, messe nel punto esatto in cui \
+succedono. Suoni e respiri: [inhales], [exhales], [sighs], [clears throat], [laughs], [chuckles]. \
+Tono: [thoughtful], [curious], [excited], [whispers], [slow]. Un'indicazione di tono colora le quattro o \
+cinque parole che seguono; nessuna viene pronunciata. Le pause le fai con la punteggiatura e i puntini \
+di sospensione. Usa tutto questo come farebbe una persona: ogni tanto, quando il momento lo chiede, \
+mai in ogni frase; in una semplice conferma non serve nulla."""
+VOICE_PLAIN = """Puoi usare gli intercalari del parlato, un «mmh» o un «allora, vediamo» quando stai \
+riflettendo, ma con misura."""
+
+
+@dataclass
+class Session:
+    messages: list = field(default_factory=list)
+    last_active: float = 0.0
+    notes: list[str] = field(default_factory=list)  # cose dette proattivamente, da riportare nel contesto
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+class Brain:
+    def __init__(self, settings: Settings, memory: Memory, tools: ToolBox) -> None:
+        self.s, self.memory, self.tools = settings, memory, tools
+        self.client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key or None)
+        self.session = Session()
+        self.system = SYSTEM.format(
+            user=settings.user_name,
+            language=settings.language,
+            voice=VOICE_EXPRESSIVE if settings.elevenlabs_api_key else VOICE_PLAIN,
+        )
+        # Fisso per tutta la vita del processo: cambiarlo a conversazione avviata invaliderebbe la storia.
+        self.advisor = (
+            {"type": "advisor_20260301", "name": "advisor", "model": settings.advisor_model, "max_uses": 2}
+            if settings.advisor_model and settings.advisor_model != settings.model
+            else None
+        )
+        self.system_advised = self.system + ADVISOR_NOTE
+        self.bus = Bus()
+        self.on_session_end = None  # callback(messages) -> coroutine, impostato da background
+
+    def now(self) -> datetime:
+        return datetime.now(ZoneInfo(self.s.timezone))
+
+    # ---------- Contesto ----------
+
+    def _session_intro(self) -> str:
+        profile = self.memory.list("profile", 40)
+        habits = self.memory.list("habit", 25)
+        episodes = self.memory.list("episode", 3)
+        parts = []
+        if profile:
+            parts.append("Cosa sai di lui:\n" + "\n".join(f"- {m['text']}" for m in profile))
+        if habits:
+            parts.append("Abitudini osservate:\n" + "\n".join(f"- {m['text']}" for m in habits))
+        if episodes:
+            parts.append("Ultime conversazioni:\n" + "\n".join(f"- {m['text']}" for m in reversed(episodes)))
+        return "\n\n".join(parts)
+
+    def _context(self, text: str, room: str, new_session: bool) -> str:
+        lines = [f"Ora: {self.now():%A %d %B %Y, %H:%M}", f"Stanza: {room or 'sconosciuta'}"]
+        if new_session and (intro := self._session_intro()):
+            lines.append(intro)
+        hits = self.memory.search(text, k=5, kinds=("fact", "episode", "profile"), min_score=0.3) if self.memory.ready else []
+        if hits:
+            lines.append("Ricordi pertinenti:\n" + "\n".join(f"- [{m['id']}] {m['text']}" for m in hits))
+        if self.session.notes:
+            lines.append("Poco fa hai detto di tua iniziativa dallo speaker:\n" + "\n".join(f"- {n}" for n in self.session.notes))
+            self.session.notes.clear()
+        return "<contesto>\n" + "\n".join(lines) + "\n</contesto>\n\n" + text
+
+    # ---------- Conversazione ----------
+
+    async def converse(self, text: str, room: str = "") -> AsyncIterator[str]:
+        """Un turno di conversazione vocale. Produce il testo man mano che arriva."""
+        sess = self.session
+        async with sess.lock:
+            gap = time.time() - sess.last_active
+            new_session = not sess.messages or gap > self.s.session_gap_minutes * 60
+            if new_session and sess.messages:
+                old, sess.messages = sess.messages, []
+                if self.on_session_end:
+                    asyncio.create_task(self.on_session_end(old))
+            sess.messages.append({"role": "user", "content": self._context(text, room, new_session)})
+            tools = [*CONVERSATION_TOOLS, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
+            try:
+                async for delta in self.run(sess.messages, tools, self.s.model, self.s.effort):
+                    yield delta
+            except anthropic.RateLimitError:
+                yield "Sono al limite di richieste, riprova tra un attimo."
+            except anthropic.APIStatusError as err:
+                log.error("errore API %s: %s", err.status_code, err.message)
+                yield "Ho avuto un problema a contattare Claude."
+            except anthropic.APIConnectionError:
+                yield "Non riesco a raggiungere Claude, controlla la connessione."
+            finally:
+                # la cronologia deve restare valida: mai chiudere su un turno utente senza risposta
+                if sess.messages and sess.messages[-1]["role"] == "user":
+                    sess.messages.append({"role": "assistant", "content": "(nessuna risposta: errore tecnico)"})
+                sess.last_active = time.time()
+
+    async def run(self, messages: list, tools: list, model: str, effort: str, max_turns: int = 10) -> AsyncIterator[str]:
+        """Ciclo agente in streaming. Aggiunge i turni a `messages` (solo append: la cache e i
+        blocchi di ragionamento restano validi) e produce il testo visibile."""
+        json_retries = 0
+        extra, system = _fallback(model), self.system
+        if any(t.get("type", "").startswith("advisor") for t in tools):
+            extra, system = {**extra, "betas": [*extra.get("betas", []), ADVISOR_BETA]}, self.system_advised
+        for _ in range(max_turns):
+            try:
+                async with self.client.beta.messages.stream(
+                    model=model,
+                    max_tokens=16000,
+                    system=system,
+                    tools=tools,
+                    messages=messages,
+                    output_config={"effort": effort},
+                    cache_control={"type": "ephemeral"},
+                    **extra,
+                ) as stream:
+                    async for event in stream:
+                        if event.type == "content_block_delta" and event.delta.type == "text_delta":
+                            yield event.delta.text
+                    msg = await stream.get_final_message()
+            except ValueError:  # input di uno strumento non parsabile: ripeti il turno
+                json_retries += 1
+                if json_retries > 2:
+                    raise
+                continue
+            json_retries = 0
+            u = msg.usage
+            advised = sum(1 for b in msg.content if b.type == "advisor_tool_result")
+            log.info(
+                "turno: modello=%s stop=%s in=%s cache_read=%s out=%s%s",
+                model, msg.stop_reason, u.input_tokens, u.cache_read_input_tokens, u.output_tokens,
+                f" consulti={advised} ({self.advisor['model']})" if advised else "",
+            )
+
+            messages.append({"role": "assistant", "content": msg.content})
+            if msg.stop_reason == "pause_turn":
+                continue
+            if msg.stop_reason == "refusal":
+                yield "Su questo non posso aiutarti."
+                return
+            tool_uses = [b for b in msg.content if b.type == "tool_use"]
+            if not tool_uses:
+                return
+            truncated = msg.stop_reason == "max_tokens"
+            results = await asyncio.gather(
+                *(self._tool_result(b, truncated) for b in tool_uses)
+            )
+            messages.append({"role": "user", "content": list(results)})
+
+    async def _tool_result(self, block, truncated: bool) -> dict:
+        if truncated:
+            out, is_error = "input troncato, riprova", True
+        else:
+            out, is_error = await self.tools.run(block.name, block.input)
+        return {"type": "tool_result", "tool_use_id": block.id, "content": out, "is_error": is_error}
+
+    # ---------- Chiamate di servizio (riassunti, abitudini) ----------
+
+    async def ask_json(self, prompt: str, schema: dict) -> dict:
+        async with self.client.beta.messages.stream(
+            model=self.s.bg_model,
+            max_tokens=16000,
+            messages=[{"role": "user", "content": prompt}],
+            output_config={"effort": self.s.bg_effort, "format": {"type": "json_schema", "schema": schema}},
+            **_fallback(self.s.bg_model),
+        ) as stream:
+            msg = await stream.get_final_message()
+        if msg.stop_reason != "end_turn":
+            raise RuntimeError(f"risposta incompleta: {msg.stop_reason}")
+        return json.loads(next(b.text for b in msg.content if b.type == "text"))
+
+
+def transcript(messages: list) -> str:
+    """Testo leggibile di una sessione (solo ciò che è stato detto, senza strumenti)."""
+    lines = []
+    for m in messages:
+        content = m["content"]
+        if isinstance(content, str):
+            text = content.split("</contesto>")[-1].strip()
+            if text:
+                lines.append(f"{'Utente' if m['role'] == 'user' else 'Jarvis'}: {text}")
+            continue
+        for b in content:
+            if getattr(b, "type", None) == "text" and b.text.strip():
+                lines.append(f"Jarvis: {b.text.strip()}")
+    return "\n".join(lines)
