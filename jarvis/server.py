@@ -18,6 +18,7 @@ from .background import Background
 from .brain import Brain
 from .config import Settings
 from .ha import HomeAssistant
+from .hush import Hush
 from .memory import Memory
 from .tools import ToolBox
 from .tts import FILLERS, Voice, strip_tags, strip_tags_stream
@@ -42,6 +43,7 @@ async def lifespan(_: FastAPI):
     bg = Background(settings, ha, memory, brain, tools)
     voice = Voice(settings)
     ui_bridge = tools.ui = UiBridge(ha, brain.bus, settings.data_dir)
+    hush = brain.hush = Hush(settings, ha, brain.bus, brain.now)
 
     async def timer_done(name: str) -> None:  # allo scadere Jarvis lo dice dallo speaker
         if tools.on_speak:
@@ -62,7 +64,7 @@ async def lifespan(_: FastAPI):
     await tools.paperclip.start()
     bg.start()
     ui_bridge.start()
-    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, mcp=tools.mcp)
+    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -84,6 +86,7 @@ class ConverseIn(BaseModel):
     room: str = ""
     client: str = ""  # id dell'interfaccia che ha fatto la richiesta (vuoto = speaker di casa)
     audio_tags: bool | None = None  # il client sa pronunciare le indicazioni [tra quadre]
+    whisper: bool | None = None  # la persona ha sussurrato (lo misura l'interfaccia dal microfono)
 
 
 class TtsIn(BaseModel):
@@ -122,6 +125,7 @@ async def converse(body: ConverseIn) -> StreamingResponse:
     async def gen():
         full = ""
         bus.publish({"type": "user", "text": body.text, "client": body.client})
+        state["hush"].hear(body.text, body.whisper)
         tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
         stream = state["brain"].converse(body.text, body.room)
         try:
@@ -145,7 +149,8 @@ async def events() -> StreamingResponse:
         q = bus.subscribe()
         try:
             yield ": connesso\n\n"
-            yield _sse("ui", state["ui"].snapshot())  # timer in corso e meteo, per chi si collega adesso
+            # timer in corso, meteo e sottovoce, per chi si collega adesso
+            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh()})
             while True:
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=20)
@@ -167,7 +172,7 @@ def _voice() -> Voice:
 @app.post("/v1/tts", dependencies=[Depends(auth)])
 async def tts(body: TtsIn) -> StreamingResponse:
     """Audio di una frase. L'errore del fornitore arriva come 502 prima che parta lo stream."""
-    stream = _voice().stream(body.text)
+    stream = _voice().stream(state["hush"].voice(body.text))
     try:
         first = await anext(stream)
     except StopAsyncIteration:

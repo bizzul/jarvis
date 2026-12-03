@@ -112,6 +112,7 @@ class Brain:
         self.system_advised = self.system + ADVISOR_NOTE
         self.bus = Bus()
         self.on_session_end = None  # callback(messages) -> coroutine, impostato da background
+        self.hush = None  # Hush: quando parlare sottovoce, impostato dal server
 
     def now(self) -> datetime:
         return datetime.now(ZoneInfo(self.s.timezone))
@@ -133,6 +134,8 @@ class Brain:
 
     def _context(self, text: str, room: str, new_session: bool) -> str:
         lines = [f"Ora: {self.now():%A %d %B %Y, %H:%M}", f"Stanza: {room or 'sconosciuta'}"]
+        if self.hush and (quiet := self.hush.context()):
+            lines.append(quiet)
         if new_session and (intro := self._session_intro()):
             lines.append(intro)
         hits = self.memory.search(text, k=5, kinds=("fact", "episode", "profile"), min_score=0.3) if self.memory.ready else []

@@ -206,7 +206,7 @@
     sentence = cleanText(sentence);
     const u = new SpeechSynthesisUtterance(sentence), offset = spokenOffset;
     spokenOffset += sentence.length;
-    u.lang = 'it-IT'; u.rate = 1.05;
+    u.lang = 'it-IT'; u.rate = 1.05; if (quiet) u.volume = 0.4;
     const v = speechSynthesis.getVoices().find((x) => x.lang.startsWith('it'));
     if (v) u.voice = v;
     u.onstart = () => { speech.sync = offset; };
@@ -226,12 +226,13 @@
   }
 
   // ---------- Voce del server ----------
-  let serverVoice = false, actx = null, analyser = null, wave = null, gen = 0, playing = null, chain = Promise.resolve(), busy = 0, fillers = [], fillerTimer = 0;
+  let serverVoice = false, actx = null, analyser = null, wave = null, out = null, quiet = false, gen = 0, playing = null, chain = Promise.resolve(), busy = 0, fillers = [], fillerTimer = 0;
   function audio() {
     if (!actx) {
       actx = new (window.AudioContext || window.webkitAudioContext)();
       analyser = actx.createAnalyser(); analyser.fftSize = 512; wave = new Uint8Array(analyser.fftSize);
-      analyser.connect(actx.destination);
+      out = actx.createGain(); out.gain.value = quiet ? 0.6 : 1;  // sottovoce: anche il volume scende
+      analyser.connect(out); out.connect(actx.destination);
     }
     if (actx.state === 'suspended') actx.resume();
     return actx;
@@ -285,7 +286,7 @@
     });
   }
   function hum() {  // "mmh…" mentre pensa, se la risposta tarda
-    if (!fillers.length || !speech.tts || !serverVoice) return;
+    if (!fillers.length || !speech.tts || !serverVoice || quiet) return;  // sottovoce: niente «mmh» a voce piena
     const my = gen, buf = fillers[Math.floor(Math.random() * fillers.length)];
     busy++;
     chain = chain.then(async () => { if (my === gen) { await play(buf); if (my === gen) busy--; } });
@@ -584,10 +585,11 @@
     $('aura').style.color = `rgb(${c})`;
   }
   ambient(); setInterval(ambient, 20000);
-  // Dal server (evento «ui»): { gesture, text, timer: secondi | { name, seconds, total, paused, done }, timers: [...], sync, weather }.
+  // Dal server (evento «ui»): { gesture, text, timer: secondi | { name, seconds, total, paused, done }, timers: [...], sync, weather, hush }.
   function ui(d) {
     if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); }
     if (d.sync) synced = true;
+    if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
     if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
       const names = d.timers.map((t) => String(t.name || '').trim().toLowerCase());
       for (const x of [...timers]) if (!names.includes(x.name)) dropTimer(x);
@@ -725,6 +727,7 @@
     if (tone) { if (now > tone.end || state !== 'speaking') tone = null; else amp = ease((now - tone.t0) / 250) * ease((tone.end - now) / 450); }
     const kind = tone?.kind;
     smile = kind === 'laugh' ? amp : kind === 'bright' ? amp * 0.6 : 0; shake = kind === 'laugh' ? amp : 0; hush = kind === 'hush' ? amp : 0; sigh = kind === 'sigh' ? amp : 0;
+    if (quiet && state === 'speaking') hush = Math.max(hush, 0.75 * ease((now - changed) / 1700));
     if (shake) want = Math.min(1, Math.max(want, 0.3) + shake * 0.2 * (1 + Math.sin(t * 26)));
     if (sigh) want = Math.max(want, 0.7 * sigh);
     // chi parla al microfono
@@ -842,7 +845,7 @@
   const auth = () => ({ Authorization: 'Bearer ' + token });
   function gate() { $('gate').classList.add('on'); $('token').focus(); }
 
-  async function send(text) {
+  async function send(text, whisper) {  // whisper: true/false se il microfono l'ha misurato
     text = text.trim();
     if (!text) return;
     setText($('heard'), text);
@@ -851,7 +854,7 @@
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 900); }
     try {
       const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
-        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice }) });
+        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper }) });
       if (r.status === 401) { setState('idle'); return gate(); }
       if (!r.ok) throw new Error(r.status);
       let cont = false;
@@ -909,6 +912,26 @@
       : 'Il microfono non parte' + (n ? ' (' + n + ').' : '.'));
     if (state === 'listening') setState('idle');
   }
+  // Un sussurro è voce senza corde vocali: fruscio, niente nota. Qui si cerca la nota (85-350 Hz)
+  // con l'autocorrelazione del pezzo di suono appena sentito; true se c'è.
+  function voiced(buf, rate) {
+    const step = Math.max(1, Math.round(rate / 12000)), n = Math.floor(buf.length / step), x = new Float32Array(n);
+    let mean = 0;
+    for (let i = 0; i < n; i++) { let a = 0; for (let j = 0; j < step; j++) a += buf[i * step + j]; x[i] = a / step - 128; mean += x[i]; }
+    mean /= n;
+    let e = 0;
+    for (let i = 0; i < n; i++) { x[i] -= mean; e += x[i] * x[i]; }
+    if (e < 1e-6) return false;
+    const r = rate / step, lo = Math.floor(r / 350), hi = Math.min(n - 32, Math.ceil(r / 85));
+    let best = 0;
+    for (let lag = lo; lag <= hi; lag++) {
+      let c = 0, a = 0, b = 0;
+      for (let i = 0; i + lag < n; i++) { c += x[i] * x[i + lag]; a += x[i] * x[i]; b += x[i + lag] * x[i + lag]; }
+      const k = c / Math.sqrt(a * b + 1e-9);
+      if (k > best) best = k;
+    }
+    return best > 0.5;
+  }
   async function record() {
     let stream;
     rec = { stop() { this.cancelled = true; } };  // segnaposto finché il permesso non arriva
@@ -917,17 +940,17 @@
     catch (err) { rec = null; return micError(err); }
     if (pending.cancelled) { stream.getTracks().forEach((t) => t.stop()); rec = null; return; }
     const mr = new MediaRecorder(stream), chunks = [];
-    const ear = audio().createAnalyser(); ear.fftSize = 512;
+    const ear = audio().createAnalyser(); ear.fftSize = 2048;  // ~40 ms: abbastanza per sentire se la voce ha un'intonazione
     const src = actx.createMediaStreamSource(stream); src.connect(ear);  // non va alle casse
     const buf = new Uint8Array(ear.fftSize), t0 = performance.now();
-    let spoke = 0, quietSince = 0, floor = 0.02;
+    let spoke = 0, quietSince = 0, floor = 0.02, frames = 0, sung = 0;
     setState('listening'); setText($('heard'), ''); sayNote('');
     const timer = setInterval(() => {
       ear.getByteTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += (v - 128) ** 2;
       const rms = Math.sqrt(sum / buf.length) / 128, now = performance.now(); mic = rms;
       if (!spoke) floor = Math.min(0.06, floor * 0.9 + rms * 0.1);  // rumore di fondo
-      if (rms > Math.max(0.035, floor * 2.5)) { spoke = spoke || now; quietSince = 0; }
+      if (rms > Math.max(0.025, floor * 2.5)) { spoke = spoke || now; quietSince = 0; frames++; if (voiced(buf, actx.sampleRate)) sung++; }
       else if (spoke && !quietSince) quietSince = now;
       const done = spoke ? (quietSince && now - quietSince > 1100) || now - t0 > 45000 : now - t0 > 7000;
       if (done) mr.stop();
@@ -942,7 +965,7 @@
         const r = await fetch('/v1/stt', { method: 'POST', headers: { 'Content-Type': type, ...auth() }, body: new Blob(chunks, { type }) });
         if (!r.ok) throw new Error(r.status);
         const { text } = await r.json();
-        if (text) { talk = true; return send(text); }
+        if (text) { talk = true; return send(text, frames >= 6 && sung / frames < 0.18); }  // quasi mai intonata: era un sussurro
         setState('idle');
       } catch { setState('idle'); sayNote('Non sono riuscito a capire l\'audio.'); }
     };
@@ -998,7 +1021,7 @@
       }
     })();
   } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
-  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui };
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; } };
 })();
 </script>
 </body>

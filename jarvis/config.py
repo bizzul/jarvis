@@ -68,6 +68,15 @@ class Settings(BaseSettings):
     quiet_end_hour: int = 8
     default_satellite: str = "assist_satellite.home_assistant_voice_09cae1_assist_satellite"
 
+    # Sottovoce: Jarvis sussurra se glielo chiedi, se sussurri tu, e in questi casi di casa
+    whisper_states: str = "input_select.omar_status=sleeping,input_boolean.bedtime=on"  # entità=stato, separati da virgola
+    whisper_dark: bool = True  # di notte (ore di silenzio) con tutte le luci spente
+    # pezzi di entity_id delle "luci" che non illuminano la casa: LED di stato, esterno, garage, forno…
+    whisper_ignore_lights: str = (
+        "status_led,mmwave_led,esp32_led,zwa_2_led,led_ring,switch_status,indicator,_screen,outdoor,esterna,patio,"
+        "garage,floodlight,oven,exaust,magnete_porta,offuscamento,switch_porta"
+    )
+
     # Apprendimento abitudini
     habits_hour: int = 3
     habits_days: int = 21
