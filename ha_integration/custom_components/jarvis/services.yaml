@@ -1,0 +1,21 @@
+cast_display:
+  name: Mostra una pagina su un display Cast
+  description: Apre una pagina web a tutto schermo su un display Google Cast (Nest Hub) con DashCast. Usata per tenere Jarvis in kiosk sullo schermo.
+  fields:
+    entity_id:
+      name: Display
+      description: Il display Google Cast su cui mostrare la pagina.
+      required: true
+      selector:
+        entity:
+          filter:
+            integration: cast
+            domain: media_player
+    url:
+      name: Indirizzo
+      description: L'indirizzo della pagina da mostrare.
+      required: true
+      example: "http://192.168.2.137:8765/?kiosk"
+      selector:
+        text:
+          type: url
