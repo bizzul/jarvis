@@ -76,8 +76,28 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Jarvis", lifespan=lifespan)
 
 
-def auth(authorization: str = Header(default="")) -> None:
-    if settings.api_token and not secrets.compare_digest(authorization, f"Bearer {settings.api_token}"):
+def _public_token() -> str:
+    """Il token chiesto a chi arriva da fuori casa. Sta in data/public_token, creato al primo avvio."""
+    path = Path(settings.data_dir) / "public_token"
+    try:
+        return path.read_text().strip()
+    except OSError:
+        token = secrets.token_urlsafe(24)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(token + "\n")
+        path.chmod(0o600)
+        return token
+
+
+PUBLIC_TOKEN = _public_token()
+
+
+def auth(request: Request, authorization: str = Header(default="")) -> None:
+    """In casa vale JARVIS_API_TOKEN (vuoto = aperto). Da fuori, cioè dal tunnel Cloudflare che aggiunge
+    le sue intestazioni a ogni richiesta, il token serve sempre."""
+    outside = "cf-connecting-ip" in request.headers or "cf-ray" in request.headers
+    token = settings.api_token or (PUBLIC_TOKEN if outside else "")
+    if token and not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
         raise HTTPException(401, "token non valido")
 
 
@@ -329,3 +349,19 @@ async def learn() -> dict:
 @app.post("/v1/proactive/tick", dependencies=[Depends(auth)])
 async def tick(force: bool = False) -> dict:
     return {"result": await state["bg"].proactive_tick("richiesta manuale", force=force)}
+
+
+# Quel che serve per installare la pagina sul telefono come app.
+_APP_FILES = {
+    "manifest.webmanifest": "application/manifest+json",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "apple-touch-icon.png": "image/png",
+}
+
+
+@app.get("/{name}", include_in_schema=False)
+async def app_file(name: str) -> FileResponse:
+    if name not in _APP_FILES:
+        raise HTTPException(404)
+    return FileResponse(Path(__file__).parent / "ui" / name, media_type=_APP_FILES[name])

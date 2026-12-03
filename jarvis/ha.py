@@ -12,6 +12,11 @@ from . import net
 log = logging.getLogger("jarvis.ha")
 
 Listener = Callable[[str, dict | None, dict | None], Awaitable[None]]
+EventListener = Callable[[str, dict], Awaitable[None]]
+
+# Eventi di Home Assistant che Jarvis ascolta oltre ai cambi di stato.
+# jarvis_said: un'automazione ha fatto dire qualcosa a Jarvis da uno speaker ({"message": ..., "satellites": [...]}).
+EVENTS = ("jarvis_said",)
 
 
 class HomeAssistant:
@@ -21,6 +26,7 @@ class HomeAssistant:
         self.states: dict[str, dict] = {}
         self.entity_area: dict[str, str] = {}
         self.listeners: list[Listener] = []
+        self.event_listeners: list[EventListener] = []
         self.connected = False
         self._session: aiohttp.ClientSession | None = None
         self._task: asyncio.Task | None = None
@@ -70,6 +76,8 @@ class HomeAssistant:
             for mid, typ in cmds.items():
                 await ws.send_json({"id": mid, "type": typ})
             await ws.send_json({"id": 5, "type": "subscribe_events", "event_type": "state_changed"})
+            for n, event_type in enumerate(EVENTS):
+                await ws.send_json({"id": 6 + n, "type": "subscribe_events", "event_type": event_type})
 
             results: dict[int, Any] = {}
             async for msg in ws:
@@ -83,7 +91,15 @@ class HomeAssistant:
                         self.connected = True
                         log.info("HA connesso: %d entità", len(self.states))
                 elif data.get("type") == "event":
-                    await self._on_event(data["event"]["data"])
+                    event = data["event"]
+                    if event.get("event_type", "state_changed") == "state_changed":
+                        await self._on_event(event["data"])
+                    else:
+                        for listener in self.event_listeners:
+                            try:
+                                await listener(event["event_type"], event.get("data") or {})
+                            except Exception:  # noqa: BLE001
+                                log.exception("listener di evento fallito")
 
     def _load(self, r: dict[int, Any]) -> None:
         areas = {a["area_id"]: a["name"] for a in r[1]}

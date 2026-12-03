@@ -47,6 +47,8 @@ class Background:
         brain.on_session_end = self.archive_session
         tools.on_speak = self._speak
         ha.listeners.append(self._on_state)
+        ha.event_listeners.append(self._on_event)
+        self._last_satellite: tuple[str, float] = ("", 0.0)  # lo speaker a cui si è parlato per ultimo, e quando
 
     def start(self) -> None:
         self._tasks = [asyncio.create_task(self._habits_loop()), asyncio.create_task(self._proactive_loop())]
@@ -64,8 +66,10 @@ class Background:
         if new["state"] in ("unavailable", "unknown") or old["state"] in ("unavailable", "unknown"):
             return
         name = new["attributes"].get("friendly_name", entity_id)
-        if entity_id == self.s.default_satellite:  # lo speaker ascolta / elabora / parla: il display lo segue
-            self.brain.bus.publish({"type": "satellite", "state": new["state"]})
+        if domain == "assist_satellite":  # uno speaker ascolta / elabora / parla: il display lo segue
+            if new["state"] == "listening":
+                self._last_satellite = (entity_id, time.time())
+            self.brain.bus.publish({"type": "satellite", "state": new["state"], "room": self.ha.entity_area.get(entity_id, "")})
         if domain == "binary_sensor":
             kind = new["attributes"].get("device_class")
             if kind in SAFETY and new["state"] == "on":
@@ -184,10 +188,28 @@ class Background:
 
     # ---------- Proattività ----------
 
+    def _satellites(self, one: bool) -> list[str]:
+        """Da quali speaker parlare di propria iniziativa: quello usato negli ultimi minuti; altrimenti tutti
+        quelli accesi per un annuncio, uno solo (il predefinito) se poi deve ascoltare la risposta."""
+        up = [e for e, s in self.ha.states.items() if e.startswith("assist_satellite.") and s["state"] not in ("unavailable", "unknown")]
+        last, when = self._last_satellite
+        if last in up and time.time() - when < 15 * 60:
+            return [last]
+        if one or not up:
+            return [self.s.default_satellite if self.s.default_satellite in up or not up else up[0]]
+        return up
+
+    async def _on_event(self, event_type: str, data: dict) -> None:
+        """Un'automazione di casa ha fatto dire qualcosa a Jarvis: lo mostrano le pagine e lui se ne ricorda."""
+        message = str(data.get("message") or "").strip()
+        if event_type == "jarvis_said" and message:
+            self.brain.session.notes.append(message)
+            self.brain.bus.publish({"type": "say", "text": message})
+
     async def _speak(self, message: str, expects_reply: bool) -> None:
         service = "start_conversation" if expects_reply else "announce"
         key = "start_message" if expects_reply else "message"
-        await self.ha.call_service("assist_satellite", service, {"entity_id": self.s.default_satellite, key: message})
+        await self.ha.call_service("assist_satellite", service, {"entity_id": self._satellites(one=expects_reply), key: message})
         self._spoken_today.append((time.time(), message))
         self.brain.session.notes.append(message)
         self.brain.bus.publish({"type": "say", "text": message})
