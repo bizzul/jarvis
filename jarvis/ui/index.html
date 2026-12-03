@@ -457,6 +457,7 @@
     }
     if (speech.pos <= 0) return;
     if (gesture?.mini && performance.now() - gesture.t0 < 2000) return;  // ogni figura resta almeno un paio di secondi
+    if (later.length) { const n = later.shift(); if (n !== cueLast) cue(cueLast = n); return; }  // azioni vere fatte mentre pensava
     while (cues.some(([at]) => at > cueAt && at < speech.pos - 45)) cueAt = cues.find(([at]) => at > cueAt)[0];  // troppo tardi: salta
     const c = cues.find(([at]) => at > cueAt && at - 8 <= speech.pos);
     if (!c) return;
@@ -496,14 +497,14 @@
 
   // Timer: stanno in un angolo e non disturbano la conversazione. Possono essere più d'uno, ognuno col
   // suo nome («pasta», «forno»); negli ultimi dieci secondi, se Jarvis è a riposo, lo sciame conta al centro.
-  let timers = [], tclock = {};
+  let timers = [], tclock = {}, synced = false;  // synced: i timer arrivano dal server, non si indovinano più dal testo
   const DOTS = Array.from({ length: 16 }, (_, i) => { const a = -Math.PI / 2 + (i + 0.5) / 16 * TAU;
     return `<circle cx="${(12 + Math.cos(a) * 9).toFixed(2)}" cy="${(12 + Math.sin(a) * 9).toFixed(2)}" r="1.15"/>`; }).join('');
   function dropTimer(x, wait = 0) {
     timers = timers.filter((y) => y !== x);
     setTimeout(() => { x.el.classList.add('out'); setTimeout(() => x.el.remove(), 700); }, wait);
   }
-  function setTimer(sec, name) {  // stesso nome: lo sostituisce; zero secondi: lo toglie
+  function setTimer(sec, name, total, paused) {  // stesso nome: lo sostituisce; zero secondi: lo toglie
     name = String(name || '').trim().toLowerCase();
     const old = timers.find((x) => x.name === name);
     if (old) dropTimer(old);
@@ -513,12 +514,13 @@
     el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${DOTS}</svg><b></b><span></span>`;
     el.querySelector('b').textContent = name;
     $('timers').append(el); void el.offsetWidth; el.classList.remove('out');
-    timers.push({ name, t0: performance.now(), dur: sec * 1000, el, dots: [...el.querySelectorAll('circle')], label: el.querySelector('span'), shown: -1 });
+    const dur = Math.max(sec, total || 0) * 1000;  // total: la durata intera, se il timer era già partito
+    timers.push({ name, t0: performance.now() - (dur - sec * 1000), dur, paused: !!paused, left: sec * 1000, el, dots: [...el.querySelectorAll('circle')], label: el.querySelector('span'), shown: -1 });
   }
   function tickTimers(now) {  // -> millisecondi al prossimo che scade
     let next = Infinity;
     for (const x of [...timers]) {
-      const left = x.dur - (now - x.t0), sec = Math.max(0, Math.ceil(left / 1000));
+      const left = x.paused ? x.left : x.dur - (now - x.t0), sec = Math.max(0, Math.ceil(left / 1000));
       if (sec !== x.shown) {
         x.shown = sec;
         const h = sec / 3600 | 0, m = (sec / 60 | 0) % 60, ss = String(sec % 60).padStart(2, '0');
@@ -533,6 +535,13 @@
     }
     return next;
   }
+  function putTimer(t) {  // dal server: { name, seconds, total, paused, done }
+    const name = String(t.name || '').trim().toLowerCase(), x = timers.find((y) => y.name === name), now = performance.now();
+    if (t.done) { if (x) { x.paused = false; x.t0 = now - x.dur; } return; }  // scaduto davvero: campanella
+    const left = x && (x.paused ? x.left : x.dur - (now - x.t0));
+    if (x && t.seconds > 0 && !!t.paused === x.paused && Math.abs(left - t.seconds * 1000) < 2500) return;  // già giusto: niente sfarfallio
+    setTimer(+t.seconds, name, +t.total || 0, t.paused);
+  }
   const NOTNAME = /^(?:per|con|tra|fra|che|impostato|avviato|partito|pronto|attivo|scade|scaduto|annullato|cancellato|fermato|eliminato|rimosso|del|della|dello|dei|delle|degli|una|uno|sta|alla|ancora|già|ora|adesso|nuovo|chiamato|suona|finisce|finito|termina|terminato|mancano|manca|restano|resta|second[oi]|minut[oi]|or[ae])$/;
   function timerName(str) {  // «timer della pasta», «timer forno», «timer di dieci minuti per il riso»
     const ok = (w) => w && !NOTNAME.test(w) && !(w in NUM);
@@ -542,7 +551,7 @@
     return m && ok(m[1]) ? m[1] : '';
   }
   function readTimer(low, h) {  // capisce dai testi quali timer sono partiti o sono stati tolti
-    if (/non riesco|non posso|purtroppo|errore/.test(low)) return;
+    if (synced || /non riesco|non posso|purtroppo|errore/.test(low)) return;
     const asked = /\btimer\b/.test(h) ? h : '';
     for (const sent of low.split(/(?<=[.!?…])\s+/)) {
       if (!/\btimer\b/.test(sent)) continue;
@@ -568,10 +577,16 @@
     $('aura').style.color = `rgb(${c})`;
   }
   ambient(); setInterval(ambient, 20000);
-  // Suggerimenti dal server (evento «ui», facoltativo): { gesture, text, timer: secondi | { name, seconds }, weather }.
+  // Dal server (evento «ui»): { gesture, text, timer: secondi | { name, seconds, total, paused, done }, timers: [...], sync, weather }.
   function ui(d) {
     if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); }
-    if (d.timer !== undefined) typeof d.timer === 'object' && d.timer ? setTimer(+d.timer.seconds, d.timer.name) : setTimer(+d.timer);
+    if (d.sync) synced = true;
+    if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
+      const names = d.timers.map((t) => String(t.name || '').trim().toLowerCase());
+      for (const x of [...timers]) if (!names.includes(x.name)) dropTimer(x);
+      d.timers.forEach(putTimer);
+    }
+    if (d.timer != null) putTimer(typeof d.timer === 'object' ? d.timer : { seconds: +d.timer });
     const figs = [d.text, d.gesture].flat().filter((x) => x != null);
     if (figs.length) soon(...figs);
   }

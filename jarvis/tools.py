@@ -82,7 +82,20 @@ SPEAK = _tool(
     ["message"],
 )
 
-CONVERSATION_TOOLS = [HOME_SEARCH, HOME_GET, HOME_CALL, REMEMBER, RECALL, FORGET]
+TIMER = _tool(
+    "timer",
+    "Timer e conti alla rovescia tenuti da Jarvis (pasta, forno, bucato, pausa...). Usalo ogni volta che ti chiedono "
+    "un timer: allo scadere avvisi tu dallo speaker e il display lo mostra con il suo nome. action=set avvia il timer "
+    "(sostituisce quello con lo stesso nome), cancel lo toglie, list elenca quelli attivi con il tempo rimasto.",
+    {
+        "action": {"type": "string", "enum": ["set", "cancel", "list"]},
+        "name": {"type": "string", "description": "Nome breve, una parola se possibile: 'pasta', 'forno'. Vuoto se non serve."},
+        "seconds": {"type": "integer", "description": "Durata in secondi (solo per set)."},
+    },
+    ["action"],
+)
+
+CONVERSATION_TOOLS = [HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 _SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, SPEAK)}
 
@@ -91,6 +104,7 @@ class ToolBox:
     def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory) -> None:
         self.s, self.ha, self.memory = settings, ha, memory
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
+        self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
     async def run(self, name: str, args: object) -> tuple[str, bool]:
         """Esegue uno strumento. Ritorna (risultato, is_error)."""
@@ -123,7 +137,19 @@ class ToolBox:
         if entity_id:
             payload["entity_id"] = entity_id
         log.info("home_call %s.%s %s", domain, service, payload)
-        return str(await self.ha.call_service(domain, service, payload, want_response))
+        out = str(await self.ha.call_service(domain, service, payload, want_response))
+        if self.ui and not want_response:
+            self.ui.action(domain, service)
+        return out
+
+    async def _timer(self, action: str, name: str = "", seconds: int = 0) -> str:
+        if self.ui is None:
+            return "timer non disponibili"
+        if action == "set":
+            return self.ui.set_timer(name, seconds)
+        if action == "cancel":
+            return self.ui.cancel_timer(name)
+        return self.ui.list_timers()
 
     async def _remember(self, text: str, kind: str) -> str:
         return f"salvato (id {await asyncio.to_thread(self.memory.add, text, kind)})"

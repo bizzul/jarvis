@@ -20,6 +20,7 @@ from .ha import HomeAssistant
 from .memory import Memory
 from .tools import ToolBox
 from .tts import FILLERS, Voice, strip_tags, strip_tags_stream
+from .ui_events import UiBridge
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("jarvis")
@@ -39,11 +40,20 @@ async def lifespan(_: FastAPI):
     brain = Brain(settings, memory, tools)
     bg = Background(settings, ha, memory, brain, tools)
     voice = Voice(settings)
+    ui_bridge = tools.ui = UiBridge(ha, brain.bus, settings.data_dir)
+
+    async def timer_done(name: str) -> None:  # allo scadere Jarvis lo dice dallo speaker
+        if tools.on_speak:
+            await tools.on_speak(f"Il timer {name} è scaduto." if name else "Il timer è scaduto.", False)
+
+    ui_bridge.on_expire = timer_done
     await voice.start()
     await ha.start()
     bg.start()
-    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice)
+    ui_bridge.start()
+    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge)
     yield
+    ui_bridge.stop()
     bg.stop()
     await voice.stop()
     await ha.stop()
@@ -116,13 +126,14 @@ async def converse(body: ConverseIn) -> StreamingResponse:
 
 @app.get("/v1/events", dependencies=[Depends(auth)])
 async def events() -> StreamingResponse:
-    """Flusso live per l'interfaccia: user / delta / done / say."""
+    """Flusso live per l'interfaccia: user / delta / done / say / ui."""
     bus = state["brain"].bus
 
     async def gen():
         q = bus.subscribe()
         try:
             yield ": connesso\n\n"
+            yield _sse("ui", state["ui"].snapshot())  # timer in corso e meteo, per chi si collega adesso
             while True:
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=20)
