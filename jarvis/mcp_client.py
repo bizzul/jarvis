@@ -48,6 +48,11 @@ class Entry:
     def __init__(self, path: Path) -> None:
         self.path, self.name = path, path.stem
         self.data: dict = json.loads(path.read_text()) if path.exists() else {}
+        # stato in memoria, per la pagina Impostazioni
+        self.status, self.error, self.auth_url = "connecting", "", ""
+        self.found: list = []  # tutti gli strumenti offerti dal server
+        self.pending: asyncio.Future | None = None
+        self.task: asyncio.Task | None = None
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,11 +76,11 @@ class Entry:
         self.data.setdefault("oauth", {})["client"] = client_info.model_dump(mode="json", exclude_none=True)
         self.save()
 
-    def http(self, interactive: bool = False) -> httpx2.AsyncClient:
-        """Client HTTP con l'accesso giusto. Senza `interactive` un accesso scaduto è un errore,
-        non una finestra del browser."""
+    def http(self, redirect=None, callback=None) -> httpx2.AsyncClient:
+        """Client HTTP con l'accesso giusto. `redirect` e `callback` servono solo al primo accesso
+        OAuth: senza, un accesso scaduto è un errore e non una richiesta di login."""
         auth = None
-        if interactive or "oauth" in self.data:
+        if redirect or "oauth" in self.data:
             auth = OAuthClientProvider(
                 server_url=self.data["url"],
                 client_metadata=OAuthClientMetadata(
@@ -85,19 +90,37 @@ class Entry:
                     response_types=["code"],
                 ),
                 storage=self,
-                redirect_handler=_open_browser if interactive else None,
-                callback_handler=_wait_callback if interactive else None,
+                redirect_handler=redirect,
+                callback_handler=callback,
             )
         return httpx2.AsyncClient(
             headers=self.data.get("headers") or {}, auth=auth, timeout=httpx2.Timeout(30.0, read=120.0)
         )
 
-    async def list_tools(self, interactive: bool = False) -> list:
-        async with self.http(interactive) as http:
+    async def list_tools(self, redirect=None, callback=None) -> list:
+        async with self.http(redirect, callback) as http:
             async with Client(streamable_http_client(self.data["url"], http_client=http)) as client:
                 tools = (await client.list_tools()).tools
         only = self.data.get("only")
-        return [t for t in tools if not only or t.name in only]
+        self.found = [t for t in tools if not only or t.name in only]
+        return self.found
+
+    def active(self) -> list:
+        off = set(self.data.get("off") or [])
+        return [t for t in self.found if t.name not in off]
+
+    def public(self) -> dict:
+        """Quello che la pagina Impostazioni può vedere: mai token né intestazioni."""
+        off = set(self.data.get("off") or [])
+        kind = "oauth" if "oauth" in self.data else "token" if self.data.get("headers") else "libero"
+        return {
+            "name": self.name, "url": self.data.get("url", ""), "auth": kind,
+            "status": self.status, "error": self.error, "auth_url": self.auth_url,
+            "tools": [
+                {"name": t.name, "description": (t.description or t.title or "").strip()[:240], "on": t.name not in off}
+                for t in self.found
+            ],
+        }
 
     async def call(self, tool: str, args: dict) -> tuple[str, bool]:
         async with self.http() as http:
@@ -140,30 +163,56 @@ async def _wait_callback() -> AuthorizationCodeResult:
     return AuthorizationCodeResult(code=got["code"], state=got.get("state"), iss=got.get("iss"))
 
 
+def _explain(err: BaseException) -> str:
+    while isinstance(err, BaseExceptionGroup) and err.exceptions:
+        err = err.exceptions[0]
+    if isinstance(err, TimeoutError):
+        return "nessuna risposta in tempo"
+    return (str(err) or type(err).__name__)[:300]
+
+
 class McpHub:
     """Tutti i server configurati: elenco strumenti all'avvio, chiamate su richiesta."""
 
     def __init__(self, data_dir: str) -> None:
         self.dir = Path(data_dir) / "mcp"
-        self.tools: list[dict] = []  # definizioni per Claude; fisse dopo l'avvio (la cache resta valida)
+        self.entries: dict[str, Entry] = {}
+        self.tools: list[dict] = []  # definizioni per Claude: cambiano solo quando cambi le impostazioni
         self._route: dict[str, tuple[Entry, str]] = {}
 
     async def start(self) -> None:
-        entries = [Entry(p) for p in sorted(self.dir.glob("*.json"))]
-        found = await asyncio.gather(*(asyncio.wait_for(e.list_tools(), 30) for e in entries), return_exceptions=True)
-        for entry, tools in zip(entries, found):
-            if isinstance(tools, BaseException):
-                log.warning("server MCP %s non disponibile: %r", entry.name, tools)
+        self.entries = {p.stem: Entry(p) for p in sorted(self.dir.glob("*.json"))}
+        await asyncio.gather(*(self._load(e) for e in self.entries.values()))
+        self._rebuild()
+
+    async def _load(self, entry: Entry, redirect=None, callback=None, wait: float = 30) -> None:
+        entry.status, entry.error = "connecting", ""
+        try:
+            await asyncio.wait_for(entry.list_tools(redirect, callback), wait)
+            entry.status = "ok"
+            log.info("server MCP %s: %d strumenti", entry.name, len(entry.found))
+        except BaseException as err:  # noqa: BLE001 - un server rotto non deve fermare Jarvis
+            if isinstance(err, asyncio.CancelledError):
+                raise
+            entry.status, entry.error = "error", _explain(err)
+            log.warning("server MCP %s non disponibile: %s", entry.name, entry.error)
+        finally:
+            entry.auth_url, entry.pending = "", None
+
+    def _rebuild(self) -> None:
+        tools, route = [], {}
+        for entry in self.entries.values():
+            if entry.status != "ok":
                 continue
-            for tool in tools:
+            for tool in entry.active():
                 name = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{entry.name}__{tool.name}")[:64]
-                self._route[name] = (entry, tool.name)
-                self.tools.append({
+                route[name] = (entry, tool.name)
+                tools.append({
                     "name": name,
                     "description": f"[{entry.name}] {tool.description or tool.title or tool.name}"[:2000],
                     "input_schema": tool.input_schema or {"type": "object", "properties": {}},
                 })
-            log.info("server MCP %s: %d strumenti", entry.name, len(tools))
+        self.tools, self._route = tools, route
 
     def has(self, name: str) -> bool:
         return name in self._route
@@ -171,6 +220,69 @@ class McpHub:
     async def call(self, name: str, args: dict) -> tuple[str, bool]:
         entry, tool = self._route[name]
         return await asyncio.wait_for(entry.call(tool, args), 90)
+
+    # ---------- Pagina Impostazioni ----------
+
+    def public(self) -> list[dict]:
+        return [e.public() for e in self.entries.values()]
+
+    def add(self, name: str, url: str, headers: dict | None = None) -> None:
+        """Collega un server in sottofondo. Se chiede l'accesso OAuth lo stato diventa
+        "authorize" con l'indirizzo da aprire, e si aspetta `finish`."""
+        self.remove(name)
+        entry = self.entries[name] = Entry(self.dir / f"{name}.json")
+        entry.data = {"url": url, **({"headers": headers} if headers else {})}
+        entry.task = asyncio.create_task(self._connect(entry, new=True))
+
+    def reconnect(self, name: str) -> None:
+        entry = self.entries[name]
+        if entry.task and not entry.task.done():
+            entry.task.cancel()
+        entry.task = asyncio.create_task(self._connect(entry, new=False))
+
+    async def _connect(self, entry: Entry, new: bool) -> None:
+        async def redirect(url: str) -> None:
+            entry.auth_url, entry.status = url, "authorize"
+            entry.pending = asyncio.get_running_loop().create_future()
+
+        async def callback() -> AuthorizationCodeResult:
+            return await entry.pending  # la risolve `finish`
+
+        web = not entry.data.get("headers")
+        await self._load(entry, redirect if web else None, callback if web else None, wait=600 if web else 30)
+        if entry.status == "ok":
+            entry.save()
+        elif new and entry.path.exists():
+            entry.path.unlink()  # resti di un accesso non completato
+        self._rebuild()
+
+    def finish(self, name: str, pasted: str) -> None:
+        """L'indirizzo a cui il browser è stato rimandato dopo l'accesso (contiene il codice)."""
+        entry = self.entries[name]
+        query = parse_qs(urlparse(pasted.strip()).query)
+        if not entry.pending or entry.pending.done():
+            raise ValueError("nessun accesso in attesa per questo server")
+        if "code" not in query:
+            raise ValueError("in questo indirizzo non c'è il codice di accesso: copia tutta la barra degli indirizzi")
+        entry.status = "connecting"
+        entry.pending.set_result(AuthorizationCodeResult(
+            code=query["code"][0], state=query.get("state", [None])[0], iss=query.get("iss", [None])[0]
+        ))
+
+    def set_off(self, name: str, off: list[str]) -> None:
+        entry = self.entries[name]
+        entry.data["off"] = sorted(set(off) & {t.name for t in entry.found})
+        entry.save()
+        self._rebuild()
+
+    def remove(self, name: str) -> None:
+        entry = self.entries.pop(name, None)
+        if not entry:
+            return
+        if entry.task and not entry.task.done():
+            entry.task.cancel()
+        entry.path.unlink(missing_ok=True)
+        self._rebuild()
 
 
 async def _add(args: argparse.Namespace) -> None:
@@ -184,7 +296,8 @@ async def _add(args: argparse.Namespace) -> None:
         user = input("Utente (email): ").strip()
         secret = getpass.getpass("Token API: ").strip()
         entry.data["headers"] = {"Authorization": "Basic " + base64.b64encode(f"{user}:{secret}".encode()).decode()}
-    tools = await entry.list_tools(interactive=not (args.bearer or args.basic))
+    web = not (args.bearer or args.basic)
+    tools = await entry.list_tools(_open_browser if web else None, _wait_callback if web else None)
     entry.save()
     print(f"{args.name}: {len(tools)} strumenti, salvato in {entry.path}")
     for tool in tools:

@@ -33,6 +33,9 @@ cancellare né segnare come letto.
 
 ## Server MCP
 
+Il modo più semplice è la pagina `/settings` (icona nella barra): collega, scollega e spegne i singoli strumenti.
+In alternativa, da riga di comando:
+
 Gli strumenti di server MCP remoti diventano strumenti di Jarvis. Ogni server è un file
 `data/mcp/<nome>.json`, creato da (su un computer con browser, se il server chiede l'accesso):
 

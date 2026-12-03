@@ -1,6 +1,7 @@
 """API HTTP: l'integrazione Home Assistant manda qui il testo riconosciuto e riceve la risposta in streaming."""
 
 import asyncio
+import base64
 import json
 import re
 import logging
@@ -52,7 +53,7 @@ async def lifespan(_: FastAPI):
     await tools.mcp.start()
     bg.start()
     ui_bridge.start()
-    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge)
+    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     bg.stop()
@@ -212,6 +213,86 @@ async def voices() -> list[dict]:
 @app.get("/", include_in_schema=False)
 async def ui() -> FileResponse:
     return FileResponse(Path(__file__).parent / "ui" / "index.html")
+
+
+@app.get("/settings", include_in_schema=False)
+async def settings_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "settings.html")
+
+
+class McpAdd(BaseModel):
+    name: str
+    url: str
+    auth: str = "auto"  # auto (libero oppure accesso nel browser) | bearer | basic
+    user: str = ""
+    secret: str = ""
+
+
+class McpCallback(BaseModel):
+    url: str
+
+
+class McpOff(BaseModel):
+    off: list[str]
+
+
+def _mcp_entry(name: str) -> None:
+    if name not in state["mcp"].entries:
+        raise HTTPException(404, "server MCP sconosciuto")
+
+
+@app.get("/v1/mcp", dependencies=[Depends(auth)])
+async def mcp_list() -> dict:
+    return {"servers": state["mcp"].public()}
+
+
+@app.post("/v1/mcp", dependencies=[Depends(auth)])
+async def mcp_add(body: McpAdd) -> dict:
+    name, url = body.name.strip().lower(), body.url.strip()
+    if not re.fullmatch(r"[a-z0-9]{1,20}", name):
+        raise HTTPException(422, "nome: solo lettere minuscole e cifre, massimo 20")
+    if not re.match(r"https?://[^\s/]+", url):
+        raise HTTPException(422, "indirizzo non valido: deve iniziare con https://")
+    headers = None
+    if body.auth in ("bearer", "basic"):
+        if not body.secret.strip() or (body.auth == "basic" and not body.user.strip()):
+            raise HTTPException(422, "manca il token" if body.auth == "bearer" else "mancano utente o token")
+        headers = {"Authorization": "Bearer " + body.secret.strip()} if body.auth == "bearer" else {
+            "Authorization": "Basic " + base64.b64encode(f"{body.user.strip()}:{body.secret.strip()}".encode()).decode()
+        }
+    state["mcp"].add(name, url, headers)
+    return {"ok": True}
+
+
+@app.post("/v1/mcp/{name}/callback", dependencies=[Depends(auth)])
+async def mcp_callback(name: str, body: McpCallback) -> dict:
+    _mcp_entry(name)
+    try:
+        state["mcp"].finish(name, body.url)
+    except ValueError as err:
+        raise HTTPException(422, str(err)) from None
+    return {"ok": True}
+
+
+@app.post("/v1/mcp/{name}/tools", dependencies=[Depends(auth)])
+async def mcp_tools(name: str, body: McpOff) -> dict:
+    _mcp_entry(name)
+    state["mcp"].set_off(name, body.off)
+    return {"ok": True}
+
+
+@app.post("/v1/mcp/{name}/reconnect", dependencies=[Depends(auth)])
+async def mcp_reconnect(name: str) -> dict:
+    _mcp_entry(name)
+    state["mcp"].reconnect(name)
+    return {"ok": True}
+
+
+@app.delete("/v1/mcp/{name}", dependencies=[Depends(auth)])
+async def mcp_remove(name: str) -> dict:
+    _mcp_entry(name)
+    state["mcp"].remove(name)
+    return {"ok": True}
 
 
 @app.get("/v1/memories", dependencies=[Depends(auth)])
