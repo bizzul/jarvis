@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import logging
 import secrets
 from contextlib import asynccontextmanager
@@ -67,6 +68,22 @@ class TtsIn(BaseModel):
     text: str
 
 
+# Frasi con cui si chiude il discorso: dopo queste lo speaker non resta in ascolto.
+_CLOSING = re.compile(
+    r"^\W*(ok(ay)?\s+)?(grazie( mille)?|basta( così)?|a posto( così)?|va bene( così)?|nient'?altro|niente|no( grazie)?|"
+    r"stop|ciao|buona ?notte|a dopo|a domani|perfetto( grazie)?)\W*(jarvis)?\W*$",
+    re.IGNORECASE,
+)
+
+
+def _keep_listening(said: str, reply: str) -> bool:
+    """Lo speaker riapre il microfono dopo la risposta? Sempre dopo una domanda di Jarvis;
+    altrimenti sì, a meno che la persona abbia appena chiuso il discorso."""
+    if reply.rstrip().endswith("?"):
+        return True
+    return settings.follow_up and bool(reply.strip()) and not _CLOSING.match(said.strip())
+
+
 def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -90,7 +107,7 @@ async def converse(body: ConverseIn) -> StreamingResponse:
                 full += delta
                 bus.publish({"type": "delta", "text": delta, "client": body.client})
                 yield _sse("delta", {"text": delta})
-            yield _sse("done", {"continue_conversation": full.rstrip().endswith("?")})
+            yield _sse("done", {"continue_conversation": _keep_listening(body.text, full)})
         finally:
             bus.publish({"type": "done", "text": strip_tags(full), "client": body.client})
 

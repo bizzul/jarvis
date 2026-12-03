@@ -31,7 +31,8 @@ class Settings(BaseSettings):
     tts_api_url: str = "https://api.elevenlabs.io/v1"
     stt_model: str = "scribe_v3"
     stt_language: str = "it"
-    speaker_audio_tags: bool = False  # true solo se il TTS della pipeline HA capisce le indicazioni
+    speaker_audio_tags: bool = False
+    follow_up: bool = True  # dopo ogni risposta lo speaker resta in ascolto qualche secondo, senza parola di attivazione  # true solo se il TTS della pipeline HA capisce le indicazioni
 
     # Persona
     user_name: str = "Omar"
