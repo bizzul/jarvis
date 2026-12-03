@@ -1,0 +1,13 @@
+Description=Jarvis, assistente di casa
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/jarvis
+ExecStart=/opt/jarvis/.venv/bin/uvicorn jarvis.server:app --host 0.0.0.0 --port 8765 --timeout-graceful-shutdown 3
+Restart=always
+RestartSec=5
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
