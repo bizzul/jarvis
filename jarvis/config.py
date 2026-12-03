@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     tts_api_url: str = "https://api.elevenlabs.io/v1"
     stt_model: str = "scribe_v3"
     stt_language: str = "it"
+    # Posta in sola lettura (IMAP). Per Gmail/Google Workspace serve una "password per le app".
+    mail_host: str = "imap.gmail.com"
+    mail_user: str = ""
+    mail_password: str = ""
+
     speaker_audio_tags: bool = False
     follow_up: bool = True  # dopo ogni risposta lo speaker resta in ascolto qualche secondo, senza parola di attivazione  # true solo se il TTS della pipeline HA capisce le indicazioni
 
