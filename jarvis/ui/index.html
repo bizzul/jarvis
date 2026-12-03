@@ -11,6 +11,21 @@
   html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); overflow: hidden;
     font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; touch-action: manipulation; }
+  /* alone d'ambiente: il colore segue l'ora del giorno e, per un po', ciò di cui si è parlato */
+  #aura { position: fixed; inset: 0; pointer-events: none; color: rgb(120,170,230); opacity: .1; mix-blend-mode: screen;
+    transition: color 5s ease; background: radial-gradient(ellipse 75% 60% at 50% 44%, currentColor, transparent 70%); }
+  /* timer: in un angolo, ognuno col suo nome, un anellino di puntini che si svuota e il tempo che resta */
+  #timers { position: fixed; top: max(18px, env(safe-area-inset-top)); right: 22px; display: grid; gap: 9px; justify-items: end; pointer-events: none;
+    font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .tm { display: flex; align-items: center; gap: 8px; }
+  .tm svg { width: 18px; height: 18px; fill: var(--ink); }
+  .tm circle { transition: opacity .9s ease; }
+  .tm circle.off { opacity: .12; }
+  .tm b { color: var(--ink); font-weight: 600; }
+  .tm b:empty { display: none; }
+  .tm.end span { animation: tmEnd .9s ease-in-out infinite alternate; }
+  @keyframes tmEnd { to { opacity: .25; } }
+  @media (max-width: 480px) { #timers { top: calc(max(18px, env(safe-area-inset-top)) + 26px); left: 22px; right: auto; justify-items: start; } }
   .mark { position: fixed; top: max(18px, env(safe-area-inset-top)); left: 22px; display: flex; gap: 10px; align-items: baseline;
     font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); pointer-events: none; }
   .mark b { color: var(--ink); font-weight: 600; }
@@ -52,7 +67,9 @@
 </head>
 <body>
 <canvas id="c" aria-label="Jarvis. Tocca per parlare."></canvas>
+<div id="aura" aria-hidden="true"></div>
 <div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
+<div id="timers"></div>
 <div class="captions" aria-live="polite"><p id="heard" class="soft"></p><p id="said" class="soft"></p></div>
 <form class="bar" id="bar">
   <button class="ic" type="button" id="mic" title="Parla (spazio)" aria-label="Parla">
@@ -86,11 +103,11 @@
   // ---------- Stato ----------
   const LABEL = { idle: 'in attesa', listening: 'ti ascolto', thinking: 'sto pensando', speaking: 'sto parlando' };
   const TINT = { idle: [150, 170, 200], listening: [90, 220, 200], thinking: [172, 148, 255], speaking: [255, 228, 196] };
-  let state = 'idle', changed = 0;
+  let state = 'idle', changed = 0, since = 0;
   function setState(s) {
     if (s === state) return;
-    state = s; changed = performance.now(); setText($('status'), LABEL[s]);
-    if (s === 'thinking' || s === 'speaking') gesture = null;  // la figura lascia il posto alla voce
+    state = s; changed = since = performance.now(); setText($('status'), LABEL[s]);
+    if (s === 'thinking' || s === 'speaking') { gesture = null; queue = []; }  // la figura lascia il posto alla voce
     if (s === 'listening') rings.push({ r: M * 0.08, t: 0 });  // un'onda quando apre l'orecchio
   }
 
@@ -161,7 +178,7 @@
   function resetSpeech(tts) {
     speechSynthesis?.cancel(); stopAudio();
     Object.assign(speech, { raw: '', text: '', pos: 0, sync: -1, done: false, tts: !!tts && voiceOn && (serverVoice || 'speechSynthesis' in window), cont: false });
-    pending = ''; queued = 0; sayNote('');
+    pending = ''; queued = 0; sayNote(''); cueAt = -1; cueLast = '';
   }
   let pending = '', queued = 0, spokenOffset = 0, hold = false, holdTimer = 0;
   function feed(t) {
@@ -297,58 +314,297 @@
   // A fine risposta lo sciame disegna per qualche secondo un segno legato a ciò che è stato detto:
   // un punto di domanda se Jarvis aspetta una risposta, una spunta se ha fatto, un ombrello se piove…
   // Ogni figura è un insieme di tratti in coordinate -1..1, ricampionato in un punto per puntino.
-  const GLYPH = (() => {
-    const arc = (x, y, rx, ry, a0, a1, n = 48) => Array.from({ length: n + 1 }, (_, i) => {
-      const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; return [x + Math.cos(a) * rx, y + Math.sin(a) * ry]; });
-    const dot = (x, y) => [arc(x, y, 0.075, 0.075, 0, 360, 12), arc(x, y, 0.03, 0.03, 0, 360, 8)];
-    const far = (cx, cy) => ([x, y]) => Math.hypot(x - cx, y - cy);
-    const shapes = {
-      ask: [[...arc(0, -0.42, 0.42, 0.42, 185, 415), [0.02, 0.1], [0, 0.4]], ...dot(0, 0.82)],
-      alert: [[[-0.07, -0.9], [0, 0.36], [0.07, -0.9], [-0.07, -0.9]], ...dot(0, 0.8)],
-      check: [[[-0.78, 0.05], [-0.27, 0.6], [0.8, -0.58]]],
-      heart: [arc(0, 0, 1, 1, 0, 360, 72).map((_, i) => { const a = i / 72 * TAU;
-        return [Math.sin(a) ** 3 * 0.92, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 17 - 0.08]; })],
-      moon: [arc(0, 0, 0.8, 0.8, 0, 360, 90).filter((q) => far(0.42, -0.12)(q) > 0.7), arc(0.42, -0.12, 0.7, 0.7, 0, 360, 90).filter((q) => far(0, 0)(q) < 0.8)],
-      sun: [arc(0, 0, 0.4, 0.4, 0, 360), ...Array.from({ length: 8 }, (_, i) => { const a = i / 8 * TAU; return [[Math.cos(a) * 0.6, Math.sin(a) * 0.6], [Math.cos(a) * 0.93, Math.sin(a) * 0.93]]; })],
-      rain: [[...arc(0, -0.1, 0.88, 0.75, 180, 360), [-0.88, -0.1]], [[0, -0.1], [0, 0.62]], arc(0.17, 0.62, 0.17, 0.2, 180, 0, 16), [[0, -0.85], [0, -0.98]]],
-      note: [[[0.3, 0.5], [0.3, -0.85], [0.72, -0.5]], [[0.3, -0.58], [0.72, -0.23]], arc(0.02, 0.52, 0.29, 0.21, 0, 360, 24), arc(0.02, 0.52, 0.14, 0.1, 0, 360, 12)],
-    };
-    const out = {};
-    for (const name in shapes) {
-      const segs = [];
-      let total = 0;
-      for (const st of shapes[name]) for (let i = 1; i < st.length; i++) { const l = Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); segs.push([st[i - 1], st[i], l]); total += l; }
-      let k = 0, acc = 0;
-      out[name] = Array.from({ length: LIPS }, (_, i) => {
-        const d = (i + 0.5) / LIPS * total;
-        while (k < segs.length - 1 && acc + segs[k][2] < d) acc += segs[k++][2];
-        const [a, b, l] = segs[k], u = l ? (d - acc) / l : 0;
-        return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
-      });
-    }
-    return out;
-  })();
-  const GTINT = { ask: [120, 225, 215], alert: [255, 138, 118], check: [140, 232, 170], heart: [255, 150, 185], moon: [186, 198, 255], sun: [255, 212, 120], rain: [130, 190, 255], note: [200, 160, 255] };
-  const MOODS = [  // la prima che corrisponde vince
-    ['ask', (t) => /\?["»”)]?\s*$/.test(t)],
-    ['alert', (t) => /non riesco|non sono riuscit|errore|attenzione|purtroppo|non posso/i.test(t)],
-    ['moon', (t) => /buonanotte|buona notte|sogni d'oro/i.test(t)],
-    ['rain', (t) => /piov|pioggia|ombrello|temporal/i.test(t)],
-    ['sun', (t) => /buongiorno|\bsole\b|soleggiat|sereno/i.test(t)],
-    ['note', (t) => /musica|canzon|brano|playlist/i.test(t)],
-    ['heart', (t, h) => /grazie/i.test(h) || /\bprego\b|con piacere|figurati/i.test(t)],
-    ['check', (t) => /^(ecco )?fatto\b|^(ok|va bene|certo|subito|d'accordo)\b|\b(ho|è stat[oa]|sono stat[ei]) (acces|spent|apert|chius|impostat|avviat|aggiunt|fatto)/i.test(t)],
-  ];
-  let gesture = null, gz = null;
-  function gest(name, ms = 3400) {
-    if (!GLYPH[name]) return;
-    gesture = { name, pts: GLYPH[name], tint: GTINT[name], end: performance.now() + ms };
-    changed = performance.now();
+  const arc = (x, y, rx, ry, a0, a1, n = 48) => Array.from({ length: n + 1 }, (_, i) => {
+    const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; return [x + Math.cos(a) * rx, y + Math.sin(a) * ry]; });
+  const dot = (x, y) => [arc(x, y, 0.075, 0.075, 0, 360, 12), arc(x, y, 0.03, 0.03, 0, 360, 8)];
+  const far = (cx, cy) => ([x, y]) => Math.hypot(x - cx, y - cy);
+  const SHAPES = {
+    ask: [[...arc(0, -0.42, 0.42, 0.42, 185, 415), [0.02, 0.1], [0, 0.4]], ...dot(0, 0.82)],
+    alert: [[[-0.07, -0.9], [0, 0.36], [0.07, -0.9], [-0.07, -0.9]], ...dot(0, 0.8)],
+    check: [[[-0.78, 0.05], [-0.27, 0.6], [0.8, -0.58]]],
+    heart: [arc(0, 0, 1, 1, 0, 360, 72).map((_, i) => { const a = i / 72 * TAU;
+      return [Math.sin(a) ** 3 * 0.92, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 17 - 0.08]; })],
+    moon: [arc(0, 0, 0.8, 0.8, 0, 360, 90).filter((q) => far(0.42, -0.12)(q) > 0.7), arc(0.42, -0.12, 0.7, 0.7, 0, 360, 90).filter((q) => far(0, 0)(q) < 0.8)],
+    sun: [arc(0, 0, 0.4, 0.4, 0, 360), ...Array.from({ length: 8 }, (_, i) => { const a = i / 8 * TAU; return [[Math.cos(a) * 0.6, Math.sin(a) * 0.6], [Math.cos(a) * 0.93, Math.sin(a) * 0.93]]; })],
+    rain: [[...arc(0, -0.1, 0.88, 0.75, 180, 360), [-0.88, -0.1]], [[0, -0.1], [0, 0.62]], arc(0.17, 0.62, 0.17, 0.2, 180, 0, 16), [[0, -0.85], [0, -0.98]]],
+    note: [[[0.3, 0.5], [0.3, -0.85], [0.72, -0.5]], [[0.3, -0.58], [0.72, -0.23]], arc(0.02, 0.52, 0.29, 0.21, 0, 360, 24), arc(0.02, 0.52, 0.14, 0.1, 0, 360, 12)],
+    snow: Array.from({ length: 6 }, (_, i) => { const a = i / 6 * TAU, c = Math.cos(a), sn = Math.sin(a);
+      const tw = (b) => [[c * 0.5, sn * 0.5], [c * 0.5 + Math.cos(a + b) * 0.26, sn * 0.5 + Math.sin(a + b) * 0.26]];
+      return [[[0, 0], [c * 0.9, sn * 0.9]], tw(0.9), tw(-0.9)]; }).flat(),
+    bulb: [arc(0, -0.25, 0.5, 0.5, 130, 410), [[0.32, 0.13], [0.2, 0.45]], [[-0.32, 0.13], [-0.2, 0.45]], [[-0.2, 0.45], [0.2, 0.45]], [[-0.18, 0.6], [0.18, 0.6]], [[-0.1, 0.75], [0.1, 0.75]]],
+    thermo: [[[-0.12, 0.3], [-0.12, -0.75]], arc(0, -0.75, 0.12, 0.12, 180, 360, 12), [[0.12, -0.75], [0.12, 0.3]], arc(0, 0.55, 0.28, 0.28, -65, 245, 30),
+      [[0, 0.5], [0, -0.2]], [[0.25, -0.5], [0.42, -0.5]], [[0.25, -0.2], [0.42, -0.2]], [[0.25, 0.1], [0.42, 0.1]]],
+    lock: [[[-0.5, -0.05], [0.5, -0.05], [0.5, 0.8], [-0.5, 0.8], [-0.5, -0.05]], [[-0.3, -0.05], [-0.3, -0.45]], arc(0, -0.45, 0.3, 0.35, 180, 360, 24), [[0.3, -0.45], [0.3, -0.05]],
+      ...dot(0, 0.3), [[0, 0.38], [0, 0.56]]],
+    house: [[[-0.85, -0.05], [0, -0.8], [0.85, -0.05]], [[-0.6, -0.25], [-0.6, 0.75], [0.6, 0.75], [0.6, -0.25]], [[-0.15, 0.75], [-0.15, 0.25], [0.15, 0.25], [0.15, 0.75]]],
+    clock: [arc(0, 0, 0.82, 0.82, 0, 360, 60), [[0, 0], [0, -0.55]], [[0, 0], [0.36, 0.2]], ...Array.from({ length: 4 }, (_, i) => { const a = i / 4 * TAU; return [[Math.cos(a) * 0.66, Math.sin(a) * 0.66], [Math.cos(a) * 0.76, Math.sin(a) * 0.76]]; })],
+    cup: [[[-0.55, -0.2], [-0.45, 0.5]], arc(0, 0.5, 0.45, 0.2, 180, 0, 20), [[0.45, 0.5], [0.55, -0.2]], [[-0.55, -0.2], [0.55, -0.2]], arc(0.55, 0.12, 0.25, 0.22, -90, 90, 16),
+      ...[-0.18, 0.18].map((x) => Array.from({ length: 9 }, (_, i) => [x + Math.sin(i * 0.9) * 0.07, -0.35 - i * 0.06]))],
+    bell: [[[-0.62, 0.45], [-0.45, 0.2], [-0.42, -0.2]], arc(0, -0.2, 0.42, 0.5, 180, 360, 30), [[0.42, -0.2], [0.45, 0.2], [0.62, 0.45], [-0.62, 0.45]], arc(0, 0.5, 0.14, 0.16, 0, 180, 10), [[0, -0.7], [0, -0.85]]],
+    hello: [[[-0.4, -0.8], [0.5, -0.8]], [[0.2, -0.8], [0.2, 0.35]], arc(-0.15, 0.35, 0.35, 0.45, 0, 180, 24)],
+  };
+  function sample(strokes, n) {  // n punti a distanza uguale lungo i tratti
+    const segs = [];
+    let total = 0, k = 0, acc = 0;
+    for (const st of strokes) for (let i = 1; i < st.length; i++) { const l = Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); segs.push([st[i - 1], st[i], l]); total += l; }
+    return Array.from({ length: n }, (_, i) => {
+      const d = (i + 0.5) / n * total;
+      while (k < segs.length - 1 && acc + segs[k][2] < d) acc += segs[k++][2];
+      const [a, b, l] = segs[k], u = l ? (d - acc) / l : 0;
+      return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+    });
   }
-  function react() {  // sceglie la figura dalla risposta appena detta
-    const t = speech.text.trim(), h = $('heard')._text || '';
-    const m = MOODS.find(([, test]) => test(t, h));
-    if (m) gest(m[0]);
+  const GLYPH = {};
+  for (const name in SHAPES) GLYPH[name] = sample(SHAPES[name], LIPS);
+  // Cifre: lo sciame scrive temperature, percentuali e orari. Ogni carattere ha i suoi puntini fissi,
+  // così quando cambia una cifra si muove solo quella. [larghezza, tratti], altezza -0.5..0.5.
+  const six = [arc(0.3, 0.2, 0.27, 0.3, 0, 360, 28), [[0.04, 0.12], [0.1, -0.2], [0.28, -0.43], [0.5, -0.5]]];
+  const FONT = {
+    0: [0.6, [arc(0.3, 0, 0.28, 0.5, 0, 360, 36)]],
+    1: [0.42, [[[0.04, -0.3], [0.28, -0.5], [0.28, 0.5]]]],
+    2: [0.6, [[...arc(0.3, -0.24, 0.26, 0.26, 180, 390, 24), [0.04, 0.5], [0.58, 0.5]]]],
+    3: [0.6, [arc(0.28, -0.25, 0.25, 0.25, 200, 450, 20), arc(0.28, 0.24, 0.27, 0.26, 270, 520, 22)]],
+    4: [0.62, [[[0.44, 0.5], [0.44, -0.5], [0.02, 0.2], [0.6, 0.2]]]],
+    5: [0.6, [[[0.52, -0.5], [0.1, -0.5], [0.07, -0.02]], arc(0.27, 0.2, 0.29, 0.3, 225, 500, 24)]],
+    6: [0.6, six],
+    7: [0.6, [[[0.04, -0.5], [0.58, -0.5], [0.22, 0.5]]]],
+    8: [0.6, [arc(0.3, -0.26, 0.22, 0.24, 0, 360, 24), arc(0.3, 0.23, 0.27, 0.27, 0, 360, 28)]],
+    9: [0.6, six.map((st) => st.map(([x, y]) => [0.6 - x, -y]))],
+    '°': [0.3, [arc(0.14, -0.38, 0.11, 0.11, 0, 360, 12)]],
+    ':': [0.2, [...dot(0.1, -0.22), ...dot(0.1, 0.25)]],
+    '%': [0.66, [arc(0.13, -0.33, 0.12, 0.12, 0, 360, 12), [[0.52, -0.5], [0.12, 0.5]], arc(0.5, 0.33, 0.12, 0.12, 0, 360, 12)]],
+    '-': [0.4, [[[0.04, 0], [0.36, 0]]]],
+    ',': [0.2, [[[0.12, 0.4], [0.05, 0.6]]]],
+  };
+  function textPts(str) {
+    const chars = [...str].filter((c) => FONT[c]);
+    if (!chars.length) return null;
+    const gap = 0.16, width = chars.reduce((w, c) => w + FONT[c][0] + gap, -gap), k = Math.min(1.5, 2.7 / width);
+    const wt = chars.map((c) => (c >= '0' && c <= '9' ? 1 : 0.4)), sum = wt.reduce((a, b) => a + b);
+    const pts = [];
+    let x = -width / 2, used = 0;
+    chars.forEach((c, i) => {
+      const n = i === chars.length - 1 ? LIPS - used : Math.round(LIPS * wt[i] / sum), x0 = x;
+      used += n; x += FONT[c][0] + gap;
+      pts.push(...sample(FONT[c][1].map((st) => st.map(([px, py]) => [(x0 + px) * k, py * k])), n));
+    });
+    return pts;
+  }
+  const GTINT = { ask: [120, 225, 215], alert: [255, 138, 118], check: [140, 232, 170], heart: [255, 150, 185], moon: [186, 198, 255], sun: [255, 212, 120], rain: [130, 190, 255], note: [200, 160, 255],
+    snow: [205, 230, 255], bulb: [255, 220, 130], thermo: [255, 170, 120], lock: [170, 200, 230], house: [255, 214, 170], clock: [190, 200, 255], cup: [230, 190, 150], bell: [255, 210, 120], hello: [200, 215, 240] };
+  // Parole che richiamano una figura: compare mentre Jarvis sta per dirle.
+  const CUES = [
+    ['alert', /non riesco|non sono riuscit|errore|attenzione|purtroppo|non posso/g],
+    ['moon', /buonanotte|buona notte|sogni d'oro/g],
+    ['rain', /piov|pioggia|ombrello|temporal/g],
+    ['snow', /\bnev[ei]\b|nevic|ghiacci|\bgelo\b/g],
+    ['sun', /buongiorno|\bsole\b|soleggiat|sereno|schiari/g],
+    ['note', /musica|canzon|brano|playlist/g],
+    ['heart', /\bprego\b|con piacere|figurati/g],
+    ['bulb', /\bluc[ei]\b|lampad|illumin/g],
+    ['thermo', /termostat|riscaldament|climatizz|condizionator/g],
+    ['lock', /serratura|allarme|bloccat|sicurezza/g],
+    ['bell', /promemoria|ti ricord|te lo ricord|ti avviso/g],
+    ['clock', /sveglia|\borario\b|\btimer\b/g],
+    ['cup', /caff[èe]|colazione|\btè\b/g],
+    ['house', /bentornat|benvenut/g],
+    ['check', /^(?:ecco )?fatto\b|^(?:ok|va bene|certo|subito|d'accordo)\b/g],
+  ];
+  // Numeri detti a parole («ventun gradi», «alle dieci e mezza») o in cifre.
+  const NUM = (() => {
+    const u = ['zero', 'uno', 'due', 'tre', 'quattro', 'cinque', 'sei', 'sette', 'otto', 'nove', 'dieci', 'undici', 'dodici', 'tredici', 'quattordici', 'quindici', 'sedici', 'diciassette', 'diciotto', 'diciannove'];
+    const map = { un: 1, una: 1 };
+    u.forEach((w, i) => { map[w] = i; });
+    ['venti', 'trenta', 'quaranta', 'cinquanta', 'sessanta', 'settanta', 'ottanta', 'novanta'].forEach((w, j) => {
+      const base = (j + 2) * 10, stem = w.slice(0, -1);
+      map[w] = base; map[stem + 'un'] = base + 1; map[w + 'tré'] = base + 3;
+      for (let k = 1; k < 10; k++) map[(k === 1 || k === 8 ? stem : w) + u[k]] = base + k;
+    });
+    return map;
+  })();
+  const WORDS = Object.keys(NUM).sort((a, b) => b.length - a.length).join('|'), NRE = '(\\d+(?:[.,]\\d+)?|' + WORDS + ')', EDGE = '(?:^|[^\\p{L}\\d])';
+  const RE_DEG = new RegExp(EDGE + NRE + '\\s*(?:gradi|grado|°)', 'gu'), RE_PCT = new RegExp(EDGE + NRE + '\\s*(?:per ?cento|%)', 'gu');
+  const RE_CLOCK = /(?:alle|all'|sono le|è l')\s*(\d{1,2})[:.](\d{2})/g;
+  const RE_HOUR = new RegExp("(?:alle|all'|sono le|è l')\\s*" + NRE + "(?![\\p{L}\\d])(?:\\s+e\\s+(mezza|mezzo|un quarto|" + WORDS + "))?", 'gu');
+  const RE_TIMER = new RegExp('timer\\b[^.!?]*?' + EDGE + NRE + '\\s*(second|minut|or[ae])', 'u');
+  const num = (w) => (w in NUM ? NUM[w] : parseFloat(w.replace(',', '.')));
+  const show = (n) => String(n).replace('.', ',');
+  function findCues(low, heard) {  // -> [[posizione nel testo, figura], …] in ordine
+    const out = [];
+    if (/grazie/.test(heard)) out.push([0, 'heart']);
+    for (const [name, re] of CUES) for (const m of low.matchAll(re)) out.push([m.index, name]);
+    for (const m of low.matchAll(RE_DEG)) out.push([m.index, show(num(m[1])) + '°']);
+    for (const m of low.matchAll(RE_CLOCK)) out.push([m.index, +m[1] + ':' + m[2]]);
+    for (const m of low.matchAll(RE_HOUR)) if (num(m[1]) <= 24) {
+      const mm = !m[2] ? 0 : /mezz/.test(m[2]) ? 30 : m[2] === 'un quarto' ? 15 : num(m[2]);
+      out.push([m.index, num(m[1]) + ':' + String(mm).padStart(2, '0')]);
+    }
+    for (const m of low.matchAll(RE_PCT)) out.push([m.index, show(num(m[1])) + '%']);
+    for (const m of low.matchAll(/[^.!?…]*\?/g)) out.push([m.index + Math.max(0, m[0].search(/\S/)), 'ask']);  // la domanda, da quando comincia
+    return out.sort((a, b) => a[0] - b[0]);
+  }
+  let cues = [], cueSrc = null, cueAt = -1, cueLast = '', miniEnd = -1e9;
+  function readCues() {  // mentre parla: fa comparire la figura un attimo prima della parola
+    if (speech.text !== cueSrc) {
+      // Poche figure, ben visibili: se due cadono vicine (meno di ~2,5 secondi di parlato) resta la più
+      // importante: numeri, domande e avvisi prima degli oggetti, gli oggetti prima della semplice conferma.
+      cueSrc = speech.text;
+      const rank = ([at, n]) => (at <= cueAt ? 9 : /\d/.test(n) || n === 'ask' || n === 'alert' ? 3 : n === 'check' ? 0 : n === 'bell' || n === 'clock' ? 1 : 2);
+      const all = findCues(cueSrc.toLowerCase(), ($('heard')._text || '').toLowerCase()).sort((a, b) => rank(b) - rank(a) || a[0] - b[0]);
+      cues = [];
+      for (const c of all) if (!cues.some((k) => Math.abs(k[0] - c[0]) < 36)) cues.push(c);
+      cues.sort((a, b) => a[0] - b[0]);
+    }
+    if (speech.pos <= 0) return;
+    if (gesture?.mini && performance.now() - gesture.t0 < 2000) return;  // ogni figura resta almeno un paio di secondi
+    while (cues.some(([at]) => at > cueAt && at < speech.pos - 45)) cueAt = cues.find(([at]) => at > cueAt)[0];  // troppo tardi: salta
+    const c = cues.find(([at]) => at > cueAt && at - 8 <= speech.pos);
+    if (!c) return;
+    cueAt = c[0];
+    if (c[1] !== cueLast) cue(cueLast = c[1]);
+  }
+
+  let gesture = null, gz = null, queue = [], later = [];
+  function figure(what) {  // nome di una figura, oppure un testo breve fatto di cifre
+    if (GLYPH[what]) return { name: what, pts: GLYPH[what], tint: GTINT[what] };
+    const pts = textPts(String(what));
+    return pts && { name: String(what), pts, tint: TINT.speaking };
+  }
+  function nextFigure() {
+    const f = queue.shift();
+    gesture = f ? { ...f, end: performance.now() + (queue.length ? 2600 : 3400) } : null;
+    changed = performance.now();
+    if (f && AURA[f.name]) aura(AURA[f.name], 25000);
+  }
+  function gest(...list) { queue = list.map(figure).filter(Boolean); nextFigure(); }  // una o più figure, una dopo l'altra, a tutta grandezza
+  function cue(what) {  // mentre parla: le labbra si sciolgono nella figura, poi tornano bocca
+    const f = figure(what);
+    if (!f) return;
+    queue = []; gesture = { ...f, mini: true, t0: performance.now(), end: performance.now() + 2600 };
+    if (AURA[f.name]) aura(AURA[f.name], 25000);
+  }
+  function soon(...list) {  // subito se può, altrimenti appena finisce di parlare
+    if (state === 'speaking') cue(list[0]); else if (state === 'thinking') later.push(...list); else gest(...list);
+  }
+  function react() {  // a risposta finita
+    const low = speech.text.trim().toLowerCase(), h = ($('heard')._text || '').toLowerCase();
+    readTimer(low, h);
+    if (later.length) { const l = later; later = []; return gest(...l); }
+    if (/\?["»”)]?$/.test(low)) return gest('ask');  // la domanda resta, grande, mentre aspetta la risposta
+    if (gesture?.mini) { gesture.mini = false; gesture.end = performance.now() + 1800; }  // l'ultima figura resta ancora un attimo
+  }
+
+  // Timer: stanno in un angolo e non disturbano la conversazione. Possono essere più d'uno, ognuno col
+  // suo nome («pasta», «forno»); negli ultimi dieci secondi, se Jarvis è a riposo, lo sciame conta al centro.
+  let timers = [], tclock = {};
+  const DOTS = Array.from({ length: 16 }, (_, i) => { const a = -Math.PI / 2 + (i + 0.5) / 16 * TAU;
+    return `<circle cx="${(12 + Math.cos(a) * 9).toFixed(2)}" cy="${(12 + Math.sin(a) * 9).toFixed(2)}" r="1.15"/>`; }).join('');
+  function dropTimer(x, wait = 0) {
+    timers = timers.filter((y) => y !== x);
+    setTimeout(() => { x.el.classList.add('out'); setTimeout(() => x.el.remove(), 700); }, wait);
+  }
+  function setTimer(sec, name) {  // stesso nome: lo sostituisce; zero secondi: lo toglie
+    name = String(name || '').trim().toLowerCase();
+    const old = timers.find((x) => x.name === name);
+    if (old) dropTimer(old);
+    if (!(sec > 0)) return;
+    const el = document.createElement('div');
+    el.className = 'tm soft out';
+    el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${DOTS}</svg><b></b><span></span>`;
+    el.querySelector('b').textContent = name;
+    $('timers').append(el); void el.offsetWidth; el.classList.remove('out');
+    timers.push({ name, t0: performance.now(), dur: sec * 1000, el, dots: [...el.querySelectorAll('circle')], label: el.querySelector('span'), shown: -1 });
+  }
+  function tickTimers(now) {  // -> millisecondi al prossimo che scade
+    let next = Infinity;
+    for (const x of [...timers]) {
+      const left = x.dur - (now - x.t0), sec = Math.max(0, Math.ceil(left / 1000));
+      if (sec !== x.shown) {
+        x.shown = sec;
+        const h = sec / 3600 | 0, m = (sec / 60 | 0) % 60, ss = String(sec % 60).padStart(2, '0');
+        x.label.textContent = h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+        const gone = 1 - left / x.dur;
+        x.dots.forEach((d, i) => d.classList.toggle('off', (i + 1) / 16 <= gone));
+      }
+      if (left <= 0) {  // scaduto: lampeggia un momento nell'angolo, campanella e tre onde al centro
+        x.el.classList.add('end'); dropTimer(x, 6000);
+        soon('bell'); for (let i = 0; i < 3; i++) rings.push({ r: M * 0.1, t: -0.4 * i });
+      } else next = Math.min(next, left);
+    }
+    return next;
+  }
+  const NOTNAME = /^(?:per|con|tra|fra|che|impostato|avviato|partito|pronto|attivo|scade|scaduto|annullato|cancellato|fermato|eliminato|rimosso|del|della|dello|dei|delle|degli|una|uno|sta|alla|ancora|già|ora|adesso|nuovo|chiamato|suona|finisce|finito|termina|terminato|mancano|manca|restano|resta|second[oi]|minut[oi]|or[ae])$/;
+  function timerName(str) {  // «timer della pasta», «timer forno», «timer di dieci minuti per il riso»
+    const ok = (w) => w && !NOTNAME.test(w) && !(w in NUM);
+    let m = str.match(/timer\s+(?:chiamato\s+|per\s+|de(?:llo|lla|lle|gli|ll'|l|i)\s*)?(?:il\s+|la\s+|lo\s+|le\s+|gli\s+|i\s+|l')?[«"']?(\p{L}{3,})/u);
+    if (m && ok(m[1])) return m[1];
+    m = str.match(/\bper\s+(?:il\s+|la\s+|lo\s+|le\s+|gli\s+|i\s+|l')?(\p{L}{3,})/u);
+    return m && ok(m[1]) ? m[1] : '';
+  }
+  function readTimer(low, h) {  // capisce dai testi quali timer sono partiti o sono stati tolti
+    if (/non riesco|non posso|purtroppo|errore/.test(low)) return;
+    const asked = /\btimer\b/.test(h) ? h : '';
+    for (const sent of low.split(/(?<=[.!?…])\s+/)) {
+      if (!/\btimer\b/.test(sent)) continue;
+      const name = timerName(sent) || timerName(asked);
+      if (/annullat|cancellat|fermat|eliminat|rimoss|tolto/.test(sent)) {
+        const x = timers.find((y) => y.name === name) || (name ? null : timers[timers.length - 1]);
+        if (x) dropTimer(x);
+        continue;
+      }
+      const m = sent.match(RE_TIMER) || asked.match(RE_TIMER);
+      if (m) setTimer(num(m[1]) * (m[2][0] === 's' ? 1 : m[2][0] === 'm' ? 60 : 3600), name);
+    }
+  }
+
+  // Alone d'ambiente.
+  const AURA = { rain: [80, 140, 255], sun: [255, 200, 90], moon: [110, 120, 255], snow: [200, 225, 255], alert: [255, 90, 70], heart: [255, 120, 170], cloud: [150, 165, 190] };
+  let auraHold = 0, weather = null;
+  function aura(rgb, ms) { $('aura').style.color = `rgb(${rgb})`; auraHold = performance.now() + ms; }
+  function ambient() {
+    if (performance.now() < auraHold) return;
+    const h = new Date().getHours();
+    const c = AURA[weather] || (h < 6 ? [70, 90, 200] : h < 9 ? [255, 170, 120] : h < 17 ? [120, 170, 230] : h < 20 ? [255, 150, 90] : [150, 110, 220]);
+    $('aura').style.color = `rgb(${c})`;
+  }
+  ambient(); setInterval(ambient, 20000);
+  // Suggerimenti dal server (evento «ui», facoltativo): { gesture, text, timer: secondi | { name, seconds }, weather }.
+  function ui(d) {
+    if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); }
+    if (d.timer !== undefined) typeof d.timer === 'object' && d.timer ? setTimer(+d.timer.seconds, d.timer.name) : setTimer(+d.timer);
+    const figs = [d.text, d.gesture].flat().filter((x) => x != null);
+    if (figs.length) soon(...figs);
+  }
+
+  // Tono della voce: le indicazioni tra parentesi quadre ([ride], [sospira]…) muovono la bocca.
+  const TONES = [['laugh', /rid|risat|laugh|chuckl|giggl/], ['sigh', /sospir|sigh|exhal/], ['hush', /sussurr|whisper|sottovoce/], ['bright', /entusias|excit|felic|happy|allegr|cheer/]];
+  let tone = null, tones = [], toneN = 0, toneSrc = '', smile = 0, hush = 0, shake = 0, sigh = 0;
+  function setTone(kind) {
+    const now = performance.now();
+    tone = { kind, t0: now, end: now + (kind === 'hush' ? 3600 : kind === 'sigh' ? 1700 : 1400) };
+    if (kind === 'sigh' || kind === 'bright') rings.push({ r: M * 0.14, t: 0 });
+  }
+  function readTones() {
+    if (speech.raw !== toneSrc) {
+      if (!toneSrc || !speech.raw.startsWith(toneSrc)) toneN = 0;
+      toneSrc = speech.raw; tones = [];
+      for (const m of toneSrc.matchAll(/\[([^\[\]\n]{1,30})\]/g)) {
+        const k = TONES.find(([, re]) => re.test(m[1].toLowerCase()));
+        if (k) tones.push([cleanText(toneSrc.slice(0, m.index)).length, k[0]]);
+      }
+    }
+    while (toneN < tones.length && speech.pos > 0 && speech.pos >= tones[toneN][0]) setTone(tones[toneN++][1]);
+  }
+
+  // Microfono, tocco, stella cadente, attesa lunga.
+  let mic = 0, hear = 0, hearV = 0, waiting = false, hot = false, star = null, nextStar = performance.now() + 7000;
+  const ptr = { x: 0, y: 0, at: -1e9 };
+  cv.addEventListener('pointermove', (e) => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.at = performance.now(); });
+  cv.addEventListener('pointerdown', (e) => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.at = performance.now(); rings.push({ x: e.clientX, y: e.clientY, flat: 1, r: 6, t: 0 }); });
+  cv.addEventListener('pointerleave', () => { ptr.at = Math.min(ptr.at, performance.now() - 800); });
+  function shoot() {
+    const dir = R() < 0.5 ? -1 : 1, a = 0.3 + R() * 0.4, v = M * (0.9 + R() * 0.5);
+    star = { x: W * (0.25 + R() * 0.5), y: H * (0.06 + R() * 0.28), vx: Math.cos(a) * v * dir, vy: Math.sin(a) * v, t: 0, life: 0.8 + R() * 0.4 };
   }
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // Moto soffice: ogni puntino raggiunge il bersaglio con uno smorzamento critico (soluzione esatta,
@@ -362,35 +618,44 @@
   }
 
   function target(p, t) {
-    const drift = calm ? 4 : 16;
-    if (gz && p.i < LIPS) {  // figura: un puntino per punto del disegno, che galleggia appena
-      const q = gz.pts[p.i], S = M * 0.2, bob = calm ? 0 : Math.sin(t * 1.3) * M * 0.006;
+    const drift = calm ? 4 : 16, lip = p.i < LIPS;
+    hot = false;
+    if (gz && lip) {  // figura: un puntino per punto del disegno, che galleggia appena; mentre parla pulsa con la voce
+      const q = gz.pts[p.i], S = M * 0.2 * (gz.mini ? 1 + 0.1 * open : 1), bob = calm ? 0 : Math.sin(t * 1.3) * M * 0.006;
       return [cx + q[0] * S + p.off * 1.6, cy + q[1] * S + bob + Math.sin(t * 0.9 + p.ph) * 1.6];
     }
     const ix = cx + p.hx * W * 0.47 + Math.sin(t * 0.21 + p.ph) * drift;
     const iy = H / 2 + p.hy * H * 0.45 + Math.cos(t * 0.17 + p.ph * 1.3) * drift;
-    if (state === 'listening') {
-      const outer = p.i >= LIPS, a = p.ph + t * (outer ? -0.1 : 0.16);
-      const r = M * (outer ? 0.36 : 0.2) * (1 + 0.07 * Math.sin(t * 3.2 + p.ph * 3)) + p.off * 7;
+    if (state === 'listening') {  // l'anello interno si gonfia e vibra con la voce di chi parla
+      const outer = !lip, a = p.ph + t * (outer ? -0.1 : 0.16);
+      const r = M * (outer ? 0.36 : 0.2) * (1 + 0.07 * Math.sin(t * 3.2 + p.ph * 3)) * (1 + hear * (outer ? 0.07 : 0.3))
+        + p.off * 7 + (outer ? 0 : Math.sin(p.ph * 9 + t * 17) * hear * M * 0.014);
       return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
     }
     if (state === 'thinking') {
-      const band = p.i % 3, a = p.ph + t * (1.7 - band * 0.45) * (band % 2 ? -1 : 1);
+      const band = p.i % 3;
+      if (waiting) {  // attesa lunga: tre puntini di sospensione che pulsano uno dopo l'altro
+        const beat = Math.max(0, Math.sin(t * 2.6 - band * 1.05)), a = p.ph + t * 0.35;
+        const r = M * 0.042 * Math.sqrt(((p.i / 3 | 0) * 0.618) % 1) * (1 + 0.3 * beat + 0.3 * open);
+        return [cx + (band - 1) * M * 0.15 + Math.cos(a) * r, cy - beat * M * 0.03 + Math.sin(a) * r];
+      }
+      const a = p.ph + t * (1.7 - band * 0.45) * (band % 2 ? -1 : 1);
       const r = M * (0.09 + band * 0.055) * (1 + 0.3 * open) + p.off * 5;
       return [cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.9];
     }
     if (state === 'speaking') {
-      if (p.i < LIPS) {
+      if (lip) {
         const j = p.i >> 1, u = (j + 0.5) / (LIPS / 2), arc = Math.sin(Math.PI * u);
-        const w = M * 0.44 * (1 - 0.16 * open), h = M * 0.17;
-        const base = cy + arc * w * 0.05;  // linea neutra: accenno di sorriso
+        const w = M * 0.44 * (1 - 0.16 * open) * (1 - 0.3 * hush), h = M * 0.17;
+        const base = cy + arc * w * (0.05 + 0.08 * smile) + shake * Math.sin(t * 26) * M * 0.005;  // linea neutra: accenno di sorriso
         const y = p.i & 1 ? base + open * h * 0.95 * arc : base - open * h * 0.5 * arc;
         return [cx + (u - 0.5) * w + p.off * 1.5, y + p.off * (1.2 + open * 1.6)];
       }
-      const push = 1 + open * 0.06;  // la polvere attorno respira con la voce
+      const push = 1 + open * 0.06 + sigh * 0.1;  // la polvere attorno respira con la voce
       return [cx + (ix - cx) * push, cy + (iy - cy) * push];
     }
-    return [ix, iy];
+    const breath = 1 + (calm ? 0 : 0.035) * Math.sin(t * 0.55);  // a riposo lo sciame respira
+    return [cx + (ix - cx) * breath, H / 2 + (iy - H / 2) * breath];
   }
 
   let prev = performance.now();
@@ -419,14 +684,34 @@
         if (again) listen();
       }
     }
+    // tono della voce
+    let amp = 0;
+    if (state === 'speaking') { readTones(); readCues(); }
+    if (tone) { if (now > tone.end || state !== 'speaking') tone = null; else amp = ease((now - tone.t0) / 250) * ease((tone.end - now) / 450); }
+    const kind = tone?.kind;
+    smile = kind === 'laugh' ? amp : kind === 'bright' ? amp * 0.6 : 0; shake = kind === 'laugh' ? amp : 0; hush = kind === 'hush' ? amp : 0; sigh = kind === 'sigh' ? amp : 0;
+    if (shake) want = Math.min(1, Math.max(want, 0.3) + shake * 0.2 * (1 + Math.sin(t * 26)));
+    if (sigh) want = Math.max(want, 0.7 * sigh);
+    // chi parla al microfono
+    if (DEMO && state === 'listening') mic = 0.02 + 0.14 * Math.abs(Math.sin(t * 5.3) * Math.sin(t * 1.1));
+    [hear, hearV] = glide(hear, hearV, state === 'listening' ? Math.min(1, mic * 6) : 0, 0.09, dt);
+    const wait = state === 'thinking' && now - since > 3500;
+    if (wait !== waiting) { waiting = wait; if (wait) changed = now; }
     // didascalia: finché parla segue la voce, a risposta finita lascia comparire le ultime parole
     if (state === 'speaking') drawSaid(speech.pos); else if (said.page >= 0 && speech.done) drawSaid(Infinity);
     [open, openV] = glide(open, openV, want, want > open ? 0.06 : 0.11, dt);  // si apre svelta, si richiude morbida
     if (open < 0) open = 0;
     if (state === 'speaking' && open > 0.5 && now - lastRing > 230) { rings.push({ r: M * 0.2, t: 0 }); lastRing = now; }
 
-    if (gesture && now > gesture.end) { gesture = null; changed = now; }
+    if (gesture && now > gesture.end) { if (gesture.mini) { gesture = null; miniEnd = now; } else nextFigure(); }
+    if (gesture?.mini && state !== 'speaking') gesture.mini = false;
     gz = gesture;
+    const left = tickTimers(now);
+    if (!gesture && state === 'idle' && left < 10000) {
+      const key = '0:' + String(Math.ceil(left / 1000)).padStart(2, '0');
+      if (tclock.key !== key) tclock = { key, pts: textPts(key), tint: TINT.speaking };
+      gz = tclock;
+    }
     const goal = gz ? gz.tint : TINT[state], mix = 1 - Math.exp(-dt * 2.2);
     for (let c = 0; c < 3; c++) tint[c] += (goal[c] - tint[c]) * mix;
     const rgb = `${tint[0] | 0},${tint[1] | 0},${tint[2] | 0}`;
@@ -438,29 +723,48 @@
 
     for (let i = rings.length - 1; i >= 0; i--) {
       const ring = rings[i];
-      ring.r += M * 0.3 * dt; ring.t += dt;
+      ring.t += dt;
+      if (ring.t < 0) continue;  // onde in fila: aspetta il suo turno
+      ring.r += M * 0.3 * dt;
       if (ring.t >= 1.5) { rings.splice(i, 1); continue; }
       g.strokeStyle = `rgba(${rgb},${0.2 * ease(ring.t / 0.35) * (1 - ring.t / 1.5) ** 1.5})`; g.lineWidth = 1;  // nasce e muore in dissolvenza
-      g.beginPath(); g.ellipse(cx, cy, ring.r, ring.r * 0.62, 0, 0, TAU); g.stroke();
+      g.beginPath(); g.ellipse(ring.x ?? cx, ring.y ?? cy, ring.r, ring.r * (ring.flat ?? 0.62), 0, 0, TAU); g.stroke();
+    }
+
+    if (!calm && !star && state === 'idle' && now > nextStar) { shoot(); nextStar = now + 14000 + R() * 22000; }
+    if (star) {  // stella cadente
+      star.t += dt; star.x += star.vx * dt; star.y += star.vy * dt;
+      const a = Math.sin(Math.PI * Math.min(1, star.t / star.life)) * 0.75, ex = star.x - star.vx * 0.13, ey = star.y - star.vy * 0.13;
+      const gr = g.createLinearGradient(star.x, star.y, ex, ey);
+      gr.addColorStop(0, `rgba(235,242,255,${a})`); gr.addColorStop(1, 'rgba(235,242,255,0)');
+      g.strokeStyle = gr; g.lineWidth = 1.4; g.beginPath(); g.moveTo(star.x, star.y); g.lineTo(ex, ey); g.stroke();
+      if (star.t >= star.life) star = null;
     }
 
     const settle = ease((now - changed) / 1700), glow = 1 - Math.exp(-dt * 2.4);
     const follow = SOFT[state][0] + (SOFT[state][1] - SOFT[state][0]) * settle;
+    const touch = calm ? 0 : ease(1 - (now - ptr.at) / 1500), reach = M * 0.17;
     for (const p of P) {
-      const [tx, ty] = target(p, t);
+      let [tx, ty] = target(p, t);
+      if (touch > 0) {  // i puntini si scostano dal dito come acqua
+        const dx = tx - ptr.x, dy = ty - ptr.y, d = Math.hypot(dx, dy) || 1;
+        if (d < reach) { const push = (1 - d / reach) ** 2 * reach * 0.8 * touch; tx += dx / d * push; ty += dy / d * push; }
+      }
       const dust = state === 'speaking' && p.i >= LIPS;
       // ognuno col suo passo, così lo sciame non si muove in blocco; a regime le labbra restano compatte
       const fig = gz && p.i < LIPS;
-      const time = fig ? (0.8 - 0.45 * settle) * p.k : dust ? 1.7 * p.k : follow * (1 + (p.k - 1) * (state === 'speaking' ? 1 - 0.6 * settle : 1));
+      const home = state === 'speaking' && p.i < LIPS && !fig ? 1 - ease((now - miniEnd) / 1300) : 0;  // tornando alla bocca rientra piano
+      const time = fig ? (gz.mini ? 0.34 : gz === tclock ? 0.2 : 0.8 - 0.45 * settle) * p.k : home > 0 ? (0.06 + 0.5 * home) * p.k : hot ? 0.9 * p.k : dust ? 1.7 * p.k : follow * (1 + (p.k - 1) * (state === 'speaking' ? 1 - 0.6 * settle : 1));
       [p.x, p.vx] = glide(p.x, p.vx, tx, time, dt);
       [p.y, p.vy] = glide(p.y, p.vy, ty, time, dt);
-      const lit = fig ? 0.95 : state === 'idle' ? 0.42 : p.i < LIPS || state !== 'speaking' ? 0.9 : 0.28;
+      const lit = fig ? 0.95 : hot ? 0.8 : state === 'idle' ? 0.42 : p.i < LIPS || state !== 'speaking' ? 0.9 * (1 - 0.4 * hush) + 0.1 * hear : 0.28;
       p.a += (lit - p.a) * glow;
       g.fillStyle = `rgba(${rgb},${p.a * (0.55 + 0.45 * Math.sin(t * 1.3 + p.ph))})`;
       g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill();
     }
     requestAnimationFrame(frame);
   }
+  gest('hello');  // saluto: all'apertura i puntini si raccolgono in una J
   requestAnimationFrame(frame);
 
   // ---------- Rete ----------
@@ -501,6 +805,7 @@
       let cont = false;
       for await (const [event, data] of sse(r)) {
         if (event === 'delta') feed(data.text);
+        else if (event === 'ui') ui(data);
         else if (event === 'done') cont = data.continue_conversation;
       }
       finish(cont);
@@ -529,6 +834,7 @@
           if (data.client === CLIENT) continue;
           if (event === 'user') { setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
           else if (event === 'delta') feed(data.text);
+          else if (event === 'ui') ui(data);
           else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
           else if (event === 'say') { setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
         }
@@ -567,7 +873,7 @@
     const timer = setInterval(() => {
       ear.getByteTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += (v - 128) ** 2;
-      const rms = Math.sqrt(sum / buf.length) / 128, now = performance.now();
+      const rms = Math.sqrt(sum / buf.length) / 128, now = performance.now(); mic = rms;
       if (!spoke) floor = Math.min(0.06, floor * 0.9 + rms * 0.1);  // rumore di fondo
       if (rms > Math.max(0.035, floor * 2.5)) { spoke = spoke || now; quietSince = 0; }
       else if (spoke && !quietSince) quietSince = now;
@@ -620,7 +926,8 @@
 
   // ---------- Avvio ----------
   const DEMO_LINES = ['Buonasera Omar. In casa è tutto tranquillo: ventun gradi in soggiorno e le luci del corridoio sono ancora accese. Vuoi che le spenga?',
-    'Domani mattina piove fino alle dieci, poi schiarisce. Se devi uscire presto, prendi l\'ombrello.'];
+    'Domani mattina piove fino alle dieci, poi schiarisce. [ride] Se devi uscire presto, prendi l\'ombrello.',
+    'Fatto, ho acceso le luci del soggiorno e ho messo un timer di un minuto per la pasta. [sospira] Ti avviso io quando scade.'];
   let demoN = 0;
   async function demoReply() {
     await new Promise((ok) => setTimeout(ok, 1800));
@@ -639,7 +946,7 @@
       }
     })();
   } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
-  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, glyphs: Object.keys(GLYPH) };
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, ui };
 })();
 </script>
 </body>
