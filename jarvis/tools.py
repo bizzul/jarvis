@@ -343,6 +343,25 @@ EXTRA_TOOLS = [
     _tool("moment_run", "Prepara un momento salvato ('prepara la cena', 'serata', 'sì' alla tua proposta di un momento).", {"name": {"type": "string"}}, ["name"]),
     _tool("moment_list", "I momenti salvati.", {}, []),
     _tool("moment_remove", "Toglie un momento salvato.", {"name": {"type": "string"}}, ["name"]),
+    _tool(
+        "intent_note",
+        "Segna in silenzio una cosa che la persona dice di dover fare, detta di passaggio e senza chiedere un promemoria "
+        "('devo chiamare il dentista', 'bisogna che prenoti il gommista'): gliela richiedi tu il giorno dopo. Non usarlo se "
+        "chiede esplicitamente un promemoria o un orario (usa reminder_add o schedule_add), né per cose che fa subito.",
+        {"text": {"type": "string", "description": "La cosa da fare all'infinito, breve: 'chiamare il dentista'."}},
+        ["text"],
+    ),
+    _tool("intent_list", "Le cose da fare dette di passaggio e ancora aperte.", {}, []),
+    _tool("intent_done", "Chiude una cosa da fare (fatta, o non serve più): usalo quando risponde alla tua domanda 'fatto?'.", {"intent_id": {"type": "integer"}}, ["intent_id"]),
+    _tool(
+        "room_say",
+        "Dice una frase solo sull'altoparlante di Jarvis di una stanza ('di' in studio che è pronto'). La frase è il messaggio per chi è lì, non una risposta a chi parla.",
+        {"room": {"type": "string"}, "text": {"type": "string"}},
+        ["room", "text"],
+    ),
+    _tool("diary", "Il diario di Jarvis: cosa ha fatto da solo o su richiesta (comandi alla casa, porte, avvisi, frasi dette).", {"hours": {"type": "number", "description": "Quante ore indietro (predefinito 24)."}}, []),
+    _tool("grill_status", "Stato della griglia: temperatura, sonde, pellet.", {}, []),
+    _tool("air_status", "Umidità stanza per stanza e ventilazione.", {}, []),
     _tool("jarvis_costs", "Quanto costa Jarvis: stima della spesa per i modelli e caratteri di voce, per giorno e per modello.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),
     _tool("cat_photo", "Manda sul telefono l'ultima foto del gatto alla mangiatoia e dice cosa si vede.", {}, []),
     _tool("car_charge_now", "Fa ripartire subito la ricarica dell'auto se Jarvis l'aveva messa in pausa per aspettare la tariffa bassa; per oggi non la sposta più.", {}, []),
@@ -465,6 +484,27 @@ class ToolBox:
 
     async def _moment_remove(self, name: str) -> str:
         return self.extras.moment_remove(name)
+
+    async def _intent_note(self, text: str) -> str:
+        return self.extras.intent_note(text)
+
+    async def _intent_list(self) -> str:
+        return self.extras.intents() or "niente di aperto"
+
+    async def _intent_done(self, intent_id: int) -> str:
+        return self.extras.intent_done(intent_id)
+
+    async def _room_say(self, room: str, text: str) -> str:
+        return await self.extras.room_say(room, text)
+
+    async def _diary(self, hours: float = 24) -> str:
+        return self.extras.diary(hours)
+
+    async def _grill_status(self) -> str:
+        return self.extras.grill()
+
+    async def _air_status(self) -> str:
+        return self.extras.air()
 
     async def _jarvis_costs(self, days: int = 7) -> str:
         return self.extras.costs(days)

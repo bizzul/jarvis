@@ -170,6 +170,25 @@ class Settings(BaseSettings):
     charge_min_percent: int = 50
     car_charge_switch: str = "switch.the_dark_side_of_the_road_charge"
     car_battery_entity: str = "sensor.the_dark_side_of_the_road_battery_level"
+    # Griglia (Traeger): avvisi su temperatura raggiunta, sonda, timer, pellet
+    grill_climate_entity: str = "climate.803428741896_climate"
+    grill_state_entity: str = "sensor.803428741896_grill_state"
+    grill_pellet_entity: str = "sensor.803428741896_pellet_level"
+    grill_timer_entity: str = "binary_sensor.803428741896_cook_timer_complete"
+    grill_probe_alarms: list[str] = ["binary_sensor.803428741896_probe_alarm_fired"]
+    grill_probes: list[str] = ["climate.the_smokinator_probe_probe0", "climate.the_smokinator_probe_8c4b14bae616"]
+    # Caffè: la macchina si scalda poco prima della sveglia, o quando ci si alza (tra le 5 e le 10, una volta al giorno)
+    coffee_auto: bool = True
+    coffee_switch: str = "switch.gaggimate_machine_active"
+    coffee_mode_entity: str = "sensor.gaggimate_mode"
+    coffee_lead_minutes: int = 10
+    coffee_off_minutes: int = 60  # se resta accesa senza far niente, si spegne
+    alarm_entity: str = "sensor.omar_s_eight_sleep_side_next_alarm"
+    # Aria: la ventilazione e l'umidificatore li regola Node-RED; Jarvis avvisa solo se una stanza resta troppo umida
+    humidity_sensors: dict[str, str] = {}  # stanza -> sensore; vuoto = quelli che la casa ha, uno per stanza
+    humidity_high: float = 68.0
+    humidity_minutes: int = 40
+    ventilation_entity: str = "fan.comfoairq"
     # Dollari per milione di gettoni: [ingresso, uscita, lettura dalla cache]. Per il riepilogo dei costi, da aggiornare se cambiano.
     model_prices: dict[str, list[float]] = {
         "claude-sonnet-5-5": [2.0, 10.0, 0.10], "claude-opus-5-5": [4.0, 20.0, 0.20], "claude-haiku-5-5": [0.10, 0.50, 0.01],

@@ -85,6 +85,22 @@ async def lifespan(_: FastAPI):
     tools.reminders = Reminders(routines, tools)
     extras = tools.extras = house.extras = Extras(house)
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
+    # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
+    call, speak, notify = ha.call_service, bg._speak, routines._notify
+
+    async def call_logged(domain: str, service: str, data: dict, *a, **k):
+        extras.log_call(domain, service, data)
+        return await call(domain, service, data, *a, **k)
+
+    async def speak_logged(message: str, expects_reply: bool):
+        extras.log("detto", message)
+        return await speak(message, expects_reply)
+
+    async def notify_logged(title: str, message: str, *a, **k):
+        extras.log("notifica", f"{title}: {message}")
+        return await notify(title, message, *a, **k)
+
+    ha.call_service, bg._speak, routines._notify = call_logged, speak_logged, notify_logged
     visitors = tools.visitors
     visitors.publish, visitors.speak, visitors.describe = brain.bus.publish, visitor_speak, brain.describe_image
     visitors.note = brain.session.notes.append
@@ -324,7 +340,7 @@ async def routines_now() -> dict:
     return {
         "home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on(), "maintenance": h.maintenance(),
         "energy": h.energy(), "morning": await h.morning(), "outside": h.outside(), "scheduled": h.scheduled(), "car_home": h._car_home(),
-        "today": h.today(), "cat": h.cat(), "leaving": await h.leaving(), "sleep": h.sleep_week(), "month": h.month(), "kitchen": await h.kitchen(), "routines": h.routines(), "to_low_tariff": h._to_low(), "guests": r.guests(), "reminders": state["reminders"].listing(), "arrival": state["extras"].arrival(), "charge": state["extras"].charge(), "costs": state["extras"].costs(7), "moments": state["extras"].moments(),
+        "today": h.today(), "cat": h.cat(), "leaving": await h.leaving(), "sleep": h.sleep_week(), "month": h.month(), "kitchen": await h.kitchen(), "routines": h.routines(), "to_low_tariff": h._to_low(), "guests": r.guests(), "reminders": state["reminders"].listing(), "arrival": state["extras"].arrival(), "charge": state["extras"].charge(), "costs": state["extras"].costs(7), "moments": state["extras"].moments(), "grill": state["extras"].grill(), "air": state["extras"].air(), "intents": state["extras"].intents(), "diary": state["extras"].diary(6),
     }
 
 
@@ -674,6 +690,16 @@ async def guest_do(body: GuestDo, key: dict = Depends(guest)) -> dict:
 
 
 # ---------- Cosa sa Jarvis: i ricordi, da vedere, correggere e cancellare ----------
+
+@app.get("/diary", include_in_schema=False)
+async def diary_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "diary.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/diary", dependencies=[Depends(auth)])
+async def diary_list(hours: float = 72) -> list[dict]:
+    return await asyncio.to_thread(state["extras"].diary_rows, max(1.0, min(hours, 24 * 60)), 1500)
+
 
 @app.get("/memory", include_in_schema=False)
 async def memory_page() -> FileResponse:

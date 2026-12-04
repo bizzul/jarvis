@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Diario</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(255,255,255,.04); --bad: #ff8f8f; --ok: #5adcc8; --warn: #ffd28a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(760px, 100%); margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 28px; }
+  header b { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; }
+  a { color: var(--dim); text-decoration: none; } a:hover { color: var(--ink); }
+  h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 28px 0 10px; }
+  p.lead { color: var(--dim); margin: 0 0 20px; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-size: 14px; color: var(--dim); cursor: pointer; height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: transparent; }
+  button[aria-pressed="true"] { color: var(--bg); background: var(--ink); border-color: var(--ink); }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .row { display: grid; grid-template-columns: 52px 92px 1fr; gap: 10px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .row time { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .row span { font-size: 12px; color: var(--dim); }
+  .row span.azione { color: var(--ok); } .row span.notifica, .row span.detto { color: var(--warn); }
+  .row p { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 520px) { .row { grid-template-columns: 48px 1fr; } .row p { grid-column: 1 / -1; } }
+  .empty { color: var(--dim); text-align: center; padding: 30px 0; }
+  #err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
+  <h1>Diario</h1>
+  <p class="lead">Quello che Jarvis ha fatto negli ultimi giorni: i comandi mandati alla casa, le porte aperte, gli avvisi, le frasi dette da solo. Resta per 60 giorni.</p>
+  <div class="tools" id="kinds"></div>
+  <div id="err" role="alert"></div>
+  <div id="list"></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const KIND = { azione: 'Comandi', detto: 'Frasi dette', notifica: 'Notifiche', arrivo: 'Arrivi', auto: 'Auto', momento: 'Momenti', porta: 'Porte' };
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  let all = [], kind = '';
+
+  function draw() {
+    const kinds = [...new Set(all.map((r) => r.kind))];
+    $('kinds').replaceChildren(...['', ...kinds].map((k) => {
+      const b = el('button', { textContent: k ? (KIND[k] || k) : 'Tutto' }); b.setAttribute('aria-pressed', k === kind);
+      b.onclick = () => { kind = k; draw(); };
+      return b;
+    }));
+    const shown = all.filter((r) => !kind || r.kind === kind), out = [];
+    let day = '';
+    for (const r of shown) {
+      const d = new Date(r.ts * 1000), label = d.toLocaleDateString('it-CH', { weekday: 'long', day: 'numeric', month: 'long' });
+      if (label !== day) { day = label; out.push(el('h2', { textContent: label })); }
+      out.push(el('div', { className: 'row' }, el('time', { textContent: d.toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' }) }), el('span', { className: r.kind, textContent: KIND[r.kind] || r.kind }), el('p', { textContent: r.text })));
+    }
+    $('list').replaceChildren(...(out.length ? out : [el('div', { className: 'empty', textContent: 'Ancora niente da mostrare.' })]));
+  }
+
+  async function load() {
+    try {
+      const res = await fetch('/v1/diary?hours=336', { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+      if (!res.ok) throw new Error(res.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
+      all = await res.json(); $('err').textContent = ''; draw();
+    } catch (e) { $('err').textContent = e.message; }
+  }
+  load(); setInterval(load, 30000);
+})();
+</script>
+</body>
+</html>

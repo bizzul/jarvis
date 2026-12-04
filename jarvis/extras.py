@@ -33,7 +33,250 @@ MIN_HOME = 19.0  # sotto non si scende mai: in casa c'è il gatto
 MOVING_COVERS = ("curtain", "blind", "shade", "shutter", "awning")
 
 
-class Extras:
+# ====================== Seconda parte: diario, griglia, caffè, aria, cose da fare, stanze ======================
+
+SCHEMA2 = """
+CREATE TABLE IF NOT EXISTS diary (id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS diary_ts ON diary(ts);
+CREATE TABLE IF NOT EXISTS intents (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created REAL NOT NULL, asked INTEGER NOT NULL DEFAULT 0, last REAL NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0);
+"""
+QUIET_SERVICES = ("notify.", "persistent_notification.", "tts.", "assist_satellite.", "conversation.", "calendar.", "weather.", "waze_travel_time.", "todo.get_items")
+ON = ("on", "1", "true")
+
+
+class More:
+    """Aggiunte a Extras, tenute a parte per leggibilità: stessa base dati, stesso giro di controlli."""
+
+    def more_init(self) -> None:
+        self._db.executescript(SCHEMA2)
+        self._grill = {"hot": False, "low": 0, "told_drop": False, "probes": set()}
+        self._humid: dict[str, float] = {}  # sensore -> da quando è troppo umido
+        self._coffee_on = 0.0
+        self.ha.listeners.append(self._more_state)
+
+    # ---------- Diario ----------
+
+    def log(self, kind: str, text: str) -> None:
+        try:
+            with self._lock:
+                self._db.execute("INSERT INTO diary(ts, kind, text) VALUES (?,?,?)", (time.time(), kind, text.strip()[:600]))
+                self._db.commit()
+        except Exception:  # noqa: BLE001 - il diario non deve mai fermare un'azione
+            log.exception("diario non scritto")
+
+    def _names(self, ids) -> str:
+        ids = [ids] if isinstance(ids, str) else list(ids or [])
+        names = [str(self.ha.states.get(e, {}).get("attributes", {}).get("friendly_name") or e) for e in ids[:4]]
+        return ", ".join(names) + (f" e altre {len(ids) - 4}" if len(ids) > 4 else "")
+
+    def log_call(self, domain: str, service: str, data: dict) -> None:
+        """Ogni comando che Jarvis manda alla casa finisce nel diario (non le notifiche e la voce, che hanno la loro riga)."""
+        name = f"{domain}.{service}"
+        if name.startswith(QUIET_SERVICES):
+            return
+        data = data or {}
+        extra = {k: v for k, v in data.items() if k not in ("entity_id",) and isinstance(v, (int, float, str)) and len(str(v)) < 40}
+        self.log("azione", f"{name}: {self._names(data.get('entity_id')) or '-'}" + (f" ({', '.join(f'{k}={v}' for k, v in list(extra.items())[:3])})" if extra else ""))
+
+    def diary_rows(self, hours: float = 24, limit: int = 500) -> list[dict]:
+        with self._lock:
+            self._db.execute("DELETE FROM diary WHERE ts<?", (time.time() - 60 * 86400,))
+            rows = self._db.execute("SELECT id, ts, kind, text FROM diary WHERE ts>? ORDER BY ts DESC LIMIT ?", (time.time() - hours * 3600, limit)).fetchall()
+        return [{"id": r[0], "ts": r[1], "kind": r[2], "text": r[3]} for r in rows]
+
+    def diary(self, hours: float = 24) -> str:
+        rows = self.diary_rows(max(1, min(hours, 24 * 14)), 80)
+        tz = self.brain.now().tzinfo
+        return "\n".join(f"{datetime.fromtimestamp(r['ts'], tz):%d/%m %H:%M} | {r['kind']} | {r['text']}" for r in reversed(rows)) or "niente nel diario in questo periodo"
+
+    # ---------- Griglia ----------
+
+    async def _more_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
+        s = self.s
+        if not old or not new or old["state"] == new["state"]:
+            return
+        if entity_id in s.grill_probe_alarms and new["state"] in ON and old["state"] not in ON and old["state"] != "unavailable":
+            if time.time() - self._grill.get("meat", 0) > 900:  # la sonda può averlo già detto
+                self._grill["meat"] = time.time()
+                await self._grill_say("La carne sulla griglia è arrivata a temperatura.")
+        elif entity_id == s.grill_timer_entity and new["state"] in ON and old["state"] not in ON and old["state"] != "unavailable":
+            await self._grill_say("Il timer della griglia è finito.")
+        elif entity_id == s.bed_presence_entity and old["state"] == "on" and new["state"] == "off":
+            await self.r._guard(self._coffee("ti sei alzato"))
+
+    async def _grill_say(self, text: str) -> None:
+        log.info("griglia: %s", text)
+        await self.r._notify("Jarvis: griglia", text)
+        if not self.bg._may_speak(priority=True):
+            await self.bg._speak(text, False)
+
+    async def _grill_tick(self) -> None:
+        s, g = self.s, self._grill
+        st = self.ha.states.get(s.grill_climate_entity, {})
+        a = st.get("attributes", {})
+        now_t, target = a.get("current_temperature"), a.get("temperature")
+        cooking = st.get("state") == "heat" and self.r._state(s.grill_state_entity) not in ("sleeping", "offline", "idle", "shutdown", "")
+        if not cooking or not isinstance(now_t, (int, float)) or not isinstance(target, (int, float)):
+            g.update(hot=False, low=0, told_drop=False, probes=set())
+            return
+        if not g["hot"] and now_t >= target - 5:
+            g["hot"] = True
+            await self._grill_say(f"La griglia è a temperatura: {now_t:.0f} gradi.")
+        elif g["hot"]:
+            g["low"] = g["low"] + 1 if now_t < target - 25 else 0
+            if g["low"] >= 2 and not g["told_drop"]:
+                g["told_drop"] = True
+                pellet = self.r._number(s.grill_pellet_entity)
+                await self._grill_say(f"La griglia sta perdendo temperatura: {now_t:.0f} gradi invece di {target:.0f}." + (f" Pellet al {pellet:.0f} per cento." if pellet is not None else " Controlla il pellet."))
+        if (pellet := self.r._number(s.grill_pellet_entity)) is not None and pellet <= 15 and self.r._once("grill-pellet"):
+            await self._grill_say(f"Il pellet della griglia è al {pellet:.0f} per cento.")
+        for e in s.grill_probes:
+            pa = self.ha.states.get(e, {}).get("attributes", {})
+            t, want = pa.get("current_temperature"), pa.get("temperature")
+            if isinstance(t, (int, float)) and isinstance(want, (int, float)) and want > 0 and t >= want and e not in g["probes"]:
+                g["probes"].add(e)
+                if time.time() - g.get("meat", 0) <= 900:
+                    continue
+                g["meat"] = time.time()
+                await self._grill_say(f"La sonda segna {t:.0f} gradi: la carne è arrivata a temperatura.")
+
+    def grill(self) -> str:
+        s = self.s
+        a = self.ha.states.get(s.grill_climate_entity, {}).get("attributes", {})
+        probes = [f"{pa.get('current_temperature')}/{pa.get('temperature')}" for e in s.grill_probes if (pa := self.ha.states.get(e, {}).get("attributes", {})) and pa.get("temperature")]
+        return f"griglia {self.r._state(s.grill_state_entity) or '?'}, {a.get('current_temperature')} gradi su {a.get('temperature')}, pellet {self.r._state(s.grill_pellet_entity) or '?'}%" + (f", sonde {', '.join(probes)}" if probes else "")
+
+    # ---------- Caffè ----------
+
+    async def _coffee(self, why: str) -> None:
+        """Scalda la macchina del caffè al mattino: poco prima della sveglia, o quando ci si alza. Una volta al giorno, solo se in casa."""
+        s, now = self.s, self.brain.now()
+        if not s.coffee_auto or not s.coffee_switch or not 5 <= now.hour < 10 or not self.r.home() or self._mode(s.vacation_entity):
+            return
+        if self.r._state(s.coffee_switch) != "off" or not self.r._once("coffee"):
+            return
+        await self.ha.call_service("switch", "turn_on", {"entity_id": s.coffee_switch})
+        self._coffee_on = time.time()
+        log.info("caffè: macchina accesa (%s)", why)
+        self.h._sign("cup", "La macchina del caffè si scalda", 20)
+
+    async def _coffee_tick(self) -> None:
+        s = self.s
+        if not s.coffee_auto or not s.coffee_switch:
+            return
+        try:
+            alarm = datetime.fromisoformat(self.r._state(s.alarm_entity)).timestamp()
+        except (ValueError, TypeError):
+            alarm = 0
+        if alarm and -300 <= time.time() - (alarm - s.coffee_lead_minutes * 60) <= 900 and self.r._state(s.bed_presence_entity) != "off":
+            await self._coffee("sveglia tra poco")
+        if self._coffee_on and time.time() - self._coffee_on > s.coffee_off_minutes * 60:
+            self._coffee_on = 0.0
+            if self.r._state(s.coffee_switch) == "on" and self.r._state(s.coffee_mode_entity) in ("Standby", "Brew", ""):
+                await self.ha.call_service("switch", "turn_off", {"entity_id": s.coffee_switch})
+                log.info("caffè: macchina spenta dopo %d minuti", s.coffee_off_minutes)
+
+    # ---------- Aria ----------
+
+    async def _air_tick(self) -> None:
+        """L'aria la regola già Node-RED (ventilazione e umidificatore): qui solo l'avviso se una stanza resta troppo umida."""
+        s = self.s
+        for room, e in self._humidity().items():
+            v = self.r._number(e)
+            if v is None or v < s.humidity_high:
+                self._humid.pop(e, None)
+                continue
+            since = self._humid.setdefault(e, time.time())
+            if time.time() - since >= s.humidity_minutes * 60 and self.r._once(f"humid-{room}"):
+                text = f"In {room} l'umidità è al {v:.0f} per cento da più di {s.humidity_minutes} minuti."
+                await self.h._hass_note("Jarvis: aria", text)
+                await self.h._say(text + " Conviene arieggiare.")
+
+    def _humidity(self) -> dict[str, str]:
+        """Un sensore di umidità per stanza: quelli elencati nelle impostazioni, altrimenti quelli che la casa ha (non fuori, non nei condotti)."""
+        if self.s.humidity_sensors:
+            return self.s.humidity_sensors
+        out: dict[str, str] = {}
+        for e, st in self.ha.states.items():
+            room = self.ha.entity_area.get(e) or ""
+            if e.startswith("sensor.") and st.get("attributes", {}).get("device_class") == "humidity" and room and room.lower() not in ("outdoor", "riscaldamento", "default room") and not room.lower().startswith(("bath", "bagno")) and "comfoair" not in e and "outdoor" not in e:
+                out.setdefault(room, e)
+        return out
+
+    def air(self) -> str:
+        vals = {room: self.r._number(e) for room, e in self._humidity().items()}
+        fan = self.ha.states.get(self.s.ventilation_entity, {})
+        return "umidità: " + ", ".join(f"{r} {v:.0f}%" for r, v in vals.items() if v is not None) + f"; ventilazione {fan.get('state', '?')} al {fan.get('attributes', {}).get('percentage', '?')}%"
+
+    # ---------- Cose da fare dette di passaggio ----------
+
+    def intent_note(self, text: str) -> str:
+        text = text.strip()[:200]
+        if not text:
+            return "manca cosa c'è da fare"
+        with self._lock:
+            if self._db.execute("SELECT 1 FROM intents WHERE done=0 AND lower(text)=?", (text.lower(),)).fetchone():
+                return "l'avevo già segnato"
+            cur = self._db.execute("INSERT INTO intents(text, created) VALUES (?,?)", (text, time.time()))
+            self._db.commit()
+        return f"segnato (numero {cur.lastrowid}): glielo richiedo domani. Non serve dirglielo, a meno che lo chieda."
+
+    def _intents(self) -> list[tuple]:
+        with self._lock:
+            return self._db.execute("SELECT id, text, created, asked, last FROM intents WHERE done=0 ORDER BY id").fetchall()
+
+    def intents(self) -> str:
+        tz = self.brain.now().tzinfo
+        return "\n".join(f"{i} | {t} | detto il {datetime.fromtimestamp(c, tz):%d/%m}" + (f" | già chiesto {a} volte" if a else "") for i, t, c, a, _ in self._intents())
+
+    def intent_done(self, intent_id: int) -> str:
+        with self._lock:
+            n = self._db.execute("UPDATE intents SET done=1 WHERE id=? AND done=0", (intent_id,)).rowcount
+            self._db.commit()
+        return "chiuso" if n else "non trovo questa voce"
+
+    async def _intents_tick(self) -> None:
+        """Il giorno dopo, a un'ora tranquilla e se è in casa, Jarvis richiede com'è andata. Al massimo due volte per cosa."""
+        now = self.brain.now()
+        if now.hour not in (11, 18) or not self.r.home() or self._mode(self.s.guests_entity) or self.bg._may_speak():
+            return
+        due = [(i, t) for i, t, created, asked, last in self._intents() if asked < 2 and time.time() - created > 14 * 3600 and time.time() - last > 20 * 3600]
+        if not due or not self.r._once(f"intents-{now.hour}"):
+            return
+        with self._lock:
+            self._db.executemany("UPDATE intents SET asked=asked+1, last=? WHERE id=?", [(time.time(), i) for i, _ in due[:3]])
+            self._db.execute("UPDATE intents SET done=1 WHERE asked>=2 AND last<?", (time.time() - 3 * 86400,))
+            self._db.commit()
+        things = "; ".join(t for _, t in due[:3])
+        log.info("richiedo %d cose da fare", len(due[:3]))
+        await self.bg._speak(f"{self.s.user_name}, dicevi che dovevi: {things}. Fatto?", True)
+
+    # ---------- Messaggi tra le stanze ----------
+
+    def _satellites(self) -> dict[str, list[str]]:
+        rooms: dict[str, list[str]] = {}
+        for e, st in self.ha.states.items():
+            if e.startswith("assist_satellite.") and st.get("state") != "unavailable":
+                rooms.setdefault(self.ha.entity_area.get(e) or "", []).append(e)
+        return rooms
+
+    async def room_say(self, room: str, text: str) -> str:
+        rooms, want = self._satellites(), room.strip().lower()
+        name = next((r for r in rooms if r and r.lower() == want), None) or next((r for r in rooms if r and want and (want in r.lower() or r.lower() in want)), None)
+        if not name:
+            return "in quella stanza non c'è un altoparlante di Jarvis. Ci sono in: " + (", ".join(r for r in rooms if r) or "nessuna stanza")
+        await self.ha.call_service("assist_satellite", "announce", {"entity_id": rooms[name], "message": text.strip()[:400]})
+        self.log("detto", f"in {name}: {text.strip()[:200]}")
+        return f"detto in {name}"
+
+    async def more_tick(self) -> None:
+        await self._grill_tick()
+        await self._coffee_tick()
+        await self._air_tick()
+        await self._intents_tick()
+
+
+class Extras(More):
     def __init__(self, house) -> None:
         self.h, self.r = house, house.r
         self.s, self.ha, self.memory, self.brain, self.bg = house.s, house.ha, house.memory, house.brain, house.bg
@@ -44,6 +287,7 @@ class Extras:
         self._arrived = False  # l'arrivo di questo giro è già stato preparato
         self._task: asyncio.Task | None = None
         self.ha.listeners.append(self._on_state)
+        self.more_init()
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
@@ -61,6 +305,7 @@ class Extras:
                 continue
             try:
                 await self._moment_propose()
+                await self.more_tick()
                 if n % 5 == 0:
                     await self._setback()
                     await self._charge()
@@ -112,6 +357,8 @@ class Extras:
             await self.ha.call_service("light", "turn_on", {"entity_id": self.s.car_entry_light})
             done.append("luce dell'ingresso accesa")
         log.info("arrivo (%s): %s", "a casa" if here else f"a {self._dist:.1f} km", ", ".join(done) or "niente da fare")
+        if done:
+            self.log("arrivo", ("Sei arrivato" if here else f"Stavi arrivando (a {self._dist:.1f} km)") + ": " + ", ".join(done))
         if done and not here:
             self.h._sign("home", f"{self.s.user_name} sta arrivando", 20)
 
@@ -218,6 +465,7 @@ class Extras:
                 await self._charge_switch(True)
                 self.memory.set("charge:paused", "")
                 log.info("ricarica ripresa (tariffa %s)", tariff)
+                self.log("auto", f"Ricarica ripartita (tariffa {tariff})")
                 self.h._sign("car", "Ricarica ripartita")
             return
         if not self.h._car_home() or tariff != "alta" or self.r._state(s.car_charging_entity) != "charging":
@@ -234,6 +482,7 @@ class Extras:
         self.memory.set("charge:paused", str(time.time()))
         log.info("ricarica in pausa: %s%%, %.0f km, ne servono %.0f, tariffa bassa tra %d minuti", level, km, need, to_low)
         self.h._sign("car", "Ricarica in pausa fino alla tariffa bassa", 30)
+        self.log("auto", f"Ricarica in pausa: {level:.0f}%, {km:.0f} km, per domani ne bastano {need:.0f}")
         await self.h._hass_note("Jarvis: auto", f"L'auto ha {level:.0f}% ({km:.0f} km) e per domani ne bastano {need:.0f}: la ricarica riparte con la tariffa bassa, tra {to_low // 60} ore e {to_low % 60} minuti. Se la vuoi subito, dimmelo.")
 
     async def charge_now(self) -> str:
@@ -387,6 +636,7 @@ class Extras:
         with self._lock:
             self._db.execute("INSERT INTO moment_runs(name, ts) VALUES (?,?)", (name, time.time()))
             self._db.commit()
+        self.log("momento", f"Preparato «{name}»")
         return f"momento «{name}» preparato" + (f" ({failed} cose non hanno risposto)" if failed else "")
 
     def moments(self) -> str:
@@ -425,3 +675,4 @@ class Extras:
             if usual - 10 <= now.hour * 60 + now.minute <= usual and not self.bg._may_speak() and self.r._once(f"moment-{name}"):
                 log.info("propongo il momento %s", name)
                 await self.bg._speak(f"Di solito a quest'ora prepari «{name}». Vuoi che lo faccia?", True)
+
