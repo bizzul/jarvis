@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 log = logging.getLogger("jarvis.house")
@@ -44,6 +44,8 @@ class House:
         self._power_hour = -1
         self._looked = 0.0
         self._guarded = 0.0
+        self._eats: list[datetime] = []  # le volte che il gatto ha mangiato oggi, dalla mangiatoia
+        self._feeds = 0
         self._task: asyncio.Task | None = None
         self.ha.listeners.append(self._on_state)
 
@@ -195,17 +197,47 @@ class House:
         s, out = self.s, []
         if not s.cat_last_meal_entity:
             return out
-        try:
-            last = datetime.fromisoformat(self.r._state(s.cat_last_meal_entity))
+        if (last := self._cat_last()) is not None:
             hours = (self.brain.now().replace(tzinfo=None) - last).total_seconds() / 3600
-            out.append(f"{s.cat_name}: ultimo pasto alle {last:%H:%M}" + (f" di {last:%d/%m}" if hours > 20 else "") + f" ({hours:.0f} ore fa), {self.r._state(s.cat_meals_entity) or '?'} pasti oggi.")
-        except ValueError:
-            pass
+            ago = f"{hours * 60:.0f} minuti fa" if hours < 1.5 else f"{hours:.0f} ore fa"
+            if self._eats:
+                count = f"oggi ha mangiato {len(self._eats)} volte" + (f", la mangiatoia ha dato {self._feeds} porzioni" if self._feeds else "")
+            else:
+                count = f"{self.r._state(s.cat_meals_entity) or '?'} pasti oggi"
+            out.append(f"{s.cat_name}: ha mangiato l'ultima volta alle {last:%H:%M}" + (f" di {last:%d/%m}" if hours > 20 else "") + f" ({ago}), {count}. La mangiatoia aggiorna con circa mezz'ora di ritardo.")
         if (seen := self._litter_seen()) is not None and seen > 36:
             out.append(f"La lettiera non si collega da {seen / 24:.0f} giorni: le visite di {s.cat_name} non vengono contate.")
         elif (visits := self.r._number(s.cat_litter_visits_entity)) is not None:
             out.append(f"Visite alla lettiera oggi: {visits:.0f}.")
         return out
+
+    def _cat_last(self) -> datetime | None:
+        """L'ultima volta che ha mangiato: la più recente tra la mangiatoia e il vecchio sensore."""
+        times = []
+        for e in (self.s.cat_eat_entity, self.s.cat_last_meal_entity):
+            try:
+                times.append(datetime.fromisoformat(self.r._state(e)).replace(tzinfo=None))
+            except (ValueError, TypeError):
+                pass
+        return max(times, default=None)
+
+    async def _cat_count(self) -> None:
+        """Quante volte ha mangiato oggi: le ore diverse passate oggi dallo stato della mangiatoia."""
+        now = self.brain.now()
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for entity, name in ((self.s.cat_eat_entity, "_eats"), (self.s.cat_feed_entity, "_feeds")):
+            if not entity:
+                continue
+            rows = json.loads(await self.ha.fetch(f"/api/history/period/{start}?filter_entity_id={entity}&minimal_response&no_attributes"))
+            seen: set[datetime] = set()
+            for row in rows[0] if rows else []:
+                try:
+                    t = datetime.fromisoformat(row["state"]).replace(tzinfo=None)
+                except (ValueError, TypeError):
+                    continue
+                if t.date() == now.date():
+                    seen.add(t)
+            setattr(self, name, sorted(seen) if name == "_eats" else len(seen))
 
     def _litter_seen(self) -> float | None:
         """Ore dall'ultimo contatto della lettiera."""
@@ -216,12 +248,15 @@ class House:
 
     async def _cat(self) -> None:
         s, now = self.s, self.brain.now()
-        if not s.cat_last_meal_entity or not 7 <= now.hour < 23:
+        if not s.cat_last_meal_entity:
             return
         try:
-            hours = (now.replace(tzinfo=None) - datetime.fromisoformat(self.r._state(s.cat_last_meal_entity))).total_seconds() / 3600
-        except ValueError:
+            await self._cat_count()
+        except Exception as err:  # noqa: BLE001
+            log.warning("pasti del gatto non contati: %s", err)
+        if not 7 <= now.hour < 23 or (last := self._cat_last()) is None:
             return
+        hours = (now.replace(tzinfo=None) - last).total_seconds() / 3600
         if hours >= s.cat_meal_hours and self.r._once("cat-meal"):
             text = f"{s.cat_name} non mangia da {hours:.0f} ore."
             await self._hass_note("Jarvis: gatto", text)
@@ -683,6 +718,8 @@ class House:
                 continue
             try:
                 await self._jobs()
+                if n == 1:
+                    await self._cat_count()
                 if not self.s.proactive:
                     continue
                 if n % 2 == 0:

@@ -145,6 +145,9 @@ class Settings(BaseSettings):
     cat_name: str = "Smoky"
     cat_last_meal_entity: str = "sensor.living_room_smoky_last_meal_date"  # "2026-12-04 05:12:24"
     cat_meals_entity: str = "sensor.living_room_smoky_meals_today"
+    # La mangiatoia con telecamera: lo stato è l'ora (di casa) dell'ultima volta. Conta più dei due sensori sopra, che ne perdono molte.
+    cat_eat_entity: str = "image.living_room_yumshare_solo_2_last_eat_event"
+    cat_feed_entity: str = "image.living_room_yumshare_solo_2_last_feed_event"  # le porzioni date dalla macchina
     cat_litter_visits_entity: str = "sensor.bizzul_today_s_litter_box_visits"
     cat_litter_seen_entity: str = "sensor.litter_robot_4_last_seen"  # se la lettiera non si collega, le visite non contano
     cat_meal_hours: int = 20  # mangia anche di notte: sotto le venti ore è normale
