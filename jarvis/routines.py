@@ -26,6 +26,7 @@ class Routines:
         self.s, self.ha, self.memory, self.brain = bg.s, bg.ha, bg.memory, bg.brain
         self._told: set[str] = set()
         self._left_at = 0.0
+        self.extra = None  # House.morning: altri fatti per il buongiorno
         self._media: dict = {"state": "idle"}  # cosa sta suonando, come lo vedono i display
         self._task: asyncio.Task | None = None
         self.ha.listeners.append(self._on_state)
@@ -130,6 +131,8 @@ class Routines:
                     f"{self.s.user_name}, alle {ev['start']:%H:%M} hai {ev['what']} a {place}. Col traffico di adesso "
                     f"ci vogliono {ev['minutes']} minuti: devi partire entro le {ev['leave']:%H:%M}."
                 )
+                if self.s.car_climate_entity and self._state(self.s.car_location_entity) == "home":
+                    text += f" {self.s.car_preheat_minutes} minuti prima accendo il clima dell'auto."
             elif ahead <= 0 and self._once(f"dep2:{key}"):
                 arrive = now + timedelta(minutes=ev["minutes"])
                 late = round((arrive - ev["start"]).total_seconds() / 60)
@@ -254,6 +257,8 @@ class Routines:
                     lines.append(f"{ev['what']} alle {ev['start']:%H:%M} a {ev['where']}: {ev['minutes']} minuti di strada ora, partenza entro le {ev['leave']:%H:%M}.")
             except Exception as err:  # noqa: BLE001
                 log.warning("impegni del mattino non disponibili: %s", err)
+            if self.extra:
+                lines += await self.extra()
         if "rientrato" in reason and self._left_at:
             visits = self.bg.tools.visitors.since(self._left_at) if self.bg.tools.visitors.enabled else ""
             lines.append(f"È stato fuori {round((time.time() - self._left_at) / 60)} minuti. " + (f"Mentre era fuori hanno suonato: {visits}." if visits else "Nessuno ha suonato."))

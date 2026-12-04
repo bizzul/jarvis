@@ -97,6 +97,32 @@ class Settings(BaseSettings):
     departure_notice_minutes: int = 20  # primo avviso: quanto prima dell'ora di partenza
     departure_margin_minutes: int = 5  # margine oltre il tragitto (scarpe, parcheggio)
 
+    # Auto: clima acceso poco prima di partire, avviso la sera se l'autonomia non basta per domani.
+    car_climate_entity: str = "climate.the_dark_side_of_the_road_climate"
+    car_location_entity: str = "device_tracker.the_dark_side_of_the_road_location"
+    car_range_entity: str = "sensor.the_dark_side_of_the_road_battery_range"
+    car_cable_entity: str = "binary_sensor.the_dark_side_of_the_road_charge_cable"
+    car_preheat_minutes: int = 10
+    # Cucina e casa
+    fridge_doors: dict[str, str] = {
+        "binary_sensor.family_hub_fridge_door": "Il frigorifero",
+        "binary_sensor.family_hub_freezer_door": "Il congelatore",
+        "binary_sensor.family_hub_coolselect_door": "Lo sportello CoolSelect del frigo",
+    }
+    fridge_minutes: int = 3
+    oven_state_entity: str = "sensor.oven_job_state"
+    main_power_entity: str = "sensor.shellypro3em_mainpower_total_active_power"
+    litter_entity: str = "sensor.litter_robot_4_waste_drawer"
+    weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
+    # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
+    postman_watch: bool = True
+    outdoor_cameras: list[dict] = [
+        {"name": "G6 Turret", "event": "event.g6_turret_smart_detection", "camera": "camera.g6_turret_high_resolution_channel"},
+        {"name": "G6 Pro Bullet", "event": "event.g6_pro_bullet_smart_detection", "camera": "camera.g6_pro_bullet_high_resolution_channel"},
+        {"name": "G5 Dome Ultra", "event": "event.g5_dome_ultra_smart_detection", "camera": "camera.g5_dome_ultra_medium_resolution_channel"},
+        {"name": "Campanello di sotto", "event": "event.g4_doorbell_pro_smart_detection", "camera": "camera.g4_doorbell_pro_medium_resolution_channel"},
+    ]
+
     # Campanelli: quali entità squillano, da quale telecamera prendere la foto, quale serratura si può
     # aprire dopo lo squillo (vuoto = nessuna). In .env come JSON: JARVIS_DOORBELLS='[{...}]', '[]' per spegnere.
     doorbells: list[dict] = [
