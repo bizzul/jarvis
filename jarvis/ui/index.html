@@ -537,6 +537,11 @@
     $('sky').width = W; $('sky').height = H;  // il cielo è tutto sfumato: un pixel per punto basta
   }
   addEventListener('resize', resize); resize();
+  // All'avvio della web app iOS la finestra a volte cambia misura senza avvisare, e il disegno resterebbe stirato: si ricontrolla.
+  const refit = () => { if (innerWidth !== W || innerHeight !== H) resize(); };
+  window.visualViewport?.addEventListener('resize', refit);
+  for (const ev of ['pageshow', 'orientationchange', 'visibilitychange']) addEventListener(ev, () => setTimeout(refit, 60));
+  setInterval(refit, 1500);
   const N = 260, LIPS = Math.floor(N * 0.74), TAU = Math.PI * 2, R = Math.random;
   const P = Array.from({ length: N }, (_, i) => ({
     x: R() * W, y: R() * H, vx: 0, vy: 0,
