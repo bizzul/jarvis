@@ -48,6 +48,7 @@ class Background:
         tools.on_speak = self._speak
         ha.listeners.append(self._on_state)
         ha.event_listeners.append(self._on_event)
+        self.routines = None  # Routines: aggiunge i fatti utili al buongiorno e al rientro
         self._last_satellite: tuple[str, float] = ("", 0.0)  # lo speaker a cui si è parlato per ultimo, e quando
 
     def start(self) -> None:
@@ -103,6 +104,8 @@ class Background:
 
     async def _delayed_tick(self, delay: float, reason: str) -> None:
         await asyncio.sleep(delay)
+        if self.routines:
+            reason += await self.routines.facts(reason)
         await self.proactive_tick(reason)
 
     def _noise(self, entity_id: str, domain: str, old: dict, new: dict) -> bool:

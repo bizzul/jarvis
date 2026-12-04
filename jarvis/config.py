@@ -82,6 +82,17 @@ class Settings(BaseSettings):
     habits_days: int = 21
     tracked_domains: str = "light,switch,climate,cover,media_player,person,lock,vacuum,fan,scene,script"
 
+    # Routine della giornata (partenze, coach, uscita, buonanotte): le entità di questa casa. Vuoto = spento.
+    person_entity: str = "person.omar"
+    notify_service: str = "mobile_app_omars_iphone_17_pro_max"  # notify.<questo>: dove scrivere quando non è in casa
+    bed_presence_entity: str = "binary_sensor.bedroom_omar_s_eight_sleep_side_bed_presence"
+    sleep_score_entity: str = "sensor.omar_s_eight_sleep_side_sleep_fitness_score"
+    exercise_time_entity: str = "sensor.omars_iphone_17_pro_max_exercise_time"
+    exercise_goal_entity: str = "sensor.omars_iphone_17_pro_max_exercise_goal"
+    coach_hour: int = 18  # da quest'ora chiede degli esercizi, se l'obiettivo non è raggiunto
+    departure_notice_minutes: int = 20  # primo avviso: quanto prima dell'ora di partenza
+    departure_margin_minutes: int = 5  # margine oltre il tragitto (scarpe, parcheggio)
+
     # Campanelli: quali entità squillano, da quale telecamera prendere la foto, quale serratura si può
     # aprire dopo lo squillo (vuoto = nessuna). In .env come JSON: JARVIS_DOORBELLS='[{...}]', '[]' per spegnere.
     doorbells: list[dict] = [

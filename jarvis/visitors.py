@@ -247,6 +247,14 @@ class Visitors:
         lines = [f"visita {vid} | {datetime.fromtimestamp(ts):%d/%m %H:%M} | {door} | {name or 'non riconosciuto'}{f' ({seen})' if seen and not name else ''}" for vid, ts, door, name, seen in rows]
         return "\n".join(lines) + "\nPersone che riconosco: " + (", ".join(known) or "nessuna")
 
+    def since(self, ts: float) -> str:
+        """Chi ha suonato da un certo momento, in una riga."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT v.ts, v.door, p.name, v.seen FROM visits v LEFT JOIN people p ON p.id = v.person WHERE v.ts >= ? ORDER BY v.id", (ts,)
+            ).fetchall()
+        return "; ".join(f"alle {datetime.fromtimestamp(t):%H:%M} {door}: {name or seen or 'non riconosciuto'}" for t, door, name, seen in rows)
+
     def forget(self, name: str) -> str:
         """Cancella una persona: il nome, gli esempi del viso e le foto delle sue visite."""
         with self._lock:

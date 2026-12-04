@@ -12,6 +12,7 @@ from .ha import HomeAssistant
 from .mail import Mail
 from .mcp_client import McpHub
 from .paperclip import Paperclip
+from .travel import Travel
 from .visitors import Visitors
 from .memory import Memory
 
@@ -189,7 +190,14 @@ VISITOR_TOOLS = [
         ["name"],
     ),
 ]
-CONVERSATION_TOOLS = [HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
+TRAVEL_TIME = _tool(
+    "travel_time",
+    "Quanto ci vuole in auto da casa a un posto, col traffico di adesso (minuti, chilometri, strada). Per "
+    "'quanto ci metto ad andare a...', 'a che ora devo partire per...'.",
+    {"destination": {"type": "string", "description": "Indirizzo o luogo, il più preciso possibile, con la città."}},
+    ["destination"],
+)
+CONVERSATION_TOOLS = [TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 _SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, SPEAK)}
 
@@ -201,6 +209,7 @@ class ToolBox:
         self.mcp = McpHub(settings.data_dir)
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
+        self.travel = Travel(ha, memory)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
@@ -224,6 +233,12 @@ class ToolBox:
         except Exception as err:  # noqa: BLE001 - l'errore torna al modello
             log.warning("tool %s fallito: %s", name, err)
             return f"errore: {err}", True
+
+    async def _travel_time(self, destination: str) -> str:
+        route = await self.travel.route(destination)
+        if not route:
+            return "non trovo questo posto o il tragitto: chiedi un indirizzo più preciso"
+        return f"da casa a {destination}: {route['minutes']} minuti, {route['km']} km, via {route['via'] or 'strada principale'} (traffico di adesso)"
 
     async def _door_open(self, door: str = "") -> str:
         return await self.visitors.open_door(door)

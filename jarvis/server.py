@@ -20,6 +20,7 @@ from .config import Settings
 from .ha import HomeAssistant
 from .hush import Hush
 from .memory import Memory
+from .routines import Routines
 from .tools import ToolBox
 from .tts import FILLERS, Voice, strip_tags, strip_tags_stream
 from .ui_events import UiBridge
@@ -68,13 +69,15 @@ async def lifespan(_: FastAPI):
             return
         await bg._speak(text, expects_reply)
 
+    routines = bg.routines = Routines(bg, tools.travel)
     visitors = tools.visitors
     visitors.publish, visitors.speak, visitors.describe = brain.bus.publish, visitor_speak, brain.describe_image
     visitors.note = brain.session.notes.append
     await tools.paperclip.start()
     bg.start()
+    routines.start()
     ui_bridge.start()
-    state.update(visitors=visitors, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -82,6 +85,7 @@ async def lifespan(_: FastAPI):
         await asyncio.wait_for(bg.flush(), 30)
     except Exception:  # noqa: BLE001
         log.exception("archiviazione alla chiusura fallita")
+    routines.stop()
     bg.stop()
     await voice.stop()
     await ha.stop()
@@ -158,6 +162,14 @@ async def visitor_picture(visit: int) -> FileResponse:
     if not path:
         raise HTTPException(404, "foto non trovata")
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/v1/routines", dependencies=[Depends(auth)])
+async def routines_now() -> dict:
+    """Cosa vedono adesso le routine: impegni con tragitto, esercizio, cose lasciate accese. Non dice nulla."""
+    r = state["routines"]
+    events = [{**e, "start": f"{e['start']:%d/%m %H:%M}", "leave": f"{e['leave']:%H:%M}"} for e in await r.upcoming(hours=72)]
+    return {"home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on()}
 
 
 @app.post("/v1/visitors/test", dependencies=[Depends(auth)])
