@@ -104,6 +104,13 @@
     animation: guest-in 1.1s cubic-bezier(.2,.9,.25,1.12) both, guest-sway 9s ease-in-out 1.1s infinite alternate; }
   #guest img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #15161a; animation: guest-develop 3.2s ease-out both; }
   #guest figcaption { padding: .5em 0 .65em; text-align: center; font-family: "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; line-height: 1.15; font-size: calc(min(26vw, 44vh) * .085); }
+  #looks { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: flex; flex-wrap: wrap; justify-content: center; gap: 2.2vmin; width: min(94vw, 150vh); margin: 0; cursor: pointer; animation: guest-fade .5s ease both; }
+  #looks figure { margin: 0; box-sizing: border-box; flex: 0 1 calc(50% - 1.2vmin); max-width: min(44vw, 62vh); padding: 1.2vmin 1.2vmin 0; background: #f6f3ea; color: #2a2a30; border-radius: 3px; box-shadow: 0 1px 1px rgba(0,0,0,.25), 0 14px 36px rgba(0,0,0,.55); }
+  #looks figure:nth-child(odd) { transform: rotate(-1.2deg); } #looks figure:nth-child(even) { transform: rotate(1.4deg); }
+  #looks img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: #15161a; }
+  #looks figcaption { padding: .45em 0 .55em; text-align: center; font-family: "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; font-size: clamp(13px, 2.4vmin, 22px); line-height: 1.15; }
+  #looks.bye { opacity: 0; transition: opacity .5s; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { #looks { animation: none; } #looks figure { transform: none !important; } }
   #guest b { display: block; font-size: 1.25em; font-weight: 600; }
   #guest b:empty { display: none; }
   #guest span { opacity: .72; }
@@ -1292,6 +1299,7 @@
             else if (event === 'delta') feed(data.text);
             else if (event === 'ui') ui(data);
             else if (event === 'visitor') visitor(data);
+            else if (event === 'looks') looks(data);
             else if (event === 'media') media(data);
             else if (event === 'video') video(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
@@ -1448,6 +1456,31 @@
     el.querySelector('b').textContent = d.name || '';
     el.querySelector('span').textContent = [d.door, String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0')].filter(Boolean).join(' · ');
     el.setAttribute('aria-label', d.look ? 'Telecamera: ' + (d.name || '') : [d.name || 'Qualcuno', 'ha suonato', d.door ? 'a ' + d.door : ''].join(' ').trim());
+  }
+  let looksBox = null;
+  function closeLooks() {
+    const o = looksBox;
+    if (!o) return;
+    looksBox = null; clearTimeout(o.timer); o.el.classList.add('bye');
+    setTimeout(() => { o.el.remove(); o.urls.forEach((u) => URL.revokeObjectURL(u)); }, 550);
+  }
+  async function looks(d) {  // più telecamere guardate insieme: le foto una accanto all'altra
+    if (!d.items?.length || looksBox?.id === d.id) return;
+    const urls = [], el = document.createElement('div');
+    el.id = 'looks'; el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Foto dalle telecamere: ' + d.items.map((i) => i.name).join(', '));
+    await Promise.all(d.items.map(async (it, n) => {
+      try {
+        const r = await fetch(it.image, { headers: auth() }); if (!r.ok) return;
+        const url = URL.createObjectURL(await r.blob()); urls.push(url);
+        const fig = document.createElement('figure'), img = new Image(), cap = document.createElement('figcaption');
+        img.alt = ''; img.src = url; cap.textContent = it.name; fig.style.order = n; fig.append(img, cap); el.append(fig);
+      } catch {}
+    }));
+    if (!urls.length) return;
+    closeLooks(); closeGuest(true);
+    const o = looksBox = { id: d.id, el, urls, timer: setTimeout(() => { if (looksBox === o) closeLooks(); }, Math.max(5, +d.seconds || 35) * 1000) };
+    el.onclick = () => { if (looksBox === o) closeLooks(); };
+    document.body.append(el);
   }
   function closeGuest(fast) {
     const o = guest;
