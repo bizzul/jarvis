@@ -482,7 +482,8 @@ async def ui() -> FileResponse:
 
 @app.get("/car", include_in_schema=False)
 async def car_page() -> FileResponse:
-    return FileResponse(Path(__file__).parent / "ui" / "car.html")
+    """La stessa pagina di Jarvis: all'indirizzo /car mostra i bottoni grandi al posto della barra."""
+    return FileResponse(_UI_PAGE, headers={"Cache-Control": "no-cache"})
 
 
 def _house_lights() -> list[str]:

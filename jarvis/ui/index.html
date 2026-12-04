@@ -147,6 +147,34 @@
   .kiosk canvas { cursor: none; }
   .kiosk #aura { background: radial-gradient(ellipse 75% 60% at 50% 50%, currentColor, transparent 70%); }
   .kiosk #timers { top: max(18px, env(safe-area-inset-top)); left: auto; right: 22px; justify-items: end; }
+  /* auto (/car): Jarvis e il microfono come sempre, sotto pochi bottoni grandi al posto della barra */
+  #car, #carStatus { display: none; }
+  .car .bar { display: none; }
+  .car #car { display: grid; position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    width: min(1180px, calc(100vw - 32px)); grid-template-columns: repeat(7, 1fr); gap: 12px; }
+  #car button { font: inherit; font-size: clamp(14px, 1.5vw, 18px); font-weight: 500; line-height: 1.2; color: var(--ink); cursor: pointer; min-height: 104px; padding: 10px 6px;
+    border-radius: 20px; border: 1px solid var(--line); background: rgba(14,17,24,.72); display: grid; gap: 7px; place-items: center; align-content: center; text-align: center;
+    -webkit-tap-highlight-color: transparent; }
+  #car button svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  #car button small { font-size: .78em; font-weight: 400; color: var(--dim); }
+  #car button small:empty { display: none; }
+  #car button:active { background: rgba(255,255,255,.16); }
+  #car button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  #car button:disabled { opacity: .4; cursor: default; }
+  #car button.talk { background: var(--ink); color: #06080c; border: 0; font-weight: 600; }
+  #car button.talk[aria-pressed="true"] { background: #5adcc8; }
+  .car #carStatus { display: flex; position: fixed; top: max(16px, env(safe-area-inset-top)); right: 20px; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
+    max-width: 70vw; font-size: clamp(13px, 1.4vw, 17px); color: var(--dim); pointer-events: none; }
+  #carStatus span { border: 1px solid var(--line); border-radius: 99px; padding: 5px 14px; white-space: nowrap; background: rgba(14,17,24,.6); }
+  #carStatus .warn { color: #ffd28a; } #carStatus .ok { color: #5adcc8; }
+  .car .captions { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 128px); }
+  .car #timers { top: calc(max(16px, env(safe-area-inset-top)) + 48px); }
+  @media (max-width: 820px) {
+    .car #car { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    #car button { min-height: 78px; border-radius: 16px; }
+    #car button.talk { grid-column: 1 / -1; min-height: 64px; grid-auto-flow: column; justify-content: center; }
+    .car .captions { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 250px); }
+  }
   .bar { position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%);
     display: flex; gap: 8px; align-items: center; width: min(520px, calc(100vw - 32px)); opacity: .5; transition: opacity .3s; }
   .bar:hover, .bar:focus-within { opacity: 1; }
@@ -200,6 +228,16 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
   </button>
 </form>
+<div id="carStatus" aria-live="polite"></div>
+<div id="car">
+  <button class="talk" type="button" id="carMic" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21"/></svg>Parla</button>
+  <button type="button" data-ask="Sto arrivando a casa in macchina. Accendi la luce dell'ingresso se fuori è buio, e dimmi in due frasi cosa c'è da sapere a casa: chi ha suonato, pacchi, cose rimaste accese o aperte." data-label="Sto arrivando."><svg viewBox="0 0 24 24"><path d="M3 11.500 12 4l9 7.500"/><path d="M5.500 10v9.500h13V10"/><path d="M10 19.500v-5h4v5"/></svg>Sto arrivando</button>
+  <button type="button" data-ask="Com'è la situazione a casa adesso? Due frasi: temperature, cose accese o aperte, il gatto." data-label="Com'è a casa?"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 8v4.500l3 2"/></svg>Com'è a casa?</button>
+  <button type="button" data-ask="Cosa ho in programma nelle prossime ore, e quanto ci metto ad arrivare al prossimo impegno? Due frasi." data-label="Cosa ho oggi?"><svg viewBox="0 0 24 24"><rect x="4" y="5.500" width="16" height="14" rx="2.500"/><path d="M4 10h16M8.500 3.500v4M15.500 3.500v4"/></svg>Cosa ho oggi?</button>
+  <button type="button" data-do="garage_close" id="carGarage"><svg viewBox="0 0 24 24"><path d="M3 10.500 12 5l9 5.500V19H3z"/><path d="M7 19v-6h10v6M7 16h10"/></svg>Chiudi garage<small></small></button>
+  <button type="button" data-do="lights_off" id="carLights"><svg viewBox="0 0 24 24"><path d="M9 17.500h6M10 20.500h4"/><path d="M7.500 13.500a6 6 0 1 1 9 0c-.8.8-1.200 1.500-1.300 2.500H8.800c-.1-1-.5-1.700-1.300-2.500z"/><path d="M4 4l16 16"/></svg>Spegni le luci<small></small></button>
+  <button type="button" data-do="entry_light" id="carEntry"><svg viewBox="0 0 24 24"><path d="M9 17.500h6M10 20.500h4"/><path d="M7.500 13.500a6 6 0 1 1 9 0c-.8.8-1.200 1.500-1.300 2.500H8.800c-.1-1-.5-1.700-1.300-2.500z"/></svg>Luce ingresso<small></small></button>
+</div>
 <div class="gate" id="gate">
   <form id="gateForm">
     <h1>Jarvis</h1>
@@ -229,6 +267,8 @@
   const params = new URLSearchParams(location.search);
   const DEMO = params.has('demo');
   const KIOSK = params.has('kiosk');  // tablet a parete: Jarvis, i timer, l'ora e le frasi, niente barra
+  const CAR = location.pathname === '/car' || params.has('car');  // schermo dell'auto: bottoni grandi al posto della barra
+  if (CAR) document.body.classList.add('car');
   if (KIOSK) { document.body.classList.add('kiosk'); navigator.wakeLock?.request('screen').catch(() => {}); }
   if (KIOSK) {  // l'ora, aggiornata allo scoccare di ogni minuto
     const tick = () => { const d = new Date(); $('clock').firstChild.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); $('clock').children[1].textContent = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); setTimeout(tick, 60050 - d.getSeconds() * 1000 - d.getMilliseconds()); };
@@ -444,7 +484,7 @@
   let W = 0, H = 0, M = 0, cx = 0, cy = 0;
   function resize() {
     const d = Math.min(devicePixelRatio || 1, 2);
-    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.46 : 0.44);  // in kiosk sotto c'è solo il testo della risposta: Jarvis sta quasi al centro
+    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.46 : CAR ? 0.40 : 0.44);  // in kiosk sotto c'è solo il testo della risposta: Jarvis sta quasi al centro
     cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
     $('sky').width = W; $('sky').height = H;  // il cielo è tutto sfumato: un pixel per punto basta
   }
@@ -1166,7 +1206,7 @@
       photoSet(c.toDataURL('image/jpeg', 0.82).split(',')[1]); $('text').focus();
     } catch { photoSet(''); }
   };
-  async function send(text, whisper) {  // whisper: true/false se il microfono l'ha misurato
+  async function send(text, whisper, shown) {  // whisper: true/false se il microfono l'ha misurato
     text = text.trim();
     if (!text && photo) text = 'Guarda questa foto.';
     if (!text) return;
@@ -1174,7 +1214,7 @@
     interrupt();
     const my = turn, ctl = asking = new AbortController();
     mine = true;
-    setText($('heard'), text);
+    setText($('heard'), shown || text);
     setState('thinking'); resetSpeech(true);
     if (DEMO) return demoReply();
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
@@ -1627,6 +1667,38 @@
   $('bar').onsubmit = (e) => { e.preventDefault(); talk = false; const v = $('text').value; $('text').value = ''; send(v); };
   addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); listen(); } });
   $('gateForm').onsubmit = (e) => { e.preventDefault(); const t = $('token').value.trim(); if (t) { pairing = 0; enter(t); } };
+
+  // ---------- Auto ----------
+  if (CAR) {
+    const carStatus = async () => {
+      let d;
+      try { const r = await fetch('/v1/car', { headers: auth() }); if (!r.ok) return; d = await r.json(); } catch { return; }
+      const open = d.garage === 'open' || d.garage === 'opening', pills = [];
+      if (d.indoor != null) pills.push(['', 'Casa ' + Math.round(d.indoor * 10) / 10 + '°']);
+      if (d.outdoor && !isNaN(d.outdoor)) pills.push(['', 'Fuori ' + Math.round(d.outdoor) + '°']);
+      pills.push([open ? 'warn' : 'ok', open ? 'Garage aperto' : 'Garage chiuso']);
+      pills.push([d.lights ? 'warn' : 'ok', d.lights ? d.lights + (d.lights === 1 ? ' luce accesa' : ' luci accese') : 'Luci spente']);
+      $('carStatus').replaceChildren(...pills.map(([c, t]) => Object.assign(document.createElement('span'), { className: c, textContent: t })));
+      $('carGarage').disabled = !open;
+      $('carGarage').lastChild.textContent = open ? 'è aperto' : 'è chiuso';
+      $('carLights').lastChild.textContent = d.lights ? d.lights + ' accese' : '';
+      $('carEntry').lastChild.textContent = d.entry === 'on' ? 'è accesa' : 'è spenta';
+    };
+    $('carMic').onclick = listen;
+    setInterval(() => $('carMic').setAttribute('aria-pressed', state === 'listening'), 300);
+    document.querySelectorAll('#car [data-ask]').forEach((b) => { b.onclick = () => { talk = false; send(b.dataset.ask, undefined, b.dataset.label); }; });
+    document.querySelectorAll('#car [data-do]').forEach((b) => { b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await fetch('/v1/car/do', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ action: b.dataset.do }) });
+        if (r.status === 401) return gate();
+        setText($('heard'), ''); sayNote(r.ok ? (await r.json()).reply : 'Non ci sono riuscito.');
+      } catch { sayNote('Non riesco a raggiungere il server.'); }
+      b.disabled = false;
+      setTimeout(carStatus, 1500);
+    }; });
+    carStatus(); setInterval(carStatus, 20000);
+  }
 
   // ---------- Avvio ----------
   const DEMO_LINES = ['Buonasera Omar. In casa è tutto tranquillo: ventun gradi in soggiorno e le luci del corridoio sono ancora accese. Vuoi che le spenga?',
