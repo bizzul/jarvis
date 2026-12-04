@@ -1566,13 +1566,14 @@
       b.onclick = async () => {
         if (held || mr) return stop();
         held = true; b.classList.add('rec'); vid.muted = true; say('Parla… poi tocca di nuovo'); chunks = [];
+        audioMode('play-and-record');  // su iPhone, in sola riproduzione il microfono non viene concesso
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
-        catch (err) { held = false; b.classList.remove('rec'); vid.muted = false; say('Il microfono non parte'); return; }
-        if (!held) { stream.getTracks().forEach((t) => t.stop()); stream = null; vid.muted = false; say(o.tip); return; }  // rilasciato subito
+        catch (err) { held = false; b.classList.remove('rec'); vid.muted = false; audioMode('playback'); say('Il microfono non parte' + (err?.name ? ' (' + err.name + ')' : '')); return; }
+        if (!held) { stream.getTracks().forEach((t) => t.stop()); stream = null; vid.muted = false; audioMode('playback'); say(o.tip); return; }  // rilasciato subito
         const t0 = Date.now(), m = mr = new MediaRecorder(stream);
         m.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
         m.onstop = async () => {
-          stream?.getTracks().forEach((t) => t.stop()); stream = null; mr = null;
+          stream?.getTracks().forEach((t) => t.stop()); stream = null; mr = null; audioMode('playback');
           const ms = Date.now() - t0, blob = new Blob(chunks, { type: m.mimeType || 'audio/webm' });
           if (ms < 500 || !blob.size || liveBox !== o) { vid.muted = false; say(o.tip); return; }
           say('Invio…'); b.classList.add('sent');
