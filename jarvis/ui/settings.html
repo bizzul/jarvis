@@ -148,7 +148,7 @@
       el('span', { textContent: b, style: 'text-align:right;font-variant-numeric:tabular-nums' }));
     box.replaceChildren(
       el('div', { style: 'font-size:28px;font-weight:600', textContent: '$ ' + c.usd.toFixed(2) }),
-      el('div', { style: 'color:var(--dim);font-size:14px;margin-bottom:14px', textContent: c.days.length + ' giorni contati · ' + c.calls + ' chiamate ai modelli · ' + c.chars.toLocaleString('it-CH') + ' caratteri di voce' }),
+      el('div', { style: 'color:var(--dim);font-size:14px;margin-bottom:14px', textContent: c.days.length + (c.days.length === 1 ? ' giorno contato · ' : ' giorni contati · ') + c.calls + ' chiamate ai modelli · ' + c.chars.toLocaleString('it-CH') + ' caratteri di voce' }),
       el('div', { style: 'color:var(--dim);font-size:12px;letter-spacing:.14em;text-transform:uppercase;margin:6px 0', textContent: 'Per giorno' }),
       ...c.days.slice().reverse().map((d) => line(new Date(d.day + 'T12:00').toLocaleDateString('it-CH', { weekday: 'short', day: 'numeric', month: 'numeric' }), '$ ' + d.usd.toFixed(2), d.usd / max)),
       el('div', { style: 'color:var(--dim);font-size:12px;letter-spacing:.14em;text-transform:uppercase;margin:14px 0 6px', textContent: 'Per modello' }),
