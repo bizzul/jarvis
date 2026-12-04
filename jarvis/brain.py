@@ -166,6 +166,8 @@ class Brain:
     def _speaker(self, room: str) -> str:
         """Chi sta parlando, se il display di quella stanza riconosce le voci (ShellyElevate)."""
         ha = self.tools.ha
+        if getattr(self, "typed", False):  # dalle pagine, dall'orologio e dal telefono si entra già con un accesso verificato
+            return "Chi parla: arriva da una pagina o da un dispositivo di Jarvis con accesso già verificato (non da uno speaker): è una persona di casa, qui il riconoscimento della voce non c'entra."
         for eid, s in ha.states.items():
             if not (eid.startswith("sensor.") and eid.endswith("_last_speaker")) or (room and (ha.entity_area.get(eid) or "").lower() != room.lower()):
                 continue

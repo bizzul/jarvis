@@ -146,5 +146,6 @@ class Reminders:
     async def _reply(self, text: str) -> None:
         """Una riga scritta dal telefono in risposta a una notifica: Jarvis risponde lì, senza parlare in casa."""
         log.info("risposta dal telefono")
+        self.brain.typed = True
         out = "".join([d async for d in self.brain.converse(f"(scritto dal telefono, in risposta a una tua notifica: rispondi breve, verrà letto come notifica) {text}", "")])
         await self.r._notify("Jarvis", strip_tags(out).strip()[:900] or "Fatto.")

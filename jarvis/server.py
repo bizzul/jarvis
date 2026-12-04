@@ -109,9 +109,9 @@ async def lifespan(_: FastAPI):
         extras.log_call(domain, service, data)
         return await call(domain, service, data, *a, **k)
 
-    async def speak_logged(message: str, expects_reply: bool):
+    async def speak_logged(message: str, expects_reply: bool, *a, **k):
         extras.log("detto", message)
-        return await speak(message, expects_reply)
+        return await speak(message, expects_reply, *a, **k)
 
     async def notify_logged(title: str, message: str, *a, **k):
         extras.log("notifica", f"{title}: {message}")
@@ -235,6 +235,7 @@ async def ask(body: AskIn) -> dict:
     text = body.text.strip()[:1000]
     if not text:
         raise HTTPException(400, "manca il testo")
+    state["brain"].typed = True
     out = "".join([d async for d in state["brain"].converse(f"(detto dall'orologio o dal telefono, fuori dagli schermi di casa: rispondi in una o due frasi) {text}", "")])
     return {"reply": strip_tags(out).strip()}
 
@@ -462,6 +463,7 @@ async def converse(body: ConverseIn) -> StreamingResponse:
                 image = None
             if image is not None and (len(image) > 4_000_000 or not image.startswith(b"\xff\xd8")):
                 image = None  # troppo grande o non è un JPEG: si risponde senza la foto
+        state["brain"].typed = bool(body.client)  # arriva da una pagina di Jarvis, non da uno speaker: niente riconoscimento della voce
         stream = state["brain"].converse(body.text, body.room, image)
         try:
             async for delta in stream if tags else strip_tags_stream(stream):
