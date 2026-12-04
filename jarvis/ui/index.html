@@ -531,6 +531,14 @@
     cup: [[[-0.55, -0.2], [-0.45, 0.5]], arc(0, 0.5, 0.45, 0.2, 180, 0, 20), [[0.45, 0.5], [0.55, -0.2]], [[-0.55, -0.2], [0.55, -0.2]], arc(0.55, 0.12, 0.25, 0.22, -90, 90, 16),
       ...[-0.18, 0.18].map((x) => Array.from({ length: 9 }, (_, i) => [x + Math.sin(i * 0.9) * 0.07, -0.35 - i * 0.06]))],
     bell: [[[-0.62, 0.45], [-0.45, 0.2], [-0.42, -0.2]], arc(0, -0.2, 0.42, 0.5, 180, 360, 30), [[0.42, -0.2], [0.45, 0.2], [0.62, 0.45], [-0.62, 0.45]], arc(0, 0.5, 0.14, 0.16, 0, 180, 10), [[0, -0.7], [0, -0.85]]],
+    // Gatto seduto: testa con orecchie, occhi e baffi, corpo, e la coda che gli gira attorno (si muove: vedi MOVE).
+    cat: [arc(-0.22, -0.36, 0.3, 0.3, 0, 360, 40).filter(([x, y]) => y > -0.52 || Math.abs(x + 0.22) < 0.07),
+      [[-0.48, -0.5], [-0.5, -0.86], [-0.3, -0.65]], [[-0.14, -0.65], [0.06, -0.86], [0.04, -0.5]],
+      arc(-0.33, -0.4, 0.035, 0.05, 0, 360, 8), arc(-0.11, -0.4, 0.035, 0.05, 0, 360, 8), [[-0.25, -0.28], [-0.22, -0.24], [-0.19, -0.28]],
+      [[-0.44, -0.27], [-0.7, -0.33]], [[-0.44, -0.21], [-0.7, -0.17]], [[0, -0.27], [0.26, -0.33]], [[0, -0.21], [0.26, -0.17]],
+      arc(-0.05, 0.38, 0.42, 0.5, 0, 360, 60).filter((q) => far(-0.22, -0.36)(q) > 0.31),
+      [[-0.22, 0.86], [-0.22, 0.45]], [[0.0, 0.86], [0.0, 0.45]],
+      [[0.14, 0.86], [0.55, 0.86], ...arc(0.55, 0.56, 0.3, 0.3, 90, -30, 20), ...arc(0.68, 0.41, 0.13, 0.13, 0, -210, 14)]],
     hello: [[[-0.4, -0.8], [0.5, -0.8]], [[0.2, -0.8], [0.2, 0.35]], arc(-0.15, 0.35, 0.35, 0.45, 0, 180, 24)],
   };
   function sample(strokes, n) {  // n punti a distanza uguale lungo i tratti
@@ -546,6 +554,17 @@
   }
   const GLYPH = {};
   for (const name in SHAPES) GLYPH[name] = sample(SHAPES[name], LIPS);
+  // Figure che si muovono: (punto, secondi) -> punto. Il gatto dondola la coda e ogni tanto scuote un orecchio.
+  const MOVE = {
+    cat([x, y], t) {
+      if ((x > 0.16 && y > 0.8) || x > 0.4) {  // coda: più lontano dall'attacco, più si sposta
+        const dx = x - 0.14, dy = y - 0.86, a = Math.sin(t * 2.6) * 0.16 * Math.min(1, Math.hypot(dx, dy) / 0.9), c = Math.cos(a), sn = Math.sin(a);
+        return [0.14 + dx * c - dy * sn, 0.86 + dx * sn + dy * c];
+      }
+      if (y < -0.56 && x > -0.2) { const k = Math.max(0, Math.sin(t * 1.1)) ** 24 * Math.sin(t * 30); return [x + k * 0.05, y]; }  // orecchio destro
+      return [x, y];
+    },
+  };
   // Cifre: lo sciame scrive temperature, percentuali e orari. Ogni carattere ha i suoi puntini fissi,
   // così quando cambia una cifra si muove solo quella. [larghezza, tratti], altezza -0.5..0.5.
   const six = [arc(0.3, 0.2, 0.27, 0.3, 0, 360, 28), [[0.04, 0.12], [0.1, -0.2], [0.28, -0.43], [0.5, -0.5]]];
@@ -581,7 +600,7 @@
     return pts;
   }
   const GTINT = { ask: [120, 225, 215], alert: [255, 138, 118], check: [140, 232, 170], heart: [255, 150, 185], moon: [186, 198, 255], sun: [255, 212, 120], rain: [130, 190, 255], note: [200, 160, 255],
-    snow: [205, 230, 255], bulb: [255, 220, 130], thermo: [255, 170, 120], lock: [170, 200, 230], house: [255, 214, 170], clock: [190, 200, 255], cup: [230, 190, 150], bell: [255, 210, 120], hello: [200, 215, 240] };
+    snow: [205, 230, 255], bulb: [255, 220, 130], thermo: [255, 170, 120], lock: [170, 200, 230], house: [255, 214, 170], clock: [190, 200, 255], cup: [230, 190, 150], bell: [255, 210, 120], hello: [200, 215, 240], cat: [196, 200, 214] };
   // Parole che richiamano una figura: compare mentre Jarvis sta per dirle.
   const CUES = [
     ['alert', /non riesco|non sono riuscit|errore|attenzione|purtroppo|non posso/g],
@@ -597,6 +616,7 @@
     ['bell', /promemoria|ti ricord|te lo ricord|ti avviso/g],
     ['clock', /sveglia|\borario\b|\btimer\b/g],
     ['cup', /caff[èe]|colazione|\btè\b/g],
+    ['cat', /smok(?:y|ey|ie|i)\b|\bgatt(?:o|a|ino|one)\b|miagol|croccantin|lettiera/g],
     ['house', /bentornat|benvenut/g],
     ['check', /^(?:ecco )?fatto\b|^(?:ok|va bene|certo|subito|d'accordo)\b/g],
   ];
@@ -622,6 +642,7 @@
   function findCues(low, heard) {  // -> [[posizione nel testo, figura], …] in ordine
     const out = [];
     if (/grazie/.test(heard)) out.push([0, 'heart']);
+    if (/smok(?:y|ey|ie|i)\b|\bgatt(?:o|a|ino)\b/.test(heard)) out.push([0, 'cat']);  // si parla del gatto di casa: compare subito
     for (const [name, re] of CUES) for (const m of low.matchAll(re)) out.push([m.index, name]);
     for (const m of low.matchAll(RE_DEG)) out.push([m.index, show(num(m[1])) + '°']);
     for (const m of low.matchAll(RE_CLOCK)) out.push([m.index, +m[1] + ':' + m[2]]);
@@ -657,7 +678,7 @@
 
   let gesture = null, gz = null, queue = [], later = [];
   function figure(what) {  // nome di una figura, oppure un testo breve fatto di cifre
-    if (GLYPH[what]) return { name: what, pts: GLYPH[what], tint: GTINT[what] };
+    if (GLYPH[what]) return { name: what, pts: GLYPH[what], tint: GTINT[what], move: MOVE[what] };
     const pts = textPts(String(what));
     return pts && { name: String(what), pts, tint: TINT.speaking };
   }
@@ -859,7 +880,7 @@
     const drift = calm ? 4 : 16, lip = p.i < LIPS;
     hot = false;
     if (gz && lip) {  // figura: un puntino per punto del disegno, che galleggia appena; mentre parla pulsa con la voce
-      const q = gz.pts[p.i], S = M * 0.2 * (gz.mini ? 1 + 0.1 * open : 1), bob = calm ? 0 : Math.sin(t * 1.3) * M * 0.006;
+      const q = gz.move && !calm ? gz.move(gz.pts[p.i], t) : gz.pts[p.i], S = M * 0.2 * (gz.mini ? 1 + 0.1 * open : 1), bob = calm ? 0 : Math.sin(t * 1.3) * M * 0.006;
       return [cx + q[0] * S + p.off * 1.6, cy + q[1] * S + bob + Math.sin(t * 0.9 + p.ph) * 1.6];
     }
     if (eyesOn && lip) {  // un occhio per parte: contorno a mandorla e pupilla che segue lo sguardo; `lid` li chiude
