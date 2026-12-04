@@ -535,6 +535,20 @@ class Extras(More):
         """Le automazioni jarvis_* in Home Assistant: accese, con entità che esistono e che danno un valore."""
         domains = "sensor|binary_sensor|switch|light|climate|cover|lock|vacuum|input_boolean|input_number|input_select|input_datetime|counter|person|device_tracker|script|automation|select|number"
         bad, total = [], 0
+        try:
+            runs = await self._runs()
+        except Exception as err:  # noqa: BLE001
+            runs, _ = {}, bad.append(f"non riesco a leggere le esecuzioni ({err})")
+        others = []
+        for eid, st in sorted(self.ha.states.items()):
+            if not eid.startswith("automation."):
+                continue
+            run = runs.get(str(st["attributes"].get("id", "")))
+            if run and run["errors"]:
+                line = f"{st['attributes'].get('friendly_name', eid)}: {run['errors']} esecuzioni con errore, l'ultima: {run['error'][:140]}"
+                (bad if str(st["attributes"].get("id", "")).startswith("jarvis_") else others).append(line)
+        if others:
+            bad.append("Anche in automazioni non create da Jarvis: " + " | ".join(others[:5]))
         for eid, st in sorted(self.ha.states.items()):
             if not eid.startswith("automation.") or not str(st["attributes"].get("id", "")).startswith("jarvis_"):
                 continue
@@ -565,6 +579,79 @@ class Extras(More):
         if not total:
             return "non trovo automazioni jarvis_* in Home Assistant"
         return f"{total} automazioni controllate, " + ("tutte a posto" if not bad else f"{len(bad)} problemi:\n" + "\n".join(bad[:25]))
+
+    async def _runs(self) -> dict[str, dict]:
+        """Le ultime esecuzioni che Home Assistant tiene per ogni automazione: l'ultima e quante sono finite in errore."""
+        out: dict[str, dict] = {}
+        for t in await self.ha.command("trace/list", domain="automation") or []:
+            d = out.setdefault(str(t.get("item_id")), {"errors": 0, "error": "", "last": "", "when": ""})
+            how, err = str(t.get("script_execution") or ""), str(t.get("error") or "")
+            if how == "error" or err:
+                d["errors"] += 1
+                d["error"] = err or "errore"
+            start = str((t.get("timestamp") or {}).get("start") or "")
+            if start >= d["when"]:
+                d["when"], d["last"] = start, "error" if (how == "error" or err) else how
+        return out
+
+    async def automations(self) -> list[dict]:
+        """Le automazioni jarvis_* per la pagina: cosa fanno, se sono accese, quando sono scattate e com'è andata."""
+        try:
+            runs = await self._runs()
+        except Exception:  # noqa: BLE001
+            runs = {}
+        if not hasattr(self, "_auto_desc"):
+            self._auto_desc: dict[str, str] = {}
+        out = []
+        for eid, st in self.ha.states.items():
+            aid = str(st["attributes"].get("id", ""))
+            if not eid.startswith("automation.") or not aid.startswith("jarvis_"):
+                continue
+            if aid not in self._auto_desc:
+                try:
+                    self._auto_desc[aid] = str(json.loads(await self.ha.fetch(f"/api/config/automation/config/{aid}")).get("description") or "")
+                except Exception:  # noqa: BLE001
+                    self._auto_desc[aid] = ""
+            run = runs.get(aid, {})
+            out.append({"id": aid, "entity": eid, "name": str(st["attributes"].get("friendly_name", eid)).removeprefix("Jarvis - ").removeprefix("Jarvis: "), "about": self._auto_desc[aid].split(" Creata da Jarvis")[0],
+                        "on": st["state"] == "on", "last": st["attributes"].get("last_triggered"), "result": run.get("last", ""), "errors": run.get("errors", 0), "error": run.get("error", "")})
+        return sorted(out, key=lambda a: a["name"].lower())
+
+    async def automation_set(self, automation_id: str, on: bool) -> bool:
+        eid = next((e for e, st in self.ha.states.items() if e.startswith("automation.") and st["attributes"].get("id") == automation_id), None)
+        if not eid or not automation_id.startswith("jarvis_"):
+            return False
+        await self.ha.call_service("automation", "turn_on" if on else "turn_off", {"entity_id": eid})
+        return True
+
+    async def hammam_at(self, at: str) -> str:
+        s = self.s
+        if s.hammam_time_entity not in self.ha.states:
+            return "in Home Assistant manca l'orario dell'hammam"
+        if not at.strip():
+            await self.ha.call_service("input_datetime", "set_datetime", {"entity_id": s.hammam_time_entity, "datetime": "2000-01-01 00:00:00"})
+            return "programmazione dell'hammam tolta"
+        try:
+            when = datetime.strptime(at.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=self.brain.now().tzinfo)
+        except ValueError:
+            return "orario non valido: usa AAAA-MM-GG HH:MM"
+        if when <= self.brain.now():
+            return "quell'ora è già passata"
+        lead = int(self.r._number(s.hammam_lead_entity) or 30)
+        await self.ha.call_service("input_datetime", "set_datetime", {"entity_id": s.hammam_time_entity, "datetime": f"{when:%Y-%m-%d %H:%M}:00"})
+        start = max(when - timedelta(minutes=lead), self.brain.now())
+        self.log("azione", f"Hammam pronta per le {when:%H:%M}")
+        return f"fatto: Home Assistant accende l'hammam alle {start:%H:%M}, {lead} minuti prima, per averla pronta alle {when:%H:%M} del {when:%d.%m}; quando la cabina è a temperatura arriva l'avviso. Se dopo due ore è ancora accesa la spegne"
+
+    def costs_data(self, days: int = 14) -> dict:
+        data = self._days(max(1, min(days, 90)))
+        models: dict[str, float] = {}
+        for d in data.values():
+            for m, usd in d["models"].items():
+                models[m] = models.get(m, 0) + usd
+        return {"days": [{"day": day, "usd": round(d["usd"], 3), "calls": d["calls"], "chars": d["chars"]} for day, d in sorted(data.items())],
+                "models": [{"model": m.removeprefix("claude-"), "usd": round(u, 3)} for m, u in sorted(models.items(), key=lambda x: -x[1])],
+                "usd": round(sum(d["usd"] for d in data.values()), 2), "calls": sum(d["calls"] for d in data.values()), "chars": sum(d["chars"] for d in data.values())}
 
     async def _used(self, entity: str, days: int) -> float | None:
         """I kWh passati da un contatore negli ultimi giorni: somma degli aumenti, così regge l'azzeramento di inizio mese."""

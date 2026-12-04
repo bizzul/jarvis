@@ -32,6 +32,9 @@ class HomeAssistant:
         self.listeners: list[Listener] = []
         self.event_listeners: list[EventListener] = []
         self.connected = False
+        self._ws: Any = None
+        self._pending: dict[int, asyncio.Future] = {}
+        self._cmd_id = 100000
         self._session: aiohttp.ClientSession | None = None
         self._task: asyncio.Task | None = None
 
@@ -70,6 +73,7 @@ class HomeAssistant:
             await ws.send_json({"type": "auth", "access_token": self.token})
             if (await ws.receive_json()).get("type") != "auth_ok":
                 raise RuntimeError("autenticazione HA rifiutata: controlla JARVIS_HA_TOKEN")
+            self._ws = ws
 
             cmds = {
                 1: "config/area_registry/list",
@@ -93,7 +97,11 @@ class HomeAssistant:
                 if msg.type != aiohttp.WSMsgType.TEXT:
                     break
                 data = msg.json()
-                if data.get("type") == "result" and data.get("id") in cmds:
+                if data.get("type") == "result" and data.get("id") in self._pending:
+                    fut = self._pending.pop(data["id"])
+                    if not fut.done():
+                        fut.set_result(data)
+                elif data.get("type") == "result" and data.get("id") in cmds:
                     results[data["id"]] = data.get("result") or []
                     if len(results) == len(cmds):
                         self._load(results)
@@ -261,6 +269,22 @@ class HomeAssistant:
             if resp.status >= 400:
                 raise RuntimeError(f"HA {resp.status}: {(await resp.text())[:300]}")
             return (await resp.json()).get("service_response") or {}
+
+    async def command(self, kind: str, **data: Any) -> Any:
+        """Un comando sul WebSocket di Home Assistant, con la sua risposta (per esempio trace/list)."""
+        if self._ws is None or self._ws.closed or not self.connected:
+            raise RuntimeError("Home Assistant non è collegato")
+        self._cmd_id += 1
+        mid, fut = self._cmd_id, asyncio.get_running_loop().create_future()
+        self._pending[mid] = fut
+        try:
+            await self._ws.send_json({"id": mid, "type": kind, **data})
+            out = await asyncio.wait_for(fut, 15)
+        finally:
+            self._pending.pop(mid, None)
+        if not out.get("success"):
+            raise RuntimeError(str((out.get("error") or {}).get("message") or "comando rifiutato"))
+        return out.get("result")
 
     async def automation_save(self, auto_id: str, config: dict | None) -> None:
         """Crea o aggiorna un'automazione di Home Assistant; con config None la cancella."""

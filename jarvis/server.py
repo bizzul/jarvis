@@ -691,6 +691,32 @@ async def guest_do(body: GuestDo, key: dict = Depends(guest)) -> dict:
 
 # ---------- Cosa sa Jarvis: i ricordi, da vedere, correggere e cancellare ----------
 
+@app.get("/automations", include_in_schema=False)
+async def automations_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "automations.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/automations", dependencies=[Depends(auth)])
+async def automations_list() -> list[dict]:
+    return await state["extras"].automations()
+
+
+class AutomationIn(BaseModel):
+    on: bool
+
+
+@app.put("/v1/automations/{automation_id}", dependencies=[Depends(auth)])
+async def automation_set(automation_id: str, body: AutomationIn) -> dict:
+    if not await state["extras"].automation_set(automation_id, body.on):
+        raise HTTPException(404, "automazione non trovata")
+    return {"ok": True}
+
+
+@app.get("/v1/costs", dependencies=[Depends(auth)])
+async def costs_data(days: int = 14) -> dict:
+    return await asyncio.to_thread(state["extras"].costs_data, days)
+
+
 @app.get("/diary", include_in_schema=False)
 async def diary_page() -> FileResponse:
     return FileResponse(Path(__file__).parent / "ui" / "diary.html", headers={"Cache-Control": "no-cache"})

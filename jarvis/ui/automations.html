@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Automazioni</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(255,255,255,.04); --bad: #ff8f8f; --ok: #5adcc8; --warn: #ffd28a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(760px, 100%); margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 28px; }
+  header b { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; }
+  a { color: var(--dim); text-decoration: none; } a:hover { color: var(--ink); }
+  h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 28px 0 10px; }
+  p.lead { color: var(--dim); margin: 0 0 20px; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-size: 14px; color: var(--dim); cursor: pointer; height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: transparent; }
+  button[aria-pressed="true"] { color: var(--bg); background: var(--ink); border-color: var(--ink); }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .item { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; }
+  .item.off { opacity: .6; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .top b { font-weight: 600; }
+  .item p { margin: 8px 0 0; color: var(--dim); font-size: 14px; }
+  .meta { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--dim); }
+  .meta .bad { color: var(--bad); } .meta .ok { color: var(--ok); }
+  .sw { flex: none; width: 48px; height: 28px; padding: 0; border-radius: 99px; position: relative; background: transparent; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--dim); transition: transform .15s; }
+  .sw[aria-checked="true"] { background: var(--ok); border-color: var(--ok); }
+  .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--bg); }
+  @media (prefers-reduced-motion: reduce) { .sw::after { transition: none; } }
+  .empty { color: var(--dim); text-align: center; padding: 30px 0; }
+  #err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
+  <h1>Automazioni</h1>
+  <p class="lead">Le regole di casa create da Jarvis. Vivono in Home Assistant e funzionano anche a Jarvis spento; qui le vedi tutte insieme e puoi spegnerle.</p>
+  <div class="tools" id="filters"></div>
+  <div id="err" role="alert"></div>
+  <div id="list" style="margin-top:18px"></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const RESULT = { finished: ['andata a buon fine', 'ok'], error: ['finita con un errore', 'bad'], failed_conditions: ['condizioni non soddisfatte: non ha fatto niente', ''], aborted: ['interrotta', ''], cancelled: ['annullata', ''] };
+  let all = [], only = '';
+  const head = () => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) });
+
+  function ago(iso) {
+    if (!iso) return 'mai scattata';
+    const d = new Date(iso), days = Math.floor((Date.now() - d) / 864e5);
+    const time = d.toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' });
+    return 'ultima volta ' + (days < 1 && d.getDate() === new Date().getDate() ? 'oggi alle ' + time : d.toLocaleDateString('it-CH', { day: 'numeric', month: 'long' }) + ' alle ' + time);
+  }
+
+  function draw() {
+    const counts = { '': all.length, errori: all.filter((a) => a.errors).length, spente: all.filter((a) => !a.on).length };
+    $('filters').replaceChildren(...[['', 'Tutte'], ['errori', 'Con errori'], ['spente', 'Spente']].map(([k, label]) => {
+      const b = el('button', { textContent: label + ' ' + counts[k] }); b.setAttribute('aria-pressed', k === only);
+      b.onclick = () => { only = k; draw(); };
+      return b;
+    }));
+    const shown = all.filter((a) => only === 'errori' ? a.errors : only === 'spente' ? !a.on : true);
+    $('list').replaceChildren(...(shown.length ? shown.map((a) => {
+      const sw = el('button', { className: 'sw', type: 'button' });
+      sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', a.on); sw.setAttribute('aria-label', (a.on ? 'Spegni: ' : 'Accendi: ') + a.name);
+      sw.onclick = async () => {
+        sw.disabled = true;
+        try {
+          const res = await fetch('/v1/automations/' + encodeURIComponent(a.id), { method: 'PUT', headers: head(), body: JSON.stringify({ on: !a.on }) });
+          if (!res.ok) throw new Error('Non sono riuscito a cambiarla (' + res.status + ')');
+          a.on = !a.on; $('err').textContent = ''; draw();
+        } catch (e) { $('err').textContent = e.message; sw.disabled = false; }
+      };
+      const r = RESULT[a.result];
+      return el('div', { className: 'item' + (a.on ? '' : ' off') },
+        el('div', { className: 'top' }, el('b', { textContent: a.name.charAt(0).toUpperCase() + a.name.slice(1) }), sw),
+        el('p', { textContent: a.about || 'Senza descrizione.' }),
+        el('div', { className: 'meta' }, el('span', { textContent: ago(a.last) }), ...(r && a.last ? [el('span', { className: r[1], textContent: r[0] })] : []),
+          ...(a.errors ? [el('span', { className: 'bad', textContent: a.errors + (a.errors === 1 ? ' esecuzione con errore: ' : ' esecuzioni con errore: ') + a.error })] : [])));
+    }) : [el('div', { className: 'empty', textContent: all.length ? 'Nessuna in questo elenco.' : 'Nessuna automazione trovata.' })]));
+  }
+
+  async function load() {
+    try {
+      const res = await fetch('/v1/automations', { headers: head() });
+      if (!res.ok) throw new Error(res.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
+      all = await res.json(); $('err').textContent = ''; draw();
+    } catch (e) { $('err').textContent = e.message; }
+  }
+  load(); setInterval(load, 60000);
+})();
+</script>
+</body>
+</html>

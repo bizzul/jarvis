@@ -365,6 +365,8 @@ EXTRA_TOOLS = [
     _tool("jarvis_costs", "Quanto costa Jarvis: stima della spesa per i modelli e caratteri di voce, per giorno e per modello.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),
     _tool("automations_check", "Collaudo delle automazioni di casa create da Jarvis in Home Assistant (jarvis_*): dice quali sono spente o usano sensori spariti o senza valore da giorni.", {}, []),
     _tool("energy_week", "Consumi di energia degli ultimi giorni: casa, pompa di calore e auto, divisi tra tariffa alta e bassa, con la spesa stimata e il risparmio della ricarica in tariffa bassa.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),
+    _tool("hammam_at", "Fa trovare l'hammam pronta a un'ora ('prepara l'hammam per le 17'): scrive l'ora in Home Assistant, che la accende da solo con l'anticipo giusto e avvisa quando è a temperatura. Per accenderla subito usa lo script prepara_hammam. Con at vuoto toglie la programmazione.",
+          {"at": {"type": "string", "description": "A che ora deve essere pronta, ora locale: AAAA-MM-GG HH:MM. Vuoto per annullare."}}, ["at"]),
     _tool("cat_photo", "Manda sul telefono l'ultima foto del gatto alla mangiatoia e dice cosa si vede.", {}, []),
     _tool("car_charge_now", "Fa ripartire subito la ricarica dell'auto quando è stata messa in pausa per aspettare la tariffa bassa (lo fa un'automazione di Home Assistant, che poi per dodici ore non la ferma più).", {}, []),
     _tool(
@@ -516,6 +518,9 @@ class ToolBox:
 
     async def _energy_week(self, days: int = 7) -> str:
         return await self.extras.energy_week(days)
+
+    async def _hammam_at(self, at: str) -> str:
+        return await self.extras.hammam_at(at)
 
     async def _cat_photo(self) -> str:
         return await self.extras.cat_photo()

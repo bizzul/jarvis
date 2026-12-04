@@ -168,6 +168,8 @@ class Settings(BaseSettings):
     # Ricarica dell'auto: in tariffa alta aspetta la bassa, se la batteria basta già per gli impegni in calendario
     charge_shift: bool = True
     charge_km_entity: str = "input_number.jarvis_auto_km_necessari"  # qui Jarvis scrive i km per gli impegni in calendario
+    hammam_time_entity: str = "input_datetime.hammam_pronta_per"  # l'ora a cui l'hammam deve essere pronta: la accende un'automazione di Home Assistant
+    hammam_lead_entity: str = "input_number.hammam_anticipo_minuti"
     car_leave_entity: str = "input_datetime.jarvis_auto_partenza"  # l'ora a cui partire per il prossimo impegno: la usa l'automazione del clima dell'auto
     heartbeat_entity: str = "input_datetime.jarvis_battito"  # Jarvis ci scrive l'ora ogni 5 minuti: se si ferma, Home Assistant avvisa
     energy_meters: dict[str, list[str]] = {  # contatori mensili divisi per tariffa: [alta, bassa]
