@@ -317,8 +317,8 @@ class House:
             return
         self._power.append(watts)
         day, price = f"kwh:{now:%Y-%m-%d}", self.r._number(self.s.tariff_prices.get(self.r._state(self.s.tariff_entity), "")) or 0
-        kwh, chf = (float(x) for x in (self.memory.get(day) or "0/0").split("/"))  # il conto di oggi, un campione ogni 5 minuti
-        self.memory.set(day, f"{kwh + watts / 12000:.3f}/{chf + watts / 12000 * price:.3f}")
+        kwh, chf, since = (float(x) for x in ((self.memory.get(day) or f"0/0/{now.hour + now.minute / 60:.2f}") + "/0").split("/")[:3])
+        self.memory.set(day, f"{kwh + watts / 12000:.3f}/{chf + watts / 12000 * price:.3f}/{since:.2f}")  # il conto di oggi, un campione ogni 5 minuti
         if now.hour == self._power_hour or len(self._power) < 10:
             self._power_hour = now.hour if self._power_hour < 0 else self._power_hour
             return
@@ -378,8 +378,9 @@ class House:
         now = self.brain.now()
         facts = ["Fuori casa oggi: " + self.outside(max(1, now.hour - 6)).replace("\n", " / ")]
         if (spent := self.memory.get(f"kwh:{now:%Y-%m-%d}")):
-            kwh, chf = (float(x) for x in spent.split("/"))
-            facts.append(f"Consumo di oggi fin qui: {kwh:.1f} kWh, circa {chf:.2f} CHF.")
+            kwh, chf, since = (float(x) for x in (spent + "/0").split("/")[:3])
+            start = f"dalle {int(since)}:{int(since % 1 * 60):02d} (prima non stavo contando)" if since > 0.5 else "fin qui"
+            facts.append(f"Consumo di oggi {start}: {kwh:.1f} kWh, circa {chf:.2f} CHF.")
         left = self.r.left_on()
         facts.append("Ancora acceso o aperto: " + (", ".join(left[:8]) if left else "niente") + ".")
         if self.tools.reminders and (rem := self.tools.reminders.listing()) != "nessun promemoria aperto":
