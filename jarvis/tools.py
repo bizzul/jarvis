@@ -208,7 +208,8 @@ MUSIC = _tool(
     {
         "action": {"type": "string", "enum": ["play", "move", "pause", "resume", "next", "previous", "volume", "status", "devices"]},
         "query": {"type": "string", "description": "Cosa mettere (solo play)."},
-        "kind": {"type": "string", "enum": ["any", "track", "album", "artist", "playlist"], "description": "Che cosa è la query, se è chiaro."},
+        "kind": {"type": "string", "enum": ["any", "track", "album", "artist", "playlist"],
+                 "description": "Che cosa è la query: artist per un artista (query = solo il nome), track, album, playlist; any se non è chiaro."},
         "where": {"type": "string", "description": "Speaker o gruppo, es. 'Everywhere' (tutte le Alexa). Vuoto = dove sta già suonando, altrimenti tutta la casa."},
         "volume": {"type": "integer", "description": "0-100 (solo volume)."},
     },

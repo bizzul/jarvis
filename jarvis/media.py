@@ -19,7 +19,20 @@ from .ha import HomeAssistant
 
 log = logging.getLogger("jarvis.media")
 
-KINDS = {"track": ["track"], "album": ["album"], "artist": ["artist"], "playlist": ["playlist"], "any": ["track", "album", "artist", "playlist"]}
+
+
+def _search(query: str, kind: str) -> dict:
+    """Parametri di ricerca per Spotcast. Sui gruppi di Echo il «contesto artista» di Spotify non parte
+    (suona un brano consigliato qualsiasi): per un artista si mettono in fila i suoi brani."""
+    if kind == "album":
+        return {"search_term": query, "item_types": ["album"]}
+    if kind == "playlist":
+        return {"search_term": query, "item_types": ["playlist"]}
+    if kind == "track":
+        return {"search_term": query, "item_types": ["track"]}
+    if kind == "artist":
+        return {"search_term": query, "item_types": ["track"], "filters": {"artist": query}, "data": {"limit": 25}}
+    return {"search_term": query, "item_types": ["track"], "data": {"limit": 20}}  # non si sa: i brani che corrispondono meglio
 
 
 def _norm(text: str) -> str:
@@ -143,8 +156,8 @@ class Music:
             before = self._now()["title"]
             for attempt in (1, 2):
                 try:
-                    await self.ha.call_service("spotcast", "play_from_search", {
-                        "media_player": {"entity_id": entity_id}, "search_term": query.strip(), "item_types": KINDS.get(kind, KINDS["any"])})
+                    log.info("spotify: play %r (%s) su %s", query, kind, name)
+                    await self.ha.call_service("spotcast", "play_from_search", {"media_player": {"entity_id": entity_id}, **_search(query.strip(), kind)})
                 except RuntimeError as err:
                     log.warning("spotify: play_from_search fallito (tentativo %d): %s", attempt, err)
                     if attempt == 2:
