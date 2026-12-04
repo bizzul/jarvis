@@ -134,6 +134,9 @@
     font-size: clamp(22px, 3.2vw, 34px); font-weight: 300; letter-spacing: .04em; font-variant-numeric: tabular-nums; color: var(--ink); opacity: .72; }
   #clock small { display: block; margin-top: 2px; font-size: .46em; font-weight: 400; letter-spacing: .06em; opacity: .8; }
   .kiosk #clock { display: block; }
+  #wx { display: none; align-items: center; gap: .4em; margin-top: 5px; font-size: .56em; font-weight: 400; letter-spacing: .04em; opacity: .9; }
+  #wx.on { display: flex; }
+  #wx svg { width: 1.35em; height: 1.35em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .kiosk .captions { bottom: max(36px, env(safe-area-inset-bottom)); }
   .kiosk canvas { cursor: none; }
   .kiosk #aura { background: radial-gradient(ellipse 75% 60% at 50% 50%, currentColor, transparent 70%); }
@@ -170,7 +173,7 @@
 <div id="aura" aria-hidden="true"></div>
 <div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
 <div id="timers"></div>
-<div id="clock" aria-label="Ora e data"><span></span><small></small></div>
+<div id="clock" aria-label="Ora e data"><span></span><small></small><div id="wx" aria-label="Meteo fuori"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><b style="font-weight:inherit"></b></div></div>
 <div id="player" aria-live="off"><div class="art"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><em>♪</em><em>♫</em><em>♪</em></div><div class="txt"><b></b><span></span></div><div class="prog"><i></i></div></div>
 <div class="captions" aria-live="polite"><p id="heard" class="soft"></p><p id="said" class="soft"></p></div>
 <form class="bar" id="bar">
@@ -216,7 +219,7 @@
   const KIOSK = params.has('kiosk');  // tablet a parete: Jarvis, i timer, l'ora e le frasi, niente barra
   if (KIOSK) { document.body.classList.add('kiosk'); navigator.wakeLock?.request('screen').catch(() => {}); }
   if (KIOSK) {  // l'ora, aggiornata allo scoccare di ogni minuto
-    const tick = () => { const d = new Date(); $('clock').firstChild.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); $('clock').lastChild.textContent = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); setTimeout(tick, 60050 - d.getSeconds() * 1000 - d.getMilliseconds()); };
+    const tick = () => { const d = new Date(); $('clock').firstChild.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); $('clock').children[1].textContent = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); setTimeout(tick, 60050 - d.getSeconds() * 1000 - d.getMilliseconds()); };
     tick();
   }
   const ROOM = params.get('room') || '';
@@ -1155,6 +1158,33 @@
     if (Array.isArray(d.results) && d.results.length) tubeList(d.query || '', d.results);
   }
   addEventListener('keydown', (e) => { if (e.key === 'Escape') tubeClose(); });
+
+  // ---------- Meteo sotto la data ----------
+  // Temperatura del modulo esterno e un'icona del tempo che fa; si aggiorna ogni 10 minuti (solo sugli schermi fissi).
+  const WX = (() => {
+    const cloud = '<path d="M7 19h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 12.1 3.5 3.5 0 0 0 7 19z"/>', up = '<g transform="translate(0,-4)">' + cloud + '</g>';
+    const sun = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
+    const moon = '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>';
+    const part = '<path d="M8 2.5V4M2.5 8H4M4.1 4.1l1 1M11.9 4.1l-1 1M5.2 9.6a3 3 0 1 1 5.4-2.7"/><path d="M8.5 20H17a3.5 3.5 0 0 0 .5-6.97A5.2 5.2 0 0 0 7.7 14a3 3 0 0 0 .8 6z"/>';
+    const rain = up + '<path d="M8 18v2M12 18v4M16 18v2"/>', snow = up + '<path d="M8 19h.01M12 21h.01M16 19h.01M10 22h.01M14 22h.01" stroke-width="2.2"/>';
+    const bolt = up + '<path d="M13 16.5l-2.2 3h3l-2.2 3"/>', fog = '<path d="M4 9h16M6 13h12M4 17h16"/>';
+    const wind = '<path d="M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h6"/>';
+    return { sunny: sun, 'clear-night': moon, partlycloudy: part, cloudy: cloud, fog, rainy: rain, pouring: rain, hail: snow, snowy: snow, 'snowy-rainy': snow,
+      lightning: bolt, 'lightning-rainy': bolt, windy: wind, 'windy-variant': wind, moon, cloud };
+  })();
+  async function weather() {
+    try {
+      const r = await fetch('/v1/weather', { headers: auth() });
+      if (!r.ok) return;
+      const d = await r.json(), el = $('wx');
+      const icon = d.night && d.condition === 'sunny' ? WX.moon : d.night && d.condition === 'partlycloudy' ? WX.cloud : WX[d.condition] || '';
+      el.firstChild.innerHTML = icon;
+      el.firstChild.style.display = icon ? '' : 'none';
+      el.lastChild.textContent = d.temp == null ? '' : d.temp.toFixed(1).replace('.', ',') + '°';
+      el.classList.toggle('on', d.temp != null || !!icon);
+    } catch {}
+  }
+  if (KIOSK) { weather(); setInterval(weather, 600000); }
 
   // ---------- Musica in casa ----------
   // Evento «media» (e /v1/media/now all'apertura): cosa suona, dove e a che punto. Solo da guardare.

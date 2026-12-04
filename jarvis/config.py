@@ -88,6 +88,8 @@ class Settings(BaseSettings):
 
     # Routine della giornata (partenze, coach, uscita, buonanotte): le entità di questa casa. Vuoto = spento.
     person_entity: str = "person.omar"
+    outdoor_temp_entity: str = "sensor.outdoor_outdoor_temperature"  # modulo esterno Netatmo: sotto la data sugli schermi
+    weather_entity: str = "weather.forecast_casa"  # da qui solo l'icona (sole, nuvole, pioggia...)
     notify_service: str = "mobile_app_omars_iphone_17_pro_max"  # notify.<questo>: dove scrivere quando non è in casa
     bed_presence_entity: str = "binary_sensor.bedroom_omar_s_eight_sleep_side_bed_presence"
     sleep_score_entity: str = "sensor.omar_s_eight_sleep_side_sleep_fitness_score"

@@ -241,6 +241,21 @@ async def visitor_picture(visit: int) -> FileResponse:
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/v1/weather", dependencies=[Depends(auth)])
+async def weather() -> dict:
+    """Temperatura fuori (Netatmo) e che tempo fa, per l'angolo dell'orologio sugli schermi."""
+    states, s = state["ha"].states, state["settings"]
+    try:
+        temp = float(states.get(s.outdoor_temp_entity, {}).get("state"))
+    except (TypeError, ValueError):
+        temp = None
+    return {
+        "temp": temp,
+        "condition": str(states.get(s.weather_entity, {}).get("state", "")),
+        "night": states.get("sun.sun", {}).get("state") == "below_horizon",
+    }
+
+
 @app.get("/v1/media/now", dependencies=[Depends(auth)])
 async def media_now() -> dict:
     return state["routines"].now_playing()
