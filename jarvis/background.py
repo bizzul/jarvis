@@ -280,10 +280,11 @@ class Background:
             self.brain.session.notes.append(message)
             self.brain.bus.publish({"type": "say", "text": message})
 
-    async def _speak(self, message: str, expects_reply: bool) -> None:
+    async def _speak(self, message: str, expects_reply: bool, on: str = "") -> None:
         service = "start_conversation" if expects_reply else "announce"
         key = "start_message" if expects_reply else "message"
-        await self.ha.call_service("assist_satellite", service, {"entity_id": self._satellites(one=expects_reply), key: message})
+        where = [on] if on and self.ha.states.get(on, {}).get("state") not in (None, "unavailable", "unknown") else self._satellites(one=expects_reply)
+        await self.ha.call_service("assist_satellite", service, {"entity_id": where, key: message})
         self._spoken_today.append((time.time(), message))
         self.brain.session.notes.append(message)
         self.brain.bus.publish({"type": "say", "text": message})

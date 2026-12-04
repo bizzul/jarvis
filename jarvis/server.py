@@ -78,7 +78,7 @@ async def lifespan(_: FastAPI):
             log.info("squillo non annunciato: nessuno in casa")
             await routines._notify("Jarvis: hanno suonato", text.replace(" Vuoi che apra?", ""))  # fuori casa: sul telefono
             return
-        await bg._speak(text, expects_reply)
+        await bg._speak(text, expects_reply, settings.ring_satellite)
 
     routines = bg.routines = Routines(bg, tools.travel)
     house = tools.house = House(routines, tools)
