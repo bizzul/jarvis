@@ -14,7 +14,7 @@ import anthropic
 from .config import Settings
 from .events import Bus
 from .memory import Memory
-from .tools import CONVERSATION_TOOLS, MAIL_TOOLS, HOUSE_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
+from .tools import CONVERSATION_TOOLS, EXTRA_TOOLS, MAIL_TOOLS, HOUSE_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
 from .visitors import image_block
 
 log = logging.getLogger("jarvis.brain")
@@ -134,6 +134,8 @@ class Brain:
         self.on_session_end = None  # callback(messages) -> coroutine, impostato da background
         self.hush = None  # Hush: quando parlare sottovoce, impostato dal server
 
+    on_usage = None  # (modello, usage): lo collega il server
+
     def now(self) -> datetime:
         return datetime.now(ZoneInfo(self.s.timezone))
 
@@ -218,7 +220,7 @@ class Brain:
                     asyncio.create_task(self.on_session_end(old))
             ctx = self._context(text, room, new_session)
             sess.messages.append({"role": "user", "content": [image_block(image), {"type": "text", "text": ctx}] if image else ctx})
-            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(REMINDER_TOOLS if self.tools.reminders else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
+            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(REMINDER_TOOLS if self.tools.reminders else []), *(EXTRA_TOOLS if self.tools.extras else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
             try:
                 async for delta in self.run(sess.messages, tools, self.s.model, self.s.effort):
                     yield delta
@@ -265,6 +267,7 @@ class Brain:
                 continue
             json_retries = 0
             u = msg.usage
+            self._count(model, u)
             advised = sum(1 for b in msg.content if b.type == "advisor_tool_result")
             log.info(
                 "turno: modello=%s stop=%s in=%s cache_read=%s out=%s%s",
@@ -296,6 +299,14 @@ class Brain:
 
     # ---------- Chiamate di servizio (riassunti, abitudini) ----------
 
+    def _count(self, model: str, usage) -> None:
+        """Per il riepilogo dei costi: chi conta lo collega il server."""
+        if self.on_usage:
+            try:
+                self.on_usage(model, usage)
+            except Exception:  # noqa: BLE001
+                log.exception("conteggio dei gettoni fallito")
+
     async def describe_image(self, jpeg: bytes, prompt: str) -> str:
         """Una frase su ciò che si vede in una foto, col modello economico."""
         msg = await self.client.messages.create(
@@ -303,6 +314,7 @@ class Brain:
             max_tokens=1500,
             messages=[{"role": "user", "content": [image_block(jpeg), {"type": "text", "text": prompt}]}],
         )
+        self._count(self.s.bg_model, msg.usage)
         text = " ".join(b.text for b in msg.content if b.type == "text").strip()
         if not text:
             log.warning("descrizione vuota: stop=%s, blocchi=%s", msg.stop_reason, [b.type for b in msg.content])
@@ -317,6 +329,7 @@ class Brain:
             **_fallback(self.s.bg_model),
         ) as stream:
             msg = await stream.get_final_message()
+        self._count(self.s.bg_model, msg.usage)
         if msg.stop_reason != "end_turn":
             raise RuntimeError(f"risposta incompleta: {msg.stop_reason}")
         return json.loads(next(b.text for b in msg.content if b.type == "text"))

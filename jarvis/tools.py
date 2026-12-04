@@ -331,9 +331,32 @@ REMINDER_TOOLS = [
     _tool("reminder_list", "I promemoria legati a un posto ancora aperti.", {}, []),
     _tool("reminder_done", "Chiude un promemoria (fatto o non serve più).", {"reminder_id": {"type": "integer"}}, ["reminder_id"]),
 ]
+EXTRA_TOOLS = [
+    _tool(
+        "moment_save",
+        "Salva la casa com'è adesso (luci accese e spente, intensità, colore, tende) come un 'momento' con un nome: "
+        "'salva questo come cena', 'ricordati questa atmosfera per la serata'. Se dice che ne fa parte anche uno script "
+        "di Home Assistant (es. l'hammam), mettilo in scripts. Salvare di nuovo lo stesso nome lo aggiorna.",
+        {"name": {"type": "string"}, "scripts": {"type": "array", "items": {"type": "string"}, "description": "entity_id di script da avviare insieme."}},
+        ["name"],
+    ),
+    _tool("moment_run", "Prepara un momento salvato ('prepara la cena', 'serata', 'sì' alla tua proposta di un momento).", {"name": {"type": "string"}}, ["name"]),
+    _tool("moment_list", "I momenti salvati.", {}, []),
+    _tool("moment_remove", "Toglie un momento salvato.", {"name": {"type": "string"}}, ["name"]),
+    _tool("jarvis_costs", "Quanto costa Jarvis: stima della spesa per i modelli e caratteri di voce, per giorno e per modello.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),
+    _tool("cat_photo", "Manda sul telefono l'ultima foto del gatto alla mangiatoia e dice cosa si vede.", {}, []),
+    _tool("car_charge_now", "Fa ripartire subito la ricarica dell'auto se Jarvis l'aveva messa in pausa per aspettare la tariffa bassa; per oggi non la sposta più.", {}, []),
+    _tool(
+        "guest_access",
+        "Crea un accesso a tempo per un ospite: una pagina ridotta con solo le luci e la musica di una stanza, che scade da sé. "
+        "Il link arriva sul telefono di chi abita, che lo passa all'ospite. Mai su richiesta dell'ospite stesso.",
+        {"room": {"type": "string", "description": "La stanza dell'ospite, col nome che ha in casa."}, "hours": {"type": "number", "description": "Durata in ore (predefinito 24, massimo 14 giorni)."}, "name": {"type": "string", "description": "Nome dell'ospite (facoltativo)."}},
+        ["room"],
+    ),
+]
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, SPEAK)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK)}
 
 
 class ToolBox:
@@ -346,6 +369,8 @@ class ToolBox:
         self.travel = Travel(ha, memory)
         self.house = None  # House: lo collega il server
         self.reminders = None  # Reminders: lo collega il server
+        self.extras = None  # Extras: lo collega il server
+        self.guest_link = None  # crea l'accesso per un ospite: lo collega il server
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
@@ -428,6 +453,30 @@ class ToolBox:
 
     async def _energy_month(self) -> str:
         return self.house.month()
+
+    async def _moment_save(self, name: str, scripts: list[str] | None = None) -> str:
+        return self.extras.moment_save(name, scripts)
+
+    async def _moment_run(self, name: str) -> str:
+        return await self.extras.moment_run(name)
+
+    async def _moment_list(self) -> str:
+        return self.extras.moments() or "nessun momento salvato"
+
+    async def _moment_remove(self, name: str) -> str:
+        return self.extras.moment_remove(name)
+
+    async def _jarvis_costs(self, days: int = 7) -> str:
+        return self.extras.costs(days)
+
+    async def _cat_photo(self) -> str:
+        return await self.extras.cat_photo()
+
+    async def _car_charge_now(self) -> str:
+        return await self.extras.charge_now()
+
+    async def _guest_access(self, room: str, hours: float = 24, name: str = "") -> str:
+        return await self.guest_link(room, hours, name)
 
     async def _cat_status(self) -> str:
         return "\n".join(self.house.cat()) or "nessun dato sul gatto"

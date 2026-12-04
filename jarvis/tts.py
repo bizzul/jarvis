@@ -70,6 +70,7 @@ class Voice:
         self._dir = Path(settings.data_dir) / "fillers"
         self._locks: dict[int, asyncio.Lock] = {}
         self._model = settings.tts_model
+        self.on_chars = None  # (n): per il riepilogo dei costi, lo collega il server
 
     async def start(self) -> None:
         self._session = net.session(60)
@@ -84,6 +85,8 @@ class Voice:
         I modelli turbo (tempo reale) passano dal WebSocket Text to Dialogue; gli altri dallo
         streaming HTTP. Se il turbo non è disponibile si ripiega sul modello HTTP.
         """
+        if self.on_chars:
+            self.on_chars(len(text))
         if "turbo" in self._model:
             sent = False
             try:

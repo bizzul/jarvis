@@ -18,6 +18,8 @@ from pydantic import BaseModel
 from .background import Background
 from .brain import Brain
 from .config import Settings
+from .extras import Extras
+from .guests import GuestKeys
 from .ha import HomeAssistant
 from .house import House
 from .hush import Hush
@@ -81,6 +83,8 @@ async def lifespan(_: FastAPI):
     house = tools.house = House(routines, tools)
     routines.extra = house.morning
     tools.reminders = Reminders(routines, tools)
+    extras = tools.extras = house.extras = Extras(house)
+    brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     visitors = tools.visitors
     visitors.publish, visitors.speak, visitors.describe = brain.bus.publish, visitor_speak, brain.describe_image
     visitors.note = brain.session.notes.append
@@ -88,8 +92,9 @@ async def lifespan(_: FastAPI):
     bg.start()
     routines.start()
     house.start()
+    extras.start()
     ui_bridge.start()
-    state.update(reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -97,6 +102,7 @@ async def lifespan(_: FastAPI):
         await asyncio.wait_for(bg.flush(), 30)
     except Exception:  # noqa: BLE001
         log.exception("archiviazione alla chiusura fallita")
+    extras.stop()
     house.stop()
     routines.stop()
     bg.stop()
@@ -318,7 +324,7 @@ async def routines_now() -> dict:
     return {
         "home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on(), "maintenance": h.maintenance(),
         "energy": h.energy(), "morning": await h.morning(), "outside": h.outside(), "scheduled": h.scheduled(), "car_home": h._car_home(),
-        "today": h.today(), "cat": h.cat(), "leaving": await h.leaving(), "sleep": h.sleep_week(), "month": h.month(), "kitchen": await h.kitchen(), "routines": h.routines(), "to_low_tariff": h._to_low(), "guests": r.guests(), "reminders": state["reminders"].listing(),
+        "today": h.today(), "cat": h.cat(), "leaving": await h.leaving(), "sleep": h.sleep_week(), "month": h.month(), "kitchen": await h.kitchen(), "routines": h.routines(), "to_low_tariff": h._to_low(), "guests": r.guests(), "reminders": state["reminders"].listing(), "arrival": state["extras"].arrival(), "charge": state["extras"].charge(), "costs": state["extras"].costs(7), "moments": state["extras"].moments(),
     }
 
 
@@ -535,6 +541,170 @@ async def car_do(body: CarDo) -> dict:
         await ha.call_service("light", "turn_off" if on else "turn_on", {"entity_id": s.car_entry_light})
         return {"reply": "Luce dell'ingresso spenta." if on else "Luce dell'ingresso accesa."}
     raise HTTPException(400, "azione sconosciuta")
+
+
+# ---------- Ospiti: una pagina ridotta, per una stanza sola, che scade ----------
+
+guest_keys = GuestKeys(settings.data_dir)
+
+
+def _qr(url: str) -> str:
+    import segno  # import pigro: serve solo qui
+
+    out = io.BytesIO()
+    segno.make(url, error="m").save(out, kind="svg", scale=8, border=2, dark="#0b0d12", light="#ffffff", xmldecl=False)
+    return "data:image/svg+xml;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def _guest_room(room: str) -> str | None:
+    rooms = {str(a) for a in state["ha"].entity_area.values() if a}
+    want = room.strip().lower()
+    return next((r for r in rooms if r.lower() == want), None) or next((r for r in sorted(rooms) if want and want in r.lower()), None)
+
+
+def _guest_new(room: str, hours: float, name: str) -> dict:
+    found = _guest_room(room)
+    if not found:
+        raise HTTPException(404, "non conosco questa stanza")
+    token, key = guest_keys.create(found, hours or 24, name)
+    url = f"{(settings.public_url or '').rstrip('/')}/guest#{token}"
+    return {"url": url, "qr": _qr(url), **key}
+
+
+async def _guest_link(room: str, hours: float = 24, name: str = "") -> str:
+    """Per lo strumento guest_access: il link va sul telefono di chi abita, non in chiaro nella conversazione."""
+    try:
+        made = _guest_new(room, hours, name)
+    except HTTPException as err:
+        return str(err.detail)
+    from datetime import datetime
+
+    until = datetime.fromtimestamp(made["expires"], state["brain"].now().tzinfo)
+    await state["routines"]._notify(f"Jarvis: accesso ospite, {made['room']}", f"Vale fino a {until:%d/%m alle %H:%M}. Passa questo link all'ospite:\n{made['url']}")
+    return f"accesso creato per la stanza {made['room']}, vale fino a {until:%d/%m alle %H:%M}: il link è arrivato sul telefono, da passare all'ospite. Si può togliere dalla pagina Impostazioni."
+
+
+class GuestIn(BaseModel):
+    room: str
+    hours: float = 24
+    name: str = ""
+
+
+@app.post("/v1/guests", dependencies=[Depends(auth)])
+async def guests_create(body: GuestIn) -> dict:
+    return _guest_new(body.room, body.hours, body.name)
+
+
+@app.get("/v1/guests", dependencies=[Depends(auth)])
+async def guests_list() -> dict:
+    return {"keys": guest_keys.list(), "rooms": sorted({str(a) for a in state["ha"].entity_area.values() if a})}
+
+
+@app.delete("/v1/guests/{key_id}", dependencies=[Depends(auth)])
+async def guests_revoke(key_id: str) -> dict:
+    if not guest_keys.revoke(key_id):
+        raise HTTPException(404, "accesso non trovato")
+    return {"ok": True}
+
+
+def guest(authorization: str = Header(default="")) -> dict:
+    key = guest_keys.valid(authorization.removeprefix("Bearer ").strip())
+    if not key:
+        raise HTTPException(401, "accesso scaduto o non valido")
+    return key
+
+
+def _guest_things(room: str) -> dict[str, dict]:
+    """Le sole cose che un ospite può toccare: luci e musica della sua stanza."""
+    ha = state["ha"]
+    skip = [p.strip() for p in settings.whisper_ignore_lights.split(",") if p.strip()]
+    out = {}
+    for eid, st in ha.states.items():
+        dom = eid.split(".")[0]
+        if dom not in ("light", "media_player") or ha.entity_area.get(eid) != room or st.get("state") in (None, "unavailable") or "linus_dashboard" in eid:
+            continue
+        if dom == "light" and ("entity_id" in st.get("attributes", {}) or any(p in eid for p in skip)):
+            continue
+        out[eid] = st
+    return out
+
+
+@app.get("/guest", include_in_schema=False)
+async def guest_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "guest.html", headers={"Cache-Control": "no-cache", "Referrer-Policy": "no-referrer"})
+
+
+@app.get("/v1/guest/state")
+async def guest_state(key: dict = Depends(guest)) -> dict:
+    lights, players = [], []
+    for eid, st in sorted(_guest_things(key["room"]).items()):
+        a = st.get("attributes", {})
+        name = str(a.get("friendly_name") or eid)
+        if eid.startswith("light."):
+            lights.append({"id": eid, "name": name, "on": st["state"] == "on", "brightness": round((a.get("brightness") or 0) / 2.55) if st["state"] == "on" else 0, "dimmable": "brightness" in a or any(m != "onoff" for m in a.get("supported_color_modes", []))})
+        else:
+            players.append({"id": eid, "name": name, "state": st["state"], "title": " · ".join(str(x) for x in (a.get("media_title"), a.get("media_artist")) if x), "volume": round((a.get("volume_level") or 0) * 100) if a.get("volume_level") is not None else None})
+    return {"room": key["room"], "name": key["name"], "expires": key["expires"], "lights": lights, "players": players}
+
+
+class GuestDo(BaseModel):
+    entity_id: str
+    action: str
+    value: float = 0
+
+
+@app.post("/v1/guest/do")
+async def guest_do(body: GuestDo, key: dict = Depends(guest)) -> dict:
+    if body.entity_id not in _guest_things(key["room"]):
+        raise HTTPException(403, "questo non è nella tua stanza")
+    ha, e, light = state["ha"], body.entity_id, body.entity_id.startswith("light.")
+    calls = {
+        "on": ("light", "turn_on", {}) if light else None,
+        "off": ("light", "turn_off", {}) if light else None,
+        "brightness": ("light", "turn_on", {"brightness_pct": max(1, min(100, int(body.value)))}) if light else None,
+        "play_pause": None if light else ("media_player", "media_play_pause", {}),
+        "next": None if light else ("media_player", "media_next_track", {}),
+        "volume": None if light else ("media_player", "volume_set", {"volume_level": max(0.0, min(0.6, body.value / 100))}),
+    }
+    call = calls.get(body.action)
+    if not call:
+        raise HTTPException(400, "azione sconosciuta")
+    await ha.call_service(call[0], call[1], {"entity_id": e, **call[2]})
+    return {"ok": True}
+
+
+# ---------- Cosa sa Jarvis: i ricordi, da vedere, correggere e cancellare ----------
+
+@app.get("/memory", include_in_schema=False)
+async def memory_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "memory.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/memory", dependencies=[Depends(auth)])
+async def memory_list() -> list[dict]:
+    return await asyncio.to_thread(state["memory"].list, None, 2000)
+
+
+class MemoryIn(BaseModel):
+    text: str
+
+
+@app.put("/v1/memory/{memory_id}", dependencies=[Depends(auth)])
+async def memory_edit(memory_id: int, body: MemoryIn) -> dict:
+    """Corregge un ricordo: resta dello stesso tipo, e vale come detto di persona (una deduzione non lo sovrascrive)."""
+    memory, text = state["memory"], body.text.strip()[:2000]
+    old = next((m for m in await asyncio.to_thread(memory.list, None, 5000) if m["id"] == memory_id), None)
+    if not old or not text:
+        raise HTTPException(404 if not old else 400, "ricordo non trovato" if not old else "manca il testo")
+    await asyncio.to_thread(memory.delete, memory_id)
+    return {"id": await asyncio.to_thread(memory.add, text, old["kind"], "said")}
+
+
+@app.delete("/v1/memory/{memory_id}", dependencies=[Depends(auth)])
+async def memory_delete(memory_id: int) -> dict:
+    if not await asyncio.to_thread(state["memory"].delete, memory_id):
+        raise HTTPException(404, "ricordo non trovato")
+    return {"ok": True}
 
 
 @app.get("/settings", include_in_schema=False)

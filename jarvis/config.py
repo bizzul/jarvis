@@ -152,8 +152,28 @@ class Settings(BaseSettings):
     # La mangiatoia con telecamera: lo stato è l'ora (di casa) dell'ultima volta. Conta più dei due sensori sopra, che ne perdono molte.
     cat_eat_entity: str = "image.living_room_yumshare_solo_2_last_eat_event"
     cat_feed_entity: str = "image.living_room_yumshare_solo_2_last_feed_event"  # le porzioni date dalla macchina
-    cat_litter_visits_entity: str = "sensor.bizzul_today_s_litter_box_visits"
-    cat_litter_seen_entity: str = "sensor.litter_robot_4_last_seen"  # se la lettiera non si collega, le visite non contano
+    cat_litter_visits_entity: str = "sensor.smoky_visits_today"  # il profilo di Smoky nella lettiera Whisker
+    cat_litter_seen_entity: str = ""  # un sensore "ultimo contatto" della lettiera; quello di Whisker resta fermo anche quando funziona
+    cat_weight_entity: str = "sensor.smoky_weight"  # pesato dalla lettiera a ogni visita
+    cat_weight_alert_kg: float = 0.4  # differenza in un mese che merita una nota
+    cat_food_low_entity: str = "binary_sensor.living_room_yumshare_solo_2_food_level"  # on = crocchette quasi finite
+    # Arrivo e uscita: dentro questo raggio "sta arrivando"; dopo queste ore di casa vuota il riscaldamento scende di poco (0 = mai)
+    arrival_km: float = 6.0
+    away_setback_hours: float = 3.0
+    away_setback_degrees: float = 1.5
+    thermostats: list[str] = [
+        "climate.hmip_wth_1_003922699412c4", "climate.hmip_wth_1_003922699412df", "climate.hmip_wth_1_00392269941373",
+        "climate.hmip_wth_1_00392269941b18", "climate.thermostat_bedroom", "climate.thermostat_studio",
+    ]
+    # Ricarica dell'auto: in tariffa alta aspetta la bassa, se la batteria basta già per gli impegni in calendario
+    charge_shift: bool = True
+    charge_min_percent: int = 50
+    car_charge_switch: str = "switch.the_dark_side_of_the_road_charge"
+    car_battery_entity: str = "sensor.the_dark_side_of_the_road_battery_level"
+    # Dollari per milione di gettoni: [ingresso, uscita, lettura dalla cache]. Per il riepilogo dei costi, da aggiornare se cambiano.
+    model_prices: dict[str, list[float]] = {
+        "claude-sonnet-5-5": [2.0, 10.0, 0.10], "claude-opus-5-5": [4.0, 20.0, 0.20], "claude-haiku-5-5": [0.10, 0.50, 0.01],
+    }
     cat_meal_hours: int = 20  # mangia anche di notte: sotto le venti ore è normale
     # Guardia notturna: una persona fuori mentre dormi (o a casa vuota, col buio) accende queste luci e scrive sul telefono.
     night_guard: bool = True

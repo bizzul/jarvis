@@ -209,6 +209,8 @@ class House:
             out.append(f"La lettiera non si collega da {seen / 24:.0f} giorni: le visite di {s.cat_name} non vengono contate.")
         elif (visits := self.r._number(s.cat_litter_visits_entity)) is not None:
             out.append(f"Visite alla lettiera oggi: {visits:.0f}.")
+        if getattr(self, "extras", None):
+            out += self.extras.cat_lines()
         return out
 
     def _cat_last(self) -> datetime | None:
@@ -262,7 +264,7 @@ class House:
             await self._hass_note("Jarvis: gatto", text)
             await self._say(text + " Vale la pena dare un'occhiata.")
         seen, visits = self._litter_seen(), self.r._number(s.cat_litter_visits_entity)
-        if now.hour == 21 and seen is not None and seen < 24 and visits is not None and self.r._once("cat-litter"):
+        if now.hour == 21 and (seen is None or seen < 24) and visits is not None and self.r._once("cat-litter"):
             key = "cat:litter"
             usual, days = (float(x) for x in (self.memory.get(key) or f"{visits}/0").split("/"))
             self.memory.set(key, f"{usual * 0.8 + visits * 0.2 if days else visits:.2f}/{days + 1:.0f}")
