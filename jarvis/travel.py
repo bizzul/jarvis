@@ -4,6 +4,7 @@ Il tempo lo dà Waze tramite Home Assistant, che però vuole coordinate: l'indir
 calendario viene prima cercato su OpenStreetMap (Nominatim) e il risultato tenuto in memoria.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -22,6 +23,7 @@ class Travel:
     def __init__(self, ha: HomeAssistant, memory: Memory) -> None:
         self.ha, self.memory = ha, memory
         self._last_lookup = 0.0
+        self._missing: dict[str, float] = {}  # indirizzi non trovati: si riprova dopo un'ora
         self._cache: dict[str, tuple[float, dict]] = {}  # coordinate -> (quando, percorso)
 
     def home(self) -> tuple[float, float] | None:
@@ -36,26 +38,38 @@ class Travel:
         if re.fullmatch(r"-?\d+\.\d+,\s*-?\d+\.\d+", place):
             return place
         key = f"geo:{place.lower()}"
-        if (known := self.memory.get(key)) :
-            return None if known == "-" else known
-        if time.time() - self._last_lookup < 1.5:  # il servizio chiede al massimo una ricerca al secondo
+        if (known := self.memory.get(key)) and known != "-":
+            return known
+        if time.time() - self._missing.get(key, 0) < 3600:
             return None
-        self._last_lookup = time.time()
-        params = {"q": place, "format": "json", "limit": "1", "accept-language": "it"}
+        # L'indirizzo intero, poi versioni più corte: i calendari scrivono spesso "Nome, via, CAP città, paese".
+        parts = [x.strip() for x in place.split(",") if x.strip()]
+        tries = [place]
+        if len(parts) > 2:
+            tries += [", ".join(parts[1:]), f"{parts[0]}, {parts[-1]}"]
+        if len(parts) > 1:
+            tries += [parts[0]]
+        params = {"format": "json", "limit": "1", "accept-language": "it"}
         if (home := self.home()) :  # preferisce i risultati entro ~150 km da casa
             lat, lon = home
             params["viewbox"] = f"{lon - 2},{lat + 1.4},{lon + 2},{lat - 1.4}"
         try:
-            async with net.session(15) as sess, sess.get(NOMINATIM, params=params, headers={"User-Agent": "jarvis-home/0.1"}) as resp:
-                found = await resp.json() if resp.status == 200 else None
+            async with net.session(30) as sess:
+                for q in dict.fromkeys(tries):
+                    await asyncio.sleep(max(0.0, self._last_lookup + 1.1 - time.time()))  # al massimo una ricerca al secondo
+                    self._last_lookup = time.time()
+                    async with sess.get(NOMINATIM, params={**params, "q": q}, headers={"User-Agent": "jarvis-home/0.1"}) as resp:
+                        found = await resp.json() if resp.status == 200 else []
+                    if found:
+                        coords = f"{float(found[0]['lat']):.5f}, {float(found[0]['lon']):.5f}"
+                        self.memory.set(key, coords)
+                        return coords
         except Exception as err:  # noqa: BLE001
             log.warning("ricerca dell'indirizzo non riuscita: %s", err)
             return None
-        if found is None:
-            return None
-        coords = f"{float(found[0]['lat']):.5f}, {float(found[0]['lon']):.5f}" if found else "-"
-        self.memory.set(key, coords)
-        return None if coords == "-" else coords
+        self._missing[key] = time.time()
+        log.info("indirizzo non trovato (%d tentativi)", len(tries))
+        return None
 
     async def route(self, place: str) -> dict | None:
         """{'minutes', 'km', 'via'} da casa a `place`, oppure None."""
