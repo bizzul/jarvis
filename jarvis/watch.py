@@ -208,7 +208,19 @@ class Watch:
 
     async def night_round(self, fix: bool = False, title: str = "Giro di chiusura") -> str:
         in_bed = self.r._state(self.s.bed_presence_entity) == "on"
-        items = self.r.left_items(skip_area=self.ha.entity_area.get(self.s.bed_presence_entity, "") if in_bed else "")
+        found = self.r.left_items(skip_area=self.ha.entity_area.get(self.s.bed_presence_entity, "") if in_bed else "")
+        rooms: dict[str, list[dict]] = {}
+        for i in found:
+            if i["icon"] == "light":
+                rooms.setdefault(self.ha.entity_area.get(i["entity"], ""), []).append(i)
+        items = []  # le luci di una stanza stanno in una riga sola: quindici lampadine del soffitto non sono quindici cose da fare
+        for i in found:
+            group = rooms.get(self.ha.entity_area.get(i["entity"], ""), []) if i["icon"] == "light" else []
+            if len(group) > 1 and group[0] is i:
+                room = self.ha.entity_area.get(i["entity"], "")
+                items.append({"text": f"{len(group)} luci accese" + (f" in {room}" if room else " senza stanza"), "icon": "light", "entity": ",".join(g["entity"] for g in group), "fix": i["fix"]})
+            elif len(group) <= 1:
+                items.append(i)
         rid, done = int(time.time() * 1000), set()
 
         def show() -> None:
@@ -228,7 +240,7 @@ class Watch:
         failed = []
         for i in can:
             try:
-                await self.ha.call_service(i["fix"][0], i["fix"][1], {"entity_id": i["entity"]})
+                await self.ha.call_service(i["fix"][0], i["fix"][1], {"entity_id": i["entity"].split(",")})
                 done.add(i["entity"])
             except Exception as err:  # noqa: BLE001
                 log.warning("giro di chiusura: %s non sistemato: %s", i["entity"], err)
