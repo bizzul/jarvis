@@ -167,8 +167,8 @@ PAPERCLIP_TOOLS = [
 VISITOR_TOOLS = [
     _tool(
         "visitors_show",
-        "Chi è passato mentre non c'era: mette sugli schermi, insieme, le foto di chi ha suonato nelle ultime ore e ti dà il "
-        "riassunto di chi ha suonato e di cosa hanno visto le telecamere fuori. Per 'chi è venuto oggi?', 'è passato "
+        "Chi è passato mentre non c'era: mette sugli schermi, insieme, le foto di chi ha suonato e delle persone passate davanti "
+        "alle telecamere esterne nelle ultime ore, e ti dà il riassunto di chi ha suonato e di cosa hanno visto le telecamere fuori. Per 'chi è venuto oggi?', 'è passato "
         "qualcuno?', 'fammi vedere chi ha suonato'. Poi riassumi in breve e di' che le foto sono sullo schermo (se ce ne sono).",
         {"hours": {"type": "number", "description": "Quante ore indietro (predefinito 24)."}},
         [],
@@ -310,6 +310,35 @@ HOUSE_TOOLS = [
         "cucino stasera', 'cosa manca', 'cosa c'è in programma'. Per aggiungere alla spesa gli ingredienti di una ricetta "
         "usa home_call todo.add_item sulla lista indicata; per più cotture insieme usa timer con un nome per pentola.",
         {},
+        [],
+    ),
+    _tool(
+        "arrival_watch",
+        "Tiene d'occhio le telecamere esterne per un po' e avvisa al primo arrivo: 'avvisami quando arriva il corriere', "
+        "'dimmi se arriva qualcuno al portone nelle prossime due ore', 'avvisami quando arriva Marco'. L'avviso arriva a "
+        "voce con la foto sugli schermi se è in casa, sul telefono con la foto se è fuori; vale una volta sola e poi "
+        "finisce. Le foto le guarda il modello che gira in casa. Con cancel=true smette di aspettare.",
+        {
+            "camera": {"type": "string", "description": "portone, esterno torretta, esterno bullet; vuoto = tutte le esterne."},
+            "minutes": {"type": "number", "description": "Per quanti minuti (predefinito 120, massimo 720)."},
+            "what": {"type": "string", "description": "Chi o cosa aspetta, in poche parole ('il corriere', 'un furgone bianco'); vuoto = chiunque."},
+            "cancel": {"type": "boolean", "description": "true = smetti di tenere d'occhio."},
+        },
+        [],
+    ),
+    _tool(
+        "parcel_done",
+        "Toglie dall'elenco il pacco segnato al portone: quando dice che l'ha preso, o che lì non c'è nessun pacco.",
+        {},
+        [],
+    ),
+    _tool(
+        "night_round",
+        "Giro di chiusura: mette sugli schermi l'elenco di ciò che è rimasto acceso o aperto (luci, porte, finestre, garage, "
+        "serrature) e te lo dà. Per 'buonanotte', 'vado a letto', 'cosa è rimasto acceso?', 'fai il giro di chiusura'. "
+        "Con fix=true sistema ciò che può (spegne le luci, chiude a chiave le serrature, chiude il garage dell'auto): "
+        "usalo solo quando chi ti parla dice di sistemare, o risponde sì a 'vuoi che sistemi io?'. Porte e finestre aperte restano da chiudere a mano.",
+        {"fix": {"type": "boolean", "description": "true = sistema ciò che si può."}},
         [],
     ),
     _tool(
@@ -499,6 +528,15 @@ class ToolBox:
     async def _kitchen_now(self) -> str:
         return await self.house.kitchen()
 
+    async def _arrival_watch(self, camera: str = "", minutes: float = 120, what: str = "", cancel: bool = False) -> str:
+        return self.house.out.watch(camera, minutes, what, cancel)
+
+    async def _parcel_done(self) -> str:
+        return self.house.out.parcel_done()
+
+    async def _night_round(self, fix: bool = False) -> str:
+        return await self.house.out.night_round(fix)
+
     async def _camera_look(self, question: str, camera: str = "") -> str:
         return await self.house.look(camera, question)
 
@@ -585,9 +623,9 @@ class ToolBox:
 
     async def _visitors_show(self, hours: float = 24) -> str:
         hours = max(1, min(float(hours or 24), 24 * 7))
-        shown = self.visitors.show(hours)
+        shown = self.visitors.show(hours, self.house.out.photos(hours) if self.house else None)
         text = self.house.outside(int(hours)) if self.house else self.visitors.since(time.time() - hours * 3600)
-        return f"{text}\n({shown} foto di chi ha suonato sono ora sugli schermi)" if shown else f"{text}\n(nessuna foto da mostrare)"
+        return f"{text}\n({shown} foto, di chi ha suonato e di chi è passato, sono ora sugli schermi)" if shown else f"{text}\n(nessuna foto da mostrare)"
 
     async def _camera_live(self, camera: str = "") -> str:
         return await self.live.open(camera)

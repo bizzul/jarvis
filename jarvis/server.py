@@ -404,6 +404,20 @@ async def look_picture(look: int) -> Response:
     return Response(photo, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/v1/outside/{row}.jpg", dependencies=[Depends(auth)])
+async def outside_picture(row: int) -> FileResponse:
+    path = state["house"].out.picture(row)
+    if not path:
+        raise HTTPException(404, "foto non trovata")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/v1/round", dependencies=[Depends(auth)])
+async def round_now(body: dict | None = None) -> dict:
+    """Giro di chiusura dallo schermo: mostra l'elenco, o (fix) sistema ciò che si può."""
+    return {"text": await state["house"].out.night_round(bool((body or {}).get("fix")))}
+
+
 @app.get("/v1/visitors/{visit}.jpg", dependencies=[Depends(auth)])
 async def visitor_picture(visit: int) -> FileResponse:
     path = state["visitors"].picture(visit)

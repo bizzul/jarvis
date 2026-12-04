@@ -164,6 +164,21 @@
   #hist li.a { justify-self: start; background: rgba(255,255,255,.06); border-bottom-left-radius: 5px; }
   #hist li.t { justify-self: center; max-width: none; padding: 6px 0 0; background: none; color: var(--dim); font-size: 12px; letter-spacing: .06em; }
   #hist li.none { justify-self: center; background: none; color: var(--dim); }
+  #round { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; background: rgba(4,6,10,.64); color: #e9ecf4; cursor: pointer; animation: looks-fade .5s ease both; }
+  #round.bye { pointer-events: none; animation: looks-fade .7s ease reverse both; }
+  #round section { box-sizing: border-box; width: min(88vw, 580px); max-height: 88vh; overflow: auto; padding: 2vmin; cursor: default; }
+  #round h2 { margin: 0 0 1.1em; font-size: clamp(12px, 1.9vmin, 16px); font-weight: 500; letter-spacing: .24em; text-transform: uppercase; text-align: center; opacity: .6; }
+  #round ul { display: grid; gap: .6em; margin: 0; padding: 0; list-style: none; }
+  #round li { --i: 0; display: flex; align-items: center; gap: .8em; font-size: clamp(16px, 2.8vmin, 23px); font-weight: 300; animation: round-in .75s cubic-bezier(.2,.7,.2,1) calc(.15s + var(--i) * .07s) both; transition: opacity .9s ease; }
+  #round li svg { flex: none; width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+  #round li small { margin-left: auto; padding-left: 1em; font-size: .58em; letter-spacing: .08em; white-space: nowrap; opacity: .5; }
+  #round li.ok { opacity: .36; }
+  #round li.ok span { text-decoration: line-through; text-decoration-thickness: 1px; }
+  #round p { margin: 0; text-align: center; font-size: clamp(18px, 3.2vmin, 28px); font-weight: 300; animation: round-in .8s ease .2s both; }
+  #round button { display: block; margin: 1.5em auto 0; padding: .7em 1.7em; border: 1px solid rgba(255,255,255,.3); border-radius: 999px; background: rgba(255,255,255,.08); color: inherit; font: inherit; font-size: clamp(15px, 2.4vmin, 20px); cursor: pointer; animation: round-in .8s ease .5s both; }
+  #round button:disabled { opacity: .5; }
+  @keyframes round-in { from { opacity: 0; transform: translateY(16px) scale(.96); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+  @media (prefers-reduced-motion: reduce) { #round li, #round p, #round button { animation: looks-fade .4s ease both; } }
   #looks.many figure { flex-basis: calc(33.3% - 1.6vmin); max-width: min(30vw, 44vh); }
   #guest { z-index: 8; }  /* sopra il video in diretta: chi ha suonato resta di lato */
   #guest b { display: block; font-size: 1.25em; font-weight: 600; }
@@ -871,6 +886,7 @@
     car: '<path d="M3 16v-4l2-5h14l2 5v4zM6 16v2M18 16v2M7 12.5h.01M17 12.5h.01"/>',
     mail: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="m3 8 9 6 9-6"/>',
     door: '<path d="M6 21V4h12v17M4 21h16M14.5 12.5h.01"/>',
+    box: '<path d="M3.5 8 12 3.5 20.5 8v8L12 20.5 3.5 16z"/><path d="M3.5 8 12 12.5 20.5 8M12 12.5v8"/>',
   };
   function sign(d) {  // un segno discreto sotto l'ora; lo stesso testo non si ripete
     const box = $('signs'), text = String(d.text || '').slice(0, 40);
@@ -1364,6 +1380,7 @@
             else if (event === 'ui') ui(data);
             else if (event === 'visitor') visitor(data);
             else if (event === 'looks') looks(data);
+            else if (event === 'round') round(data);
             else if (event === 'live') camLive(data);
             else if (event === 'media') media(data);
             else if (event === 'video') video(data);
@@ -1553,8 +1570,61 @@
       fig.style.setProperty('--dy', (innerHeight / 2 - r.top - r.height / 2).toFixed(0) + 'px');
     });
   }
+  // ---------- Giro di chiusura: cosa è rimasto acceso o aperto ----------
+  const ROUND_ICONS = {
+    light: '<path d="M9 18h6M10 21h4M8.5 14.5a6 6 0 1 1 7 0c-.6.5-1 1.2-1 2V17h-5v-.5c0-.8-.4-1.5-1-2z"/>',
+    door: SIGN.door,
+    window: '<rect x="4" y="3.5" width="16" height="17" rx="1.5"/><path d="M12 3.5v17M4 12h16"/>',
+    garage: '<path d="M3 20V9l9-5 9 5v11M7 20v-7h10v7M7 16.5h10"/>',
+    lock: '<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  };
+  let roundBox = null;
+  function closeRound() {
+    const o = roundBox;
+    if (!o) return;
+    roundBox = null; clearTimeout(o.timer); o.el.classList.add('bye');
+    setTimeout(() => o.el.remove(), 800);
+  }
+  function round(d) {
+    const items = d.items || [], left = items.filter((i) => i.can && !i.ok).length;
+    const draw = (it) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (it.ok ? ROUND_ICONS.check : ROUND_ICONS[it.icon] || ROUND_ICONS.light) + '</svg>';
+    const hold = (o) => { clearTimeout(o.timer); o.timer = setTimeout(() => { if (roundBox === o) closeRound(); }, Math.max(6, +d.seconds || 90) * 1000); };
+    if (roundBox && roundBox.id === d.id) {  // lo stesso giro, aggiornato: le cose sistemate si spuntano
+      [...roundBox.el.querySelectorAll('li')].forEach((li, n) => { const it = items[n]; if (!it) return; li.classList.toggle('ok', !!it.ok); li.firstElementChild.outerHTML = draw(it); li.querySelector('small')?.remove(); });
+      if (!left) roundBox.el.querySelector('button')?.remove();
+      return hold(roundBox);
+    }
+    closeRound(); closeLooks();
+    const el = document.createElement('div'), box = document.createElement('section'), h = document.createElement('h2');
+    el.id = 'round'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', d.title || 'Giro di chiusura');
+    h.textContent = d.title || 'Giro di chiusura'; box.append(h);
+    if (!items.length) { const p = document.createElement('p'); p.textContent = 'Tutto spento e chiuso.'; box.append(p); }
+    else {
+      const ul = document.createElement('ul');
+      items.forEach((it, n) => {
+        const li = document.createElement('li'), t = document.createElement('span');
+        li.style.setProperty('--i', n); li.classList.toggle('ok', !!it.ok); li.innerHTML = draw(it); t.textContent = it.text; li.append(t);
+        if (!it.can && !it.ok) { const s = document.createElement('small'); s.textContent = 'a mano'; li.append(s); }
+        ul.append(li);
+      });
+      box.append(ul);
+      if (left) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = 'Sistema tu';
+        b.onclick = async () => { b.disabled = true; b.textContent = 'Sistemo…'; try { await fetch('/v1/round', { method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ fix: true }) }); } catch {} b.remove(); };
+        box.append(b);
+      }
+    }
+    el.append(box); document.body.append(el);
+    const o = roundBox = { id: d.id, el, timer: 0 };
+    box.onclick = (e) => e.stopPropagation();
+    el.onclick = () => { if (roundBox === o) closeRound(); };
+    hold(o);
+  }
   // ---------- Schermo a riposo e storico ----------
   const GLANCE_ICONS = {
+    box: SIGN.box,
     calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
     washer: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6.5h.01M11 6.5h.01"/>',
     dish: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
@@ -1569,7 +1639,7 @@
       box.replaceChildren(...items.map((it) => { const d = document.createElement('div'); d.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (GLANCE_ICONS[it.icon] || '') + '</svg>'; d.append(it.text); return d; }));
     } catch {}
   }
-  if (KIOSK) { glance(); setInterval(glance, 60000); setInterval(() => $('glance')?.classList.toggle('on', state === 'idle' && !liveBox && !looksBox), 2000); }
+  if (KIOSK) { glance(); setInterval(glance, 60000); setInterval(() => $('glance')?.classList.toggle('on', state === 'idle' && !liveBox && !looksBox && !roundBox), 2000); }
   async function histOpen() {
     const box = $('hist'), list = box.querySelector('ol');
     box.classList.add('on'); list.replaceChildren(Object.assign(document.createElement('li'), { className: 'none', textContent: 'Carico…' }));
@@ -2021,7 +2091,7 @@
       }
     })();
   } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
-  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor, media, video, get groove() { return groove; }, get eyesOn() { return eyesOn; } };
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, round, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor, media, video, get groove() { return groove; }, get eyesOn() { return eyesOn; } };
 })();
 </script>
 <script src="/cast-keepalive.js" defer></script>

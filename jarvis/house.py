@@ -15,6 +15,8 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .watch import Watch
+
 log = logging.getLogger("jarvis.house")
 
 SCHEMA = """
@@ -51,6 +53,7 @@ class House:
         self._eats: list[datetime] = []  # le volte che il gatto ha mangiato oggi, dalla mangiatoia
         self._feeds = 0
         self._task: asyncio.Task | None = None
+        self.out = Watch(self)  # attese, foto dei passaggi, pacco, giro di chiusura
         self.ha.listeners.append(self._on_state)
 
     def start(self) -> None:
@@ -141,20 +144,23 @@ class House:
         if local and str(local.get("descrizione") or "").strip() and (not seen or seen.upper().startswith("ALTRO")):
             seen = ("PACCO: " if local.get("pacco") else "ALTRO: ") + str(local["descrizione"]).strip()[:150]  # la descrizione di casa, più ricca
         with self._lock:
-            self._db.execute("INSERT INTO outside(ts, camera, kind, seen) VALUES (?,?,?,?)", (time.time(), cam["name"], kind, seen))
+            row = self._db.execute("INSERT INTO outside(ts, camera, kind, seen) VALUES (?,?,?,?)", (time.time(), cam["name"], kind, seen)).lastrowid
             self._db.execute("DELETE FROM outside WHERE ts < ?", (time.time() - 14 * 86400,))
             self._db.commit()
         if seen.upper().startswith("POSTINO") and self.r._once("postino"):
             await self._hass_note("Jarvis: posta", f"Il postino è passato alle {now:%H:%M}.")
             self._sign("mail", f"Posta alle {now:%H:%M}", 120)
             await self._say("È appena passato il postino.")
+        await self.out.passed(cam, kind, row, photo, local)
 
     def outside(self, hours: int = 24) -> str:
         """Cosa è successo fuori: chi ha suonato e cosa hanno visto le telecamere."""
         since = time.time() - hours * 3600
         with self._lock:
             rows = self._db.execute("SELECT ts, camera, kind, seen FROM outside WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
-        lines = []
+        lines = [x for x in (self.out.parcel_line(),) if x]
+        if (wait := self.out.arrivals()):
+            lines.append("Sto tenendo d'occhio: " + "; ".join(f"{w['what'] or 'chiunque'} fino alle {datetime.fromtimestamp(w['until']):%H:%M}" for w in wait))
         if (rang := self.tools.visitors.since(since) if self.tools.visitors.enabled else ""):
             lines.append("Hanno suonato: " + rang)
         noted = [f"{datetime.fromtimestamp(ts):%H:%M} {cam}: {seen}" for ts, cam, _k, seen in rows if seen and not seen.upper().startswith("ALTRO")]
@@ -775,5 +781,7 @@ class House:
                     await self._cat()
                     self._sleep_note()
                     await self._sleep_weekly()
+                if n % 40 == 0:
+                    await self.out.tick()
             except Exception:  # noqa: BLE001
                 log.exception("controllo di casa fallito")

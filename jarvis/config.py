@@ -243,6 +243,10 @@ class Settings(BaseSettings):
     weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
     # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
     postman_watch: bool = True
+    # Pacco lasciato fuori: dopo ogni passaggio al portone il modello di casa guarda la telecamera dei pacchi.
+    parcel_camera: str = "pacchi"  # nome in `cameras`; vuoto = spento
+    parcel_door: str = "Campanello di sotto"  # nome in `outdoor_cameras` della telecamera che vede chi arriva lì
+    outside_photo_days: int = 4  # per quanti giorni restano le foto dei passaggi (solo persone e pacchi)
     # Modello di visione in casa (Ollama sul Mac mini): guarda i fotogrammi senza farli uscire. Vuoto = spento.
     # Le telecamere interne passano SOLO di qui, mai da Claude; per le esterne fa da primo filtro e riduce la spesa.
     vision_url: str = "http://192.168.2.243:11434"

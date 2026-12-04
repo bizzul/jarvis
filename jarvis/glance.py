@@ -75,6 +75,8 @@ class Glance:
     async def items(self) -> list[dict]:
         out: list[dict] = []
         try:
+            if (house := self.bg.tools.house) and house.out.parcel:
+                out.append({"icon": "box", "text": f"Pacco al portone dalle {datetime.fromtimestamp(house.out.parcel['since']):%H:%M}"})
             if ev := await self._next_event():
                 out.append(ev)
             out += self._appliances()

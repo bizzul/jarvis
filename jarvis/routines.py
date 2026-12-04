@@ -78,6 +78,10 @@ class Routines:
 
     def left_on(self, skip_area: str = "") -> list[str]:
         """Cosa è acceso o aperto adesso: luci, porte, finestre, basculanti, serrature."""
+        return [i["text"] for i in self.left_items(skip_area)]
+
+    def left_items(self, skip_area: str = "") -> list[dict]:
+        """Le stesse cose, una per una, con ciò che Jarvis può fare per sistemarle (fix; None = da fare a mano)."""
         out = []
         for eid, s in self.ha.states.items():
             dom, value, attrs = eid.split(".")[0], s.get("state"), s.get("attributes", {})
@@ -87,13 +91,13 @@ class Routines:
                 continue
             name = attrs.get("friendly_name") or eid
             if dom == "light" and value == "on" and not name.lower().startswith(("ventola", "channel", "output")):
-                out.append(f"luce {name}")
+                out.append({"text": f"luce {name}", "icon": "light", "entity": eid, "fix": ("light", "turn_off")})
             elif dom == "binary_sensor" and value == "on" and attrs.get("device_class") in ("door", "window", "garage_door"):
-                out.append(f"{name} aperta")
+                out.append({"text": f"{name} aperta", "icon": "window" if attrs.get("device_class") == "window" else "door", "entity": eid, "fix": None})
             elif dom == "cover" and value == "open" and attrs.get("device_class") in ("garage", "door", "gate"):
-                out.append(f"{name} aperto")
+                out.append({"text": f"{name} aperto", "icon": "garage", "entity": eid, "fix": ("cover", "close_cover") if eid == self.s.car_garage_entity else None})
             elif dom == "lock" and value == "unlocked":
-                out.append(f"{name} non chiusa a chiave")
+                out.append({"text": f"{name} non chiusa a chiave", "icon": "lock", "entity": eid, "fix": ("lock", "lock")})
         return out
 
     # ---------- Partenze ----------
@@ -249,6 +253,8 @@ class Routines:
         text = "Prima di dormire: " + ", ".join(left[:6]) + ("e altro" if len(left) > 6 else "") + "."
         log.info("buonanotte: %s", text)
         await self._notify("Jarvis: prima di dormire", text)
+        if (house := self.bg.tools.house):
+            await house.out.night_round(False, "Prima di dormire")  # l'elenco anche sugli schermi
         await self.bg._speak(f"{self.s.user_name}, {text[0].lower() + text[1:]} Vuoi che sistemi io?", True)
 
     async def facts(self, reason: str) -> str:
@@ -269,6 +275,8 @@ class Routines:
         if "rientrato" in reason and self._left_at:
             visits = self.bg.tools.visitors.since(self._left_at) if self.bg.tools.visitors.enabled else ""
             lines.append(f"È stato fuori {round((time.time() - self._left_at) / 60)} minuti. " + (f"Mentre era fuori hanno suonato: {visits}." if visits else "Nessuno ha suonato."))
+        if "rientrato" in reason and (house := self.bg.tools.house) and (parcel := house.out.parcel_line()):
+            lines.append(parcel + " Diglielo.")
         return (" Fatti utili: " + " ".join(lines)) if lines else ""
 
     # ---------- Ciclo ----------

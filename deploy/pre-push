@@ -1,0 +1,14 @@
+#!/bin/sh
+# Prima di pubblicare: il codice Python deve almeno compilare e, se sono cambiate le pagine, devono aprirsi
+# senza errori e con la nebulosa al centro. Se qualcosa non va, il push si ferma.
+# Si installa con: cp deploy/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+cd "$(git rev-parse --show-toplevel)" || exit 1
+export PATH="$HOME/.nvm/versions/node/v24.12.0/bin:/opt/homebrew/bin:$PATH"
+python3 -m py_compile jarvis/*.py || { echo "PUSH FERMATO: un file Python non compila"; exit 1; }
+pagine=0
+while read local sha remote rsha; do
+  [ "$sha" = "0000000000000000000000000000000000000000" ] && continue
+  if [ "$rsha" = "0000000000000000000000000000000000000000" ] || git diff --name-only "$rsha" "$sha" 2>/dev/null | grep -q '^jarvis/ui/\|^tests/page_check'; then pagine=1; fi
+done
+[ "$pagine" = 1 ] || exit 0
+node tests/page_check.mjs || { echo "PUSH FERMATO: sistemare le pagine (per saltare il controllo: git push --no-verify)"; exit 1; }
