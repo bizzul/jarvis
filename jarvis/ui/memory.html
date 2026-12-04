@@ -55,7 +55,7 @@
   let token = '';
   try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
   const KIND = { profile: 'Su di te', fact: 'Fatti', habit: 'Abitudini', summary: 'Conversazioni', episode: 'Conversazioni' };
-  const SOURCE = { said: 'detto da te', '': 'dedotto' };
+  const SOURCE = { said: 'detto da te', inferred: 'dedotto', '': 'dedotto' };
   let all = [];
 
   async function api(method, path, body) {
