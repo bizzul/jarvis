@@ -88,7 +88,7 @@ async def lifespan(_: FastAPI):
     routines.start()
     house.start()
     ui_bridge.start()
-    state.update(house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -294,6 +294,13 @@ async def routines_now() -> dict:
         "home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on(), "maintenance": h.maintenance(),
         "energy": h.energy(), "morning": await h.morning(), "outside": h.outside(), "scheduled": h.scheduled(), "car_home": h._car_home(),
     }
+
+
+@app.post("/v1/reminders/test", dependencies=[Depends(auth)])
+async def reminders_test(lat: float, lon: float) -> dict:
+    """Prova senza muoversi: fa come se il telefono fosse a queste coordinate."""
+    await state["reminders"]._near((lat, lon))
+    return {"open": state["reminders"].listing().splitlines()}
 
 
 @app.post("/v1/visitors/test", dependencies=[Depends(auth)])

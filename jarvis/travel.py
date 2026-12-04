@@ -72,16 +72,16 @@ class Travel:
         log.info("indirizzo non trovato (%d tentativi)", len(tries))
         return None
 
-    async def nearby(self, name: str, limit: int = 6) -> list[dict]:
+    async def nearby(self, name: str, limit: int = 8) -> list[dict]:
         """Le sedi di un negozio (o un indirizzo) nei dintorni di casa: [{'name', 'lat', 'lon'}]."""
         name = " ".join(name.split())
-        key = f"near:{name.lower()}"
+        key = f"near2:{name.lower()}"
         if (known := self.memory.get(key)):
             return json.loads(known)
         home, out = self.home(), []
         if name and home:
             lat, lon = home
-            params = {"format": "json", "limit": str(limit), "accept-language": "it", "q": name, "bounded": "1",
+            params = {"format": "json", "limit": "30", "accept-language": "it", "q": name, "bounded": "1",
                       "viewbox": f"{lon - 0.7},{lat + 0.5},{lon + 0.7},{lat - 0.5}"}  # circa 50 km attorno a casa
             try:
                 async with net.session(30) as sess:
@@ -89,7 +89,8 @@ class Travel:
                     self._last_lookup = time.time()
                     async with sess.get(NOMINATIM, params=params, headers={"User-Agent": "jarvis-home/0.1"}) as resp:
                         found = await resp.json() if resp.status == 200 else []
-                out = [{"name": ", ".join(str(f.get("display_name", name)).split(", ")[:3]), "lat": round(float(f["lat"]), 5), "lon": round(float(f["lon"]), 5)} for f in found]
+                found.sort(key=lambda f: (float(f["lat"]) - lat) ** 2 + ((float(f["lon"]) - lon) * 0.7) ** 2)  # le più vicine a casa
+                out = [{"name": ", ".join(str(f.get("display_name", name)).split(", ")[:3]), "lat": round(float(f["lat"]), 5), "lon": round(float(f["lon"]), 5)} for f in found[:limit]]
             except Exception as err:  # noqa: BLE001
                 log.warning("ricerca dei negozi non riuscita: %s", err)
                 return []
