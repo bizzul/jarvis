@@ -39,6 +39,7 @@ async def lifespan(_: FastAPI):
     memory = Memory(settings.data_dir, settings.embed_model, settings.embed_cache_dir)
     asyncio.get_running_loop().run_in_executor(None, memory.warmup)
     ha = HomeAssistant(settings.ha_url, settings.ha_token)
+    ha.ignore = settings.stuck
     tools = ToolBox(settings, ha, memory)
     brain = Brain(settings, memory, tools)
     bg = Background(settings, ha, memory, brain, tools)

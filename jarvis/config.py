@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     habits_days: int = 21
     tracked_domains: str = "light,switch,climate,cover,media_player,person,lock,vacuum,fan,scene,script"
 
+    # Sensori guasti che segnano sempre "aperto": ignorati in panoramica, avvisi e routine.
+    stuck_open: str = "cover.garage_1,binary_sensor.garage_1,binary_sensor.unknown_sensore_porta_omar_20"
+
     # Routine della giornata (partenze, coach, uscita, buonanotte): le entità di questa casa. Vuoto = spento.
     person_entity: str = "person.omar"
     notify_service: str = "mobile_app_omars_iphone_17_pro_max"  # notify.<questo>: dove scrivere quando non è in casa
@@ -119,6 +122,10 @@ class Settings(BaseSettings):
     @property
     def tracked(self) -> set[str]:
         return {d.strip() for d in self.tracked_domains.split(",") if d.strip()}
+
+    @property
+    def stuck(self) -> set[str]:
+        return {s.strip() for s in self.stuck_open.split(",") if s.strip()}
 
     @property
     def blocked(self) -> set[str]:

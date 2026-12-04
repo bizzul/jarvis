@@ -27,6 +27,7 @@ class HomeAssistant:
         self.token = token
         self.states: dict[str, dict] = {}
         self.entity_area: dict[str, str] = {}
+        self.ignore: set[str] = set()  # sensori guasti da non riportare (li imposta il server)
         self.voice_players: set[str] = set()  # i media player degli speaker vocali: ci suona la voce di Jarvis
         self.listeners: list[Listener] = []
         self.event_listeners: list[EventListener] = []
@@ -206,7 +207,7 @@ class HomeAssistant:
 
         for eid, s in self.states.items():
             dom, value, attrs = eid.split(".")[0], str(s.get("state", "")), s.get("attributes", {})
-            if value in DEAD or "linus_dashboard" in eid:  # i riepiloghi della dashboard ripetono le entità vere
+            if value in DEAD or "linus_dashboard" in eid or eid in self.ignore:  # i riepiloghi della dashboard ripetono le entità vere
                 continue
             name = attrs.get("friendly_name") or eid
             if dom == "person":

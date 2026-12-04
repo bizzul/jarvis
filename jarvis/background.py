@@ -75,7 +75,7 @@ class Background:
             kind = new["attributes"].get("device_class")
             if kind in SAFETY and new["state"] == "on":
                 asyncio.create_task(self._alarm(entity_id, name, SAFETY[kind]))
-            elif kind in OPENINGS:
+            elif kind in OPENINGS and entity_id not in self.ha.ignore:
                 if new["state"] == "on":
                     self._open[entity_id] = time.time()
                 else:
