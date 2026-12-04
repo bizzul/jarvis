@@ -286,11 +286,14 @@
   const TINT = { idle: [150, 170, 200], listening: [90, 220, 200], thinking: [172, 148, 255], speaking: [255, 228, 196] };
   const FADE_MS = (+params.get('fade') || 20) * 1000;
   let state = 'idle', changed = 0, since = 0, fadeTimer = 0;
+  let stuckTimer = 0;
   function setState(s) {
     if (s === state) return;
     state = s; changed = since = performance.now(); setText($('status'), LABEL[s]);
     if (s === 'thinking' || s === 'speaking') { gesture = null; queue = []; }  // la figura lascia il posto alla voce
     if (s === 'listening') rings.push({ r: M * 0.08, t: 0 });  // un'onda quando apre l'orecchio
+    clearTimeout(stuckTimer);  // i tre puntini non restano per sempre: se la risposta non arriva (server riavviato a metà) si torna in quiete
+    if (s === 'thinking') stuckTimer = setTimeout(() => { if (state === 'thinking' && !speech.text) { hold = false; setState('idle'); } }, 90000);
     clearTimeout(fadeTimer);  // in kiosk le frasi non restano lì per sempre: dopo un po' di quiete se ne vanno
     if (KIOSK && s === 'idle') fadeTimer = setTimeout(() => { if (state === 'idle') { setText($('heard'), ''); sayNote(''); } }, FADE_MS);
   }
@@ -1296,6 +1299,7 @@
           } catch (err) { console.warn('evento', event, err); }
         }
       } catch {}
+      if (state === 'thinking' && !mine && !speech.text) { hold = false; setState('idle'); }  // il flusso è caduto a metà di una risposta altrui: niente attesa infinita
       stop.abort();  // chiude davvero il flusso vecchio: il browser ne tiene aperti pochi per volta
       await new Promise((ok) => setTimeout(ok, 3000));
     }
