@@ -64,18 +64,19 @@ class Trends:
 
     async def backfill(self) -> None:
         """La prima volta: i giorni passati che Home Assistant ricorda ancora, per avere subito un «solito»."""
-        if self.memory.get("body:backfilled") or not self.s.body_entities:
+        if self.memory.get("body:backfilled2") or not self.s.body_entities:
             return
         now = self.brain.now()
         start = (now - timedelta(days=12)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         how = {e: (k, h) for k, (e, h) in self.s.body_entities.items()}
-        rows = json.loads(await self.ha.fetch(f"/api/history/period/{start}?filter_entity_id={','.join(how)}&minimal_response&no_attributes"))
+        end = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # senza la fine Home Assistant dà un giorno solo
+        rows = json.loads(await self.ha.fetch(f"/api/history/period/{start}?end_time={end}&filter_entity_id={','.join(how)}&minimal_response&no_attributes"))
         days: dict[str, dict] = {}
         for series in rows:
             if not series or series[0].get("entity_id") not in how:
                 continue
             key, kind = how[series[0]["entity_id"]]
-            for row in series:
+            for row in series[1:]:  # la prima riga è lo stato all'inizio del periodo, non una misura di quel giorno
                 try:
                     value, at = float(row["state"]), datetime.fromisoformat(row["last_changed"]).astimezone(now.tzinfo)
                 except (KeyError, TypeError, ValueError):
@@ -85,7 +86,7 @@ class Trends:
         for day, rec in days.items():
             if day != f"{now:%Y-%m-%d}":
                 self.memory.set(f"body:{day}", json.dumps({**rec, **self._day(day)}))
-        self.memory.set("body:backfilled", "1")
+        self.memory.set("body:backfilled2", "1")
         log.info("tendenze: recuperati %d giorni dallo storico di Home Assistant", len(days))
 
     def _series(self, key: str, days: int = 35) -> list[tuple[int, float]]:
@@ -95,7 +96,7 @@ class Trends:
             day = f"{now - timedelta(days=d):%Y-%m-%d}"
             if key == "sleep":
                 try:
-                    v = json.loads(self.memory.get(f"sleep:{day}") or "{}").get("punteggio")
+                    v = self._day(day).get("sleep_score") or json.loads(self.memory.get(f"sleep:{day}") or "{}").get("punteggio")
                 except ValueError:
                     v = None
             elif key == "goal":

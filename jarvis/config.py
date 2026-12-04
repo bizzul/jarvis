@@ -252,6 +252,7 @@ class Settings(BaseSettings):
         "rhr": ["sensor.omars_iphone_17_pro_max_resting_heart_rate", "last"],
         "hrv": ["sensor.omar_s_eight_sleep_side_hrv", "last"],
         "slept_s": ["sensor.omar_s_eight_sleep_side_time_slept", "last"],
+        "sleep_score": ["sensor.omar_s_eight_sleep_side_sleep_fitness_score", "last"],
         "weight": ["sensor.omar_weight", "last"],
         "body_fat": ["sensor.omar_body_fat", "last"],
     }
