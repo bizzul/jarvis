@@ -27,6 +27,7 @@ class HomeAssistant:
         self.token = token
         self.states: dict[str, dict] = {}
         self.entity_area: dict[str, str] = {}
+        self.voice_players: set[str] = set()  # i media player degli speaker vocali: ci suona la voce di Jarvis
         self.listeners: list[Listener] = []
         self.event_listeners: list[EventListener] = []
         self.connected = False
@@ -129,6 +130,8 @@ class HomeAssistant:
             area_id = e.get("area_id") or dev_area.get(e.get("device_id"))
             if area_id in areas:
                 self.entity_area[e["entity_id"]] = areas[area_id]
+        voice_devices = {e.get("device_id") for e in r[3] if e["entity_id"].startswith("assist_satellite.")} - {None}
+        self.voice_players = {e["entity_id"] for e in r[3] if e["entity_id"].startswith("media_player.") and e.get("device_id") in voice_devices}
         # Chi non ha una stanza in HA (per esempio le entità scritte a mano nei file, che non possono
         # averla) la prende dal nome: cover.garage_1 sta in Garage. Vince il nome di stanza più lungo.
         prefixes = sorted(((name.lower().replace(" ", "_"), name) for name in areas.values()), key=lambda x: -len(x[0]))

@@ -51,7 +51,7 @@ class Background:
         self._last_satellite: tuple[str, float] = ("", 0.0)  # lo speaker a cui si è parlato per ultimo, e quando
 
     def start(self) -> None:
-        self._tasks = [asyncio.create_task(self._habits_loop()), asyncio.create_task(self._proactive_loop())]
+        self._tasks = [asyncio.create_task(self._habits_loop()), asyncio.create_task(self._proactive_loop()), asyncio.create_task(self._archive_loop())]
 
     def stop(self) -> None:
         for t in self._tasks:
@@ -80,7 +80,7 @@ class Background:
                 else:
                     self._open.pop(entity_id, None)
                     self._told.discard(f"open:{entity_id}")
-        if domain not in self.s.tracked:
+        if domain not in self.s.tracked or self._noise(entity_id, domain, old, new):
             return
         self.memory.log_event(entity_id, old["state"], new["state"])
         if domain == "person" and new["state"] == "home":
@@ -105,7 +105,35 @@ class Background:
         await asyncio.sleep(delay)
         await self.proactive_tick(reason)
 
+    def _noise(self, entity_id: str, domain: str, old: dict, new: dict) -> bool:
+        """Cambi di stato che non dicono nulla sulle abitudini di chi vive in casa."""
+        if "linus_dashboard" in entity_id or "entity_id" in new.get("attributes", {}):
+            return True  # riepiloghi e gruppi: ripetono le entità vere
+        if entity_id in self.ha.voice_players:
+            return True  # è Jarvis che parla dallo speaker, non musica
+        # Un display che passa da fermo a in pausa è una pagina tenuta aperta, non qualcuno che ascolta.
+        return domain == "media_player" and "playing" not in (old["state"], new["state"])
+
     # ---------- Archiviazione conversazioni ----------
+
+    async def flush(self) -> None:
+        """Archivia subito la conversazione in corso (a pausa lunga o prima di spegnersi)."""
+        sess = self.brain.session
+        async with sess.lock:
+            old, sess.messages = sess.messages, []
+        if old:
+            await self.archive_session(old)
+
+    async def _archive_loop(self) -> None:
+        """La conversazione si archivia quando resta ferma, senza aspettare il messaggio successivo."""
+        while True:
+            await asyncio.sleep(60)
+            sess = self.brain.session
+            if sess.messages and time.time() - sess.last_active > self.s.session_gap_minutes * 60:
+                try:
+                    await self.flush()
+                except Exception:  # noqa: BLE001
+                    log.exception("archiviazione a riposo fallita")
 
     async def archive_session(self, messages: list) -> None:
         """A sessione chiusa: riassunto episodico + fatti duraturi nella memoria."""

@@ -68,6 +68,10 @@ async def lifespan(_: FastAPI):
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
+    try:  # un riavvio non deve far perdere la conversazione in corso
+        await asyncio.wait_for(bg.flush(), 30)
+    except Exception:  # noqa: BLE001
+        log.exception("archiviazione alla chiusura fallita")
     bg.stop()
     await voice.stop()
     await ha.stop()
