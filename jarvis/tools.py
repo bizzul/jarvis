@@ -167,8 +167,9 @@ VISITOR_TOOLS = [
     ),
     _tool(
         "visitor_name",
-        "Dà un nome a chi ha suonato e non era stato riconosciuto ('era Marco', 'è il postino'): Jarvis impara "
-        "quel viso e lo riconoscerà alle prossime visite.",
+        "Dà un nome a chi ha suonato e non era stato riconosciuto ('era Marco', 'è il postino', 'ero io'): Jarvis "
+        "impara quel viso e lo riconoscerà alle prossime visite. Chiamalo ogni volta che la persona dice chi era, "
+        "anche di passaggio: senza questa chiamata il viso non viene imparato. 'Ero io' = il nome di chi parla.",
         {
             "name": {"type": "string", "description": "Come chiamarlo, es. 'Marco' o 'il postino'."},
             "visit_id": {"type": "integer", "description": "Numero della visita; 0 = l'ultima."},

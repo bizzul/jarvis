@@ -242,10 +242,13 @@ class Brain:
         """Una frase su ciò che si vede in una foto, col modello economico."""
         msg = await self.client.messages.create(
             model=self.s.bg_model,
-            max_tokens=300,
+            max_tokens=1500,
             messages=[{"role": "user", "content": [image_block(jpeg), {"type": "text", "text": prompt}]}],
         )
-        return " ".join(b.text for b in msg.content if b.type == "text").strip()
+        text = " ".join(b.text for b in msg.content if b.type == "text").strip()
+        if not text:
+            log.warning("descrizione vuota: stop=%s, blocchi=%s", msg.stop_reason, [b.type for b in msg.content])
+        return text
 
     async def ask_json(self, prompt: str, schema: dict) -> dict:
         async with self.client.beta.messages.stream(

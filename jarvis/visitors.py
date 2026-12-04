@@ -137,7 +137,7 @@ class Visitors:
         visit = await asyncio.to_thread(self._save, door["name"], person, score, best.embedding if best is not None else None, seen, picture)
         name = person["name"] if person else ""
         log.info("squillo %s: visita %d, %s (%.2f)%s", door["name"], visit, name or "sconosciuto", score, f", {seen}" if seen else "")
-        self.publish({"type": "visitor", "id": visit, "image": f"/v1/visitors/{visit}.jpg", "name": name, "door": door["name"], "at": int(time.time()), "seconds": SHOW_SECONDS})
+        self.publish({"type": "visitor", "id": visit, "image": f"/v1/visitors/{visit}.jpg?t={int(time.time())}", "name": name, "door": door["name"], "at": int(time.time()), "seconds": SHOW_SECONDS})
 
         if name:
             text = f"Hanno suonato {door['spoken']}: è {name}."
@@ -153,7 +153,7 @@ class Visitors:
         self.note(
             f"[Visita {visit} {door['spoken']}: {name or 'persona non riconosciuta'}. "
             + (f"Se {self.s.user_name} dice di aprire usa door_open entro {OPEN_WINDOW} secondi dallo squillo. " if ask else "Questa porta non si apre da qui. ")
-            + ("" if name else f"Se dice chi era usa visitor_name con visit_id {visit}.")
+            + ("" if name else f"Se dice chi era usa subito visitor_name con visit_id {visit}; se dice 'ero io' o 'sono io' il nome è {self.s.user_name}.")
             + "]"
         )
         if speak and self.speak:
@@ -233,7 +233,7 @@ class Visitors:
                     self._db.execute("UPDATE visits SET person=?, score=? WHERE id=?", (pid, float(vec @ emb), vid))
                     again += 1
             self._db.commit()
-        self.publish({"type": "visitor", "id": visit, "image": f"/v1/visitors/{visit}.jpg", "name": name, "door": door, "at": int(time.time()), "seconds": SHOW_SECONDS})
+        self.publish({"type": "visitor", "id": visit, "image": f"/v1/visitors/{visit}.jpg?t={int(time.time())}", "name": name, "door": door, "at": int(time.time()), "seconds": SHOW_SECONDS})
         return f"fatto: la visita {visit} era {name}" + (f"; riconosciute come {name} anche {again} visite precedenti" if again else "") + ". D'ora in poi lo riconosco."
 
     def recent(self, limit: int = 10) -> str:

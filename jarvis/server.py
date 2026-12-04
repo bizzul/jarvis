@@ -157,7 +157,7 @@ async def visitor_picture(visit: int) -> FileResponse:
     path = state["visitors"].picture(visit)
     if not path:
         raise HTTPException(404, "foto non trovata")
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/v1/visitors/test", dependencies=[Depends(auth)])
