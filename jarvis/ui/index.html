@@ -244,6 +244,10 @@
 
   // ---------- Voce del server ----------
   let serverVoice = false, actx = null, analyser = null, wave = null, out = null, quiet = false, gen = 0, playing = null, chain = Promise.resolve(), busy = 0, fillers = [], fillerTimer = 0;
+  // iPhone: quando il microfono è aperto l'audio passa in modalità "chiamata" (volume basso, capsula
+  // dell'orecchio) e ci resta. Si dice a iOS quando si registra e quando si ascolta soltanto.
+  function audioMode(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
+  audioMode('playback');
   function audio() {
     if (!actx) {
       actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -959,13 +963,14 @@
     let stream;
     rec = { stop() { this.cancelled = true; } };  // segnaposto finché il permesso non arriva
     const pending = rec;
+    audioMode('play-and-record');
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-    catch (err) { rec = null; return micError(err); }
-    if (pending.cancelled) { stream.getTracks().forEach((t) => t.stop()); rec = null; return; }
+    catch (err) { rec = null; audioMode('playback'); return micError(err); }
+    if (pending.cancelled) { stream.getTracks().forEach((t) => t.stop()); rec = null; audioMode('playback'); return; }
     const chunks = [];
     let mr;
     try { mr = new MediaRecorder(stream); }
-    catch (err) { stream.getTracks().forEach((t) => t.stop()); rec = null; return micError(err); }
+    catch (err) { stream.getTracks().forEach((t) => t.stop()); rec = null; audioMode('playback'); return micError(err); }
     // L'orecchio misura il volume per capire quando hai finito. Firefox (e Zen) non collega il microfono
     // a un contesto audio con un'altra frequenza di campionamento: si prova con un contesto a parte,
     // e se non va nemmeno quello si registra lo stesso, senza orecchio.
@@ -992,7 +997,7 @@
     }, 60);
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     mr.onstop = async () => {
-      clearInterval(timer); src?.disconnect(); earCtx?.close(); stream.getTracks().forEach((t) => t.stop()); rec = null;
+      clearInterval(timer); src?.disconnect(); earCtx?.close(); stream.getTracks().forEach((t) => t.stop()); rec = null; audioMode('playback');
       if (!spoke) { if (state === 'listening') setState('idle'); return; }
       setState('thinking');
       try {
