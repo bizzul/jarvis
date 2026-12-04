@@ -26,6 +26,7 @@ class Routines:
         self.s, self.ha, self.memory, self.brain = bg.s, bg.ha, bg.memory, bg.brain
         self._told: set[str] = set()
         self._left_at = 0.0
+        self._media: dict = {"state": "idle"}  # cosa sta suonando, come lo vedono i display
         self._task: asyncio.Task | None = None
         self.ha.listeners.append(self._on_state)
 
@@ -167,7 +168,39 @@ class Routines:
 
     # ---------- Uscita, rientro, letto ----------
 
+    def now_playing(self) -> dict:
+        """La musica (o altro) in riproduzione adesso, per il mini player sui display."""
+        best = None
+        for eid, s in self.ha.states.items():
+            if not eid.startswith("media_player.") or s.get("state") != "playing" or "linus_dashboard" in eid or eid in self.ha.voice_players:
+                continue
+            a = s.get("attributes", {})
+            if not a.get("media_title") or "entity_id" in a:
+                continue
+            rank = (bool(a.get("entity_picture")), bool(a.get("media_duration")), eid.startswith("media_player.spotify"))
+            if best is None or rank > best[0]:
+                best = (rank, eid, a)
+        if best is None:
+            return {"state": "idle"}
+        _, eid, a = best
+        pic = str(a.get("entity_picture") or "")
+        try:
+            updated = datetime.fromisoformat(str(a.get("media_position_updated_at"))).timestamp()
+        except ValueError:
+            updated = time.time()
+        return {
+            "state": "playing", "entity": eid, "title": str(a.get("media_title")), "artist": str(a.get("media_artist") or ""),
+            "album": str(a.get("media_album_name") or ""), "where": str(a.get("source") or self.ha.entity_area.get(eid) or a.get("friendly_name") or ""),
+            "duration": a.get("media_duration") or 0, "position": a.get("media_position") or 0, "updated": updated,
+            "art": pic if pic.startswith("http") else (f"/v1/media/art?e={eid}&v={abs(hash(pic)) % 100000}" if pic else ""),
+        }
+
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
+        if entity_id.startswith("media_player."):
+            media = self.now_playing()
+            if {k: v for k, v in media.items() if k != "updated"} != {k: v for k, v in self._media.items() if k != "updated"}:
+                self._media = media
+                self.brain.bus.publish({"type": "media", **media})
         if not old or not new or old["state"] == new["state"] or "unavailable" in (old["state"], new["state"]):
             return
         if entity_id == self.s.person_entity:

@@ -164,6 +164,24 @@ async def visitor_picture(visit: int) -> FileResponse:
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/v1/media/now", dependencies=[Depends(auth)])
+async def media_now() -> dict:
+    return state["routines"].now_playing()
+
+
+@app.get("/v1/media/art", dependencies=[Depends(auth)])
+async def media_art(e: str) -> Response:
+    """La copertina di ciò che suona, presa da Home Assistant (che la serve solo a chi ha il suo token)."""
+    pic = str(state["ha"].states.get(e, {}).get("attributes", {}).get("entity_picture") or "") if e.startswith("media_player.") else ""
+    if not pic.startswith("/"):
+        raise HTTPException(404, "nessuna copertina")
+    try:
+        data = await state["ha"].fetch(pic)
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(502, "copertina non disponibile") from err
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+
 @app.get("/v1/routines", dependencies=[Depends(auth)])
 async def routines_now() -> dict:
     """Cosa vedono adesso le routine: impegni con tragitto, esercizio, cose lasciate accese. Non dice nulla."""
