@@ -170,7 +170,7 @@ async def events() -> StreamingResponse:
         try:
             yield ": connesso\n\n"
             # timer in corso, meteo e sottovoce, per chi si collega adesso
-            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh()})
+            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build()})
             while True:
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=20)
@@ -245,9 +245,17 @@ async def voices() -> list[dict]:
         raise HTTPException(502, str(err)) from None
 
 
+_UI_PAGE = Path(__file__).parent / "ui" / "index.html"
+
+
+def _ui_build() -> int:
+    """Versione della pagina: quando cambia, le pagine aperte si ricaricano da sole."""
+    return int(_UI_PAGE.stat().st_mtime)
+
+
 @app.get("/", include_in_schema=False)
 async def ui() -> FileResponse:
-    return FileResponse(Path(__file__).parent / "ui" / "index.html")
+    return FileResponse(_UI_PAGE, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/settings", include_in_schema=False)

@@ -603,7 +603,9 @@
   }
   ambient(); setInterval(ambient, 20000);
   // Dal server (evento «ui»): { gesture, text, timer: secondi | { name, seconds, total, paused, done }, timers: [...], sync, weather, hush }.
+  let build = 0;  // versione della pagina sul server: se cambia (aggiornamento), la pagina si ricarica da sola
   function ui(d) {
+    if (d.build) { if (build && d.build !== build) return location.reload(); build = d.build; }
     if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); }
     if (d.sync) synced = true;
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
