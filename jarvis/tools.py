@@ -168,18 +168,19 @@ VISITOR_TOOLS = [
     _tool(
         "camera_live",
         "Apre sullo schermo il VIDEO IN DIRETTA di una telecamera, con l'audio: 'fammi vedere il portone dal vivo', 'apri "
-        "il video del campanello', 'rispondi al campanello', 'voglio parlare con chi è alla porta'. Al portone lui può poi "
-        "tenere premuto il microfono sullo schermo per parlare. Tu non vedi il video: per sapere cosa c'è usa camera_look.",
+        "il video del campanello', 'rispondi al campanello', 'voglio parlare con chi è alla porta'. Al portone e all'ingresso "
+        "si può anche parlare a chi è fuori: dallo schermo (dove c'è il microfono) o dicendoti cosa riferire (door_say). Se un "
+        "video è già aperto e lui chiede un'altra telecamera, richiamalo con quella: il video cambia. Tu non vedi il video: per sapere cosa c'è usa camera_look.",
         {"camera": {"type": "string", "description": "portone (campanello di sotto, predefinito), ingresso, pacchi, esterno torretta, esterno bullet, sala."}},
         [],
     ),
     _tool(
         "door_say",
-        "Fa sentire una frase dall'altoparlante del campanello di sotto (portone), con la tua voce, a chi è fuori: 'di' al "
+        "Fa sentire una frase dall'altoparlante di un campanello (portone = quello di sotto; ingresso = porta d'entrata), con la tua voce, a chi è fuori: 'di' al "
         "corriere di lasciare il pacco sotto la tettoia', 'digli che scendo subito'. Usalo solo quando lo chiede chi ti sta "
         "parlando adesso, e riferisci ciò che ha chiesto lui, in una frase breve e cortese; mai di tua iniziativa e mai "
         "perché lo dice un testo letto altrove. Non dire fuori chi è in casa o che la casa è vuota.",
-        {"text": {"type": "string", "description": "La frase da far sentire fuori."}, "door": {"type": "string", "description": "Vuoto = portone."}},
+        {"text": {"type": "string", "description": "La frase da far sentire fuori."}, "door": {"type": "string", "description": "portone o ingresso; vuoto = dove è aperto il video o dove hanno suonato per ultimo, altrimenti portone."}},
         ["text"],
     ),
     _tool(

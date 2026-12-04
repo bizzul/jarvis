@@ -25,6 +25,7 @@ class Live:
         self.s, self.ha, self.bus, self.voice, self.video = settings, ha, bus, voice, video
         self.sessions: dict[str, asyncio.Task] = {}
         self.clips: dict[str, tuple[bytes, str, float]] = {}
+        self.last = ""  # l'ultima telecamera aperta in diretta: lì va la frase quando non si dice dove
 
     def camera(self, name: str) -> tuple[str, str]:
         """Il nome detto a voce → (nome in elenco, entità). Vuoto se non c'è."""
@@ -105,6 +106,7 @@ class Live:
         cam, entity = self.camera(name or "portone")
         if not entity:
             return "telecamera non trovata; ci sono: " + ", ".join(self.s.cameras)
+        self.last = cam
         to = {"for": self.video.origin, "room": self.video.room} if self.video else {}
         self.bus.publish({"type": "live", "id": int(time.time() * 1000), "camera": cam, "name": cam.capitalize(), "talk": bool(self.speaker(cam)), "seconds": LIVE_SECONDS, **to})
         return (f"video in diretta di «{cam}» aperto sullo schermo" + (": lì può tenere premuto il microfono per parlare con chi è alla porta, oppure dirti cosa riferire (door_say)" if self.speaker(cam) else " (questa telecamera non ha un altoparlante: solo video)")
@@ -139,7 +141,7 @@ class Live:
     async def say(self, text: str, door: str = "") -> str:
         """Strumento: Jarvis pronuncia una frase dall'altoparlante del campanello."""
         text = text.strip()[:400]
-        cam = door or next(iter(self.s.door_speakers), "")
+        cam = door or (self.last if self.speaker(self.last) else "") or next(iter(self.s.door_speakers), "")
         if not text:
             return "manca la frase da dire"
         if not self.speaker(cam):

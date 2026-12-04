@@ -270,7 +270,7 @@ class Settings(BaseSettings):
         },
     ]
     # Dove si può parlare a chi è fuori: telecamera (nome in cameras) → il suo altoparlante.
-    door_speakers: dict[str, str] = {"portone": "media_player.g4_doorbell_pro_speaker"}
+    door_speakers: dict[str, str] = {"portone": "media_player.g4_doorbell_pro_speaker", "ingresso": "media_player.casa_omar_entry_speaker"}
     visitor_describe: bool = True  # chi non è riconosciuto: la foto va a Claude per una descrizione a voce
 
     # Servizi che Jarvis non può mai chiamare da solo
