@@ -125,6 +125,27 @@
   @keyframes looks-float { from { translate: 0 0; } to { translate: 0 -.7vmin; } }
   @keyframes looks-fade { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { #looks figure, #looks.bye figure { animation: looks-fade .4s ease both; } #looks.bye figure { animation-direction: reverse; } #looks img { animation: none; } }
+  /* video in diretta da una telecamera: esce dalla nebulosa come le foto; sotto, il microfono per parlare a chi è fuori */
+  #live { position: fixed; inset: 0; z-index: 7; display: grid; place-items: center; background: rgba(4,6,10,.55); cursor: pointer; animation: looks-fade .5s ease both; }
+  #live figure { margin: 0; width: min(88vw, 128vh); cursor: default; animation: live-in 1.1s cubic-bezier(.16,.84,.24,1) both; }
+  #live .frame { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #0b0d12; box-shadow: 0 0 0 1px rgba(232,237,245,.12), 0 0 70px 6px rgba(120,160,255,.22), 0 24px 60px rgba(0,0,0,.6); }
+  #live video, #live .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #0b0d12; }
+  #live .frame img { display: none; } #live.still video { display: none; } #live.still .frame img { display: block; }
+  #live .wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-size: 13px; letter-spacing: .18em; text-transform: uppercase; }
+  #live.on .wait { display: none; }
+  #live figcaption { display: flex; align-items: center; gap: 14px; padding: 14px 4px 0; color: var(--ink); font-size: 13px; letter-spacing: .18em; text-transform: uppercase; }
+  #live figcaption i { width: 8px; height: 8px; border-radius: 50%; background: #ff5a5a; box-shadow: 0 0 10px #ff5a5a; animation: live-dot 1.6s ease-in-out infinite; }
+  #live figcaption span { color: var(--dim); letter-spacing: .04em; text-transform: none; font-size: 14px; margin-left: auto; text-align: right; }
+  #live button { flex: none; width: 64px; height: 64px; border-radius: 50%; border: 1px solid var(--line); background: rgba(255,255,255,.06); color: var(--ink); cursor: pointer; display: grid; place-items: center; touch-action: none; user-select: none; -webkit-user-select: none; transition: transform .15s ease, background .15s ease; }
+  #live button svg { width: 26px; height: 26px; pointer-events: none; }
+  #live button.rec { background: rgb(90,220,200); color: #0b0d12; border-color: transparent; transform: scale(1.14); box-shadow: 0 0 34px rgba(90,220,200,.6); }
+  #live button.sent { background: rgba(120,160,255,.35); }
+  #live.bye { pointer-events: none; animation: looks-fade .7s ease reverse both; }
+  #live.bye figure { animation: live-out .7s cubic-bezier(.6,.02,.8,.3) both; }
+  @keyframes live-in { from { opacity: 0; transform: scale(.08); filter: blur(22px) brightness(2.4) saturate(1.6); } 45% { opacity: .9; filter: blur(7px) brightness(1.5); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes live-out { from { opacity: 1; transform: none; filter: none; } to { opacity: 0; transform: scale(.06); filter: blur(24px) brightness(2.4) saturate(1.6); } }
+  @keyframes live-dot { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { #live figure, #live.bye figure { animation: looks-fade .4s ease both; } #live.bye figure { animation-direction: reverse; } #live figcaption i { animation: none; } }
   #guest b { display: block; font-size: 1.25em; font-weight: 600; }
   #guest b:empty { display: none; }
   #guest span { opacity: .72; }
@@ -1314,6 +1335,7 @@
             else if (event === 'ui') ui(data);
             else if (event === 'visitor') visitor(data);
             else if (event === 'looks') looks(data);
+            else if (event === 'live') live(data);
             else if (event === 'media') media(data);
             else if (event === 'video') video(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
@@ -1502,6 +1524,99 @@
       fig.style.setProperty('--dy', (innerHeight / 2 - r.top - r.height / 2).toFixed(0) + 'px');
     });
   }
+  // ---------- Video in diretta (e voce al campanello) ----------
+  let liveBox = null;
+  function closeLive() {
+    const o = liveBox;
+    if (!o) return;
+    liveBox = null; clearTimeout(o.timer); clearInterval(o.still); o.stopRec?.();
+    try { o.pc?.close(); } catch {}
+    if (o.sid) fetch('/v1/live/' + o.sid, { method: 'DELETE', headers: auth() }).catch(() => {});
+    o.el.classList.add('bye'); setTimeout(() => { o.el.remove(); if (o.stillUrl) URL.revokeObjectURL(o.stillUrl); }, 750);
+  }
+  async function live(d) {
+    const key = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!d.local && (d.for ? d.for !== CLIENT : !(DEMO || (KIOSK && (!d.room || !ROOM || key(d.room) === key(ROOM)))))) return;  // non è per questa pagina
+    if (!d.camera || liveBox?.id === d.id) return;
+    closeLive(); closeLooks(); closeGuest(true);
+    const el = document.createElement('div'), fig = document.createElement('figure'), frame = document.createElement('div'), vid = document.createElement('video'),
+      img = new Image(), wait = document.createElement('div'), cap = document.createElement('figcaption'), dot = document.createElement('i'), name = document.createElement('b'), hint = document.createElement('span');
+    el.id = 'live'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Video in diretta: ' + d.name);
+    frame.className = 'frame'; wait.className = 'wait'; wait.textContent = 'collegamento…'; img.alt = '';
+    vid.autoplay = true; vid.playsInline = true; name.textContent = d.name; name.style.fontWeight = '600';
+    frame.append(vid, img, wait); cap.append(dot, name); fig.append(frame, cap); el.append(fig);
+    const cam = encodeURIComponent(d.camera);
+    const o = liveBox = { id: d.id, el, timer: setTimeout(() => { if (liveBox === o) closeLive(); }, Math.max(20, +d.seconds || 180) * 1000) };
+    const say = (t) => { hint.textContent = t; };
+    el.onclick = (e) => { if (e.target === el && liveBox === o) closeLive(); };
+    frame.onclick = () => { if (vid.muted) { vid.muted = false; vid.play().catch(() => {}); say(o.tip || ''); } };
+
+    if (d.talk && canRecord) {  // tieni premuto e parla: la frase suona dall'altoparlante del campanello
+      const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Tieni premuto per parlare a chi è fuori');
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+      o.tip = 'Tieni premuto il microfono per parlare';
+      let mr = null, stream = null, chunks = [], cut = 0, held = false;
+      const stop = () => { held = false; clearTimeout(cut); if (mr && mr.state !== 'inactive') mr.stop(); else { stream?.getTracks().forEach((t) => t.stop()); stream = null; } b.classList.remove('rec'); };
+      o.stopRec = stop;
+      b.onpointerdown = async (e) => {
+        e.preventDefault(); if (held || mr) return;
+        held = true; b.classList.add('rec'); vid.muted = true; say('Parla…'); chunks = [];
+        try { b.setPointerCapture(e.pointerId); } catch {}
+        try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+        catch (err) { held = false; b.classList.remove('rec'); vid.muted = false; say('Il microfono non parte'); return; }
+        if (!held) { stream.getTracks().forEach((t) => t.stop()); stream = null; vid.muted = false; say(o.tip); return; }  // rilasciato subito
+        const t0 = Date.now(), m = mr = new MediaRecorder(stream);
+        m.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
+        m.onstop = async () => {
+          stream?.getTracks().forEach((t) => t.stop()); stream = null; mr = null;
+          const ms = Date.now() - t0, blob = new Blob(chunks, { type: m.mimeType || 'audio/webm' });
+          if (ms < 500 || !blob.size || liveBox !== o) { vid.muted = false; say(o.tip); return; }
+          say('Invio…'); b.classList.add('sent');
+          try {
+            const r = await fetch('/v1/door/' + cam + '/talk', { method: 'POST', headers: { ...auth(), 'Content-Type': blob.type || 'audio/webm' }, body: blob });
+            say(r.ok ? 'Detto fuori' : 'Non è arrivato');
+          } catch { say('Non è arrivato'); }
+          setTimeout(() => { if (liveBox === o && !held) { vid.muted = false; b.classList.remove('sent'); say(o.tip); } }, ms + 2500);  // intanto non risento la mia voce
+        };
+        m.start(250); cut = setTimeout(stop, 20000);
+      };
+      b.onpointerup = b.onpointercancel = stop;
+      b.oncontextmenu = (e) => e.preventDefault();
+      cap.append(b);
+    }
+    cap.append(hint); say(o.tip || '');
+    document.body.append(el);
+
+    const still = async () => {  // ripiego: una foto al secondo
+      if (liveBox !== o || o.still) return;
+      el.classList.add('still', 'on');
+      const shot = async () => {
+        try {
+          const r = await fetch('/v1/live/' + cam + '/frame.jpg', { headers: auth() }); if (!r.ok || liveBox !== o) return;
+          const u = URL.createObjectURL(await r.blob()), old = o.stillUrl; o.stillUrl = u; img.src = u; if (old) setTimeout(() => URL.revokeObjectURL(old), 500);
+        } catch {}
+      };
+      shot(); o.still = setInterval(shot, 1200);
+    };
+    if (DEMO || !window.RTCPeerConnection) return still();
+    try {
+      const pc = o.pc = new RTCPeerConnection(), ms = new MediaStream();
+      pc.addTransceiver('video', { direction: 'recvonly' }); pc.addTransceiver('audio', { direction: 'recvonly' });
+      pc.ontrack = (e) => { ms.addTrack(e.track); vid.srcObject = ms; vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); say('Tocca il video per sentire l\'audio'); }); };
+      vid.onplaying = () => el.classList.add('on');
+      pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') still(); };
+      await pc.setLocalDescription(await pc.createOffer());
+      await new Promise((ok) => { if (pc.iceGatheringState === 'complete') return ok(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && ok(); setTimeout(ok, 1500); });
+      const r = await fetch('/v1/live/' + cam + '/offer', { method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp }) });
+      if (!r.ok) throw new Error(r.status);
+      const a = await r.json();
+      if (liveBox !== o) { fetch('/v1/live/' + a.id, { method: 'DELETE', headers: auth() }).catch(() => {}); return; }
+      o.sid = a.id;
+      await pc.setRemoteDescription({ type: 'answer', sdp: a.answer });
+      for (const c of a.candidates || []) { try { await pc.addIceCandidate(c); } catch {} }
+      setTimeout(() => { if (liveBox === o && !el.classList.contains('on')) still(); }, 9000);
+    } catch { still(); }
+  }
   function closeGuest(fast) {
     const o = guest;
     if (!o) return;
@@ -1538,7 +1653,7 @@
       el.lastChild.append(document.createElement('b'), document.createElement('span'));
       guestCaption(el, d);
       const o = guest = { id: d.id, el, url, timer: setTimeout(() => { if (guest === o) closeGuest(); }, Math.max(3, +d.seconds || 40) * 1000) };
-      el.onclick = () => { if (guest === o) closeGuest(); };
+      el.onclick = () => { if (guest !== o) return; const g = o.d || d; closeGuest(); if (g.live) live({ local: true, id: 'v' + g.id, camera: g.live, name: g.door || g.live, talk: !!g.talk, seconds: 180 }); };  // tocco sulla foto di chi ha suonato: si apre il video
       document.body.append(el);
     } catch { if (guestLoading === load) guestLoading = null; if (url?.startsWith('blob:')) URL.revokeObjectURL(url); }
   }

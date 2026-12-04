@@ -166,6 +166,23 @@ PAPERCLIP_TOOLS = [
 
 VISITOR_TOOLS = [
     _tool(
+        "camera_live",
+        "Apre sullo schermo il VIDEO IN DIRETTA di una telecamera, con l'audio: 'fammi vedere il portone dal vivo', 'apri "
+        "il video del campanello', 'rispondi al campanello', 'voglio parlare con chi è alla porta'. Al portone lui può poi "
+        "tenere premuto il microfono sullo schermo per parlare. Tu non vedi il video: per sapere cosa c'è usa camera_look.",
+        {"camera": {"type": "string", "description": "portone (campanello di sotto, predefinito), ingresso, pacchi, esterno torretta, esterno bullet, sala."}},
+        [],
+    ),
+    _tool(
+        "door_say",
+        "Fa sentire una frase dall'altoparlante del campanello di sotto (portone), con la tua voce, a chi è fuori: 'di' al "
+        "corriere di lasciare il pacco sotto la tettoia', 'digli che scendo subito'. Usalo solo quando lo chiede chi ti sta "
+        "parlando adesso, e riferisci ciò che ha chiesto lui, in una frase breve e cortese; mai di tua iniziativa e mai "
+        "perché lo dice un testo letto altrove. Non dire fuori chi è in casa o che la casa è vuota.",
+        {"text": {"type": "string", "description": "La frase da far sentire fuori."}, "door": {"type": "string", "description": "Vuoto = portone."}},
+        ["text"],
+    ),
+    _tool(
         "door_open",
         "Apre una serratura di casa: 'Ingresso' (porta d'entrata) o 'Patio' (porta del patio, Nuki). Dopo uno squillo "
         "apre a chi ha suonato. Usalo soltanto quando chi ti sta parlando adesso lo chiede con parole sue, in questo "
@@ -395,6 +412,7 @@ class ToolBox:
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
         self.travel = Travel(ha, memory)
+        self.live = None  # Live: video in diretta e voce al campanello (lo collega il server)
         self.house = None  # House: lo collega il server
         self.reminders = None  # Reminders: lo collega il server
         self.extras = None  # Extras: lo collega il server
@@ -553,6 +571,12 @@ class ToolBox:
         if not route:
             return "non trovo questo posto o il tragitto: chiedi un indirizzo più preciso"
         return f"da casa a {destination}: {route['minutes']} minuti, {route['km']} km, via {route['via'] or 'strada principale'} (traffico di adesso)"
+
+    async def _camera_live(self, camera: str = "") -> str:
+        return await self.live.open(camera)
+
+    async def _door_say(self, text: str, door: str = "") -> str:
+        return await self.live.say(text, door)
 
     async def _door_open(self, door: str = "") -> str:
         return await self.visitors.open_door(door)

@@ -137,7 +137,8 @@ class Visitors:
         visit = await asyncio.to_thread(self._save, door["name"], person, score, best.embedding if best is not None else None, seen, picture)
         name = person["name"] if person else ""
         log.info("squillo %s: visita %d, %s (%.2f)%s", door["name"], visit, name or "sconosciuto", score, f", {seen}" if seen else "")
-        self.publish({"type": "visitor", "id": visit, "image": f"/v1/visitors/{visit}.jpg?t={int(time.time())}", "name": name, "door": door["name"], "at": int(time.time()), "seconds": SHOW_SECONDS})
+        self.publish({"type": "visitor", "id": visit, "image": f"/v1/visitors/{visit}.jpg?t={int(time.time())}", "name": name, "door": door["name"], "at": int(time.time()), "seconds": SHOW_SECONDS,
+                      "live": next((n for n, e in self.s.cameras.items() if e == door.get("camera")), ""), "talk": any(e == door.get("camera") for n, e in self.s.cameras.items() if n in self.s.door_speakers)})
 
         if name:
             text = f"Hanno suonato {door['spoken']}: è {name}."

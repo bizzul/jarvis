@@ -22,6 +22,7 @@ from .extras import Extras
 from .guests import GuestKeys
 from .ha import HomeAssistant
 from .house import House
+from .live import Live
 from .hush import Hush
 from .media import Video
 from .memory import Memory
@@ -84,6 +85,7 @@ async def lifespan(_: FastAPI):
     routines.extra = house.morning
     tools.reminders = Reminders(routines, tools)
     extras = tools.extras = house.extras = Extras(house)
+    live = tools.live = Live(settings, ha, brain.bus, voice, tools.video)
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
@@ -110,7 +112,7 @@ async def lifespan(_: FastAPI):
     house.start()
     extras.start()
     ui_bridge.start()
-    state.update(extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(live=live, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -281,6 +283,57 @@ def _sse(event: str, data: dict) -> str:
 @app.get("/health")
 async def health() -> dict:
     return {"ok": True, "ha_connected": state["ha"].connected, "entities": len(state["ha"].states), "memory_ready": state["memory"].ready, "voice": state["voice"].enabled, "model": settings.model}
+
+
+class OfferIn(BaseModel):
+    sdp: str
+
+
+def _live_fail(err: Exception) -> HTTPException:
+    return HTTPException(404 if isinstance(err, LookupError) else 400 if isinstance(err, ValueError) else 502, str(err) or "non riuscito")
+
+
+@app.post("/v1/live/{camera}/offer", dependencies=[Depends(auth)])
+async def live_offer(camera: str, body: OfferIn) -> dict:
+    """Video in diretta: l'offerta WebRTC della pagina va a Home Assistant, torna la risposta."""
+    try:
+        return await state["live"].offer(camera, body.sdp[:60000])
+    except Exception as err:  # noqa: BLE001
+        raise _live_fail(err) from err
+
+
+@app.delete("/v1/live/{sid}", dependencies=[Depends(auth)])
+async def live_close(sid: str) -> dict:
+    state["live"].close(sid)
+    return {"ok": True}
+
+
+@app.get("/v1/live/{camera}/frame.jpg", dependencies=[Depends(auth)])
+async def live_frame(camera: str) -> Response:
+    """Ripiego quando il video non parte (per esempio da fuori casa): una foto alla volta."""
+    try:
+        return Response(await state["live"].frame(camera), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    except Exception as err:  # noqa: BLE001
+        raise _live_fail(err) from err
+
+
+@app.post("/v1/door/{camera}/talk", dependencies=[Depends(auth)])
+async def door_talk(camera: str, request: Request) -> dict:
+    """La voce registrata sullo schermo, fatta suonare dall'altoparlante del campanello."""
+    try:
+        await state["live"].talk(camera, await request.body(), request.headers.get("content-type", "").split(";")[0])
+    except Exception as err:  # noqa: BLE001
+        raise _live_fail(err) from err
+    return {"ok": True}
+
+
+@app.get("/v1/door/clip/{key}.{ext}")
+async def door_clip(key: str, ext: str) -> Response:
+    """L'audio che Home Assistant viene a prendere: indirizzo a caso, valido pochi minuti."""
+    clip = state["live"].clip(key)
+    if not clip:
+        raise HTTPException(404, "audio non trovato")
+    return Response(clip[0], media_type=clip[1], headers={"Cache-Control": "no-store"})
 
 
 @app.get("/v1/looks/{look}.jpg", dependencies=[Depends(auth)])

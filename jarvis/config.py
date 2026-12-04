@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     bg_model: str = "claude-haiku-5-5"  # riassunti, estrazione ricordi, abitudini, proattività
     bg_effort: str = "medium"
     web_search: bool = True
+    local_url: str = "http://192.168.2.137:8765"  # indirizzo di Jarvis in casa: Home Assistant viene qui a prendere l'audio da far suonare
     public_url: str = ""  # indirizzo https da fuori casa (tunnel): serve a chi si collega senza la pagina, es. l'orologio
 
     # Voce (ElevenLabs). Senza chiave l'interfaccia usa la voce del browser.
@@ -268,6 +269,8 @@ class Settings(BaseSettings):
             "camera": "camera.g4_doorbell_pro_medium_resolution_channel", "image": "", "lock": "",
         },
     ]
+    # Dove si può parlare a chi è fuori: telecamera (nome in cameras) → il suo altoparlante.
+    door_speakers: dict[str, str] = {"portone": "media_player.g4_doorbell_pro_speaker"}
     visitor_describe: bool = True  # chi non è riconosciuto: la foto va a Claude per una descrizione a voce
 
     # Servizi che Jarvis non può mai chiamare da solo
