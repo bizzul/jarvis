@@ -14,7 +14,7 @@ import anthropic
 from .config import Settings
 from .events import Bus
 from .memory import Memory
-from .tools import CONVERSATION_TOOLS, MAIL_TOOLS, PAPERCLIP_TOOLS, VISITOR_TOOLS, ToolBox
+from .tools import CONVERSATION_TOOLS, MAIL_TOOLS, HOUSE_TOOLS, PAPERCLIP_TOOLS, VISITOR_TOOLS, ToolBox
 from .visitors import image_block
 
 log = logging.getLogger("jarvis.brain")
@@ -186,7 +186,7 @@ class Brain:
                 if self.on_session_end:
                     asyncio.create_task(self.on_session_end(old))
             sess.messages.append({"role": "user", "content": self._context(text, room, new_session)})
-            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
+            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
             try:
                 async for delta in self.run(sess.messages, tools, self.s.model, self.s.effort):
                     yield delta

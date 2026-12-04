@@ -234,9 +234,35 @@ YOUTUBE = _tool(
     },
     ["action"],
 )
+HOUSE_TOOLS = [
+    _tool(
+        "schedule_add",
+        "Programma qualcosa per più tardi: una frase da dire dagli speaker, un servizio di Home Assistant da "
+        "eseguire, o entrambi ('alle 19 prepara l'hammam e avvisami alle 19:30'). Per durate brevi da contare usa timer.",
+        {
+            "at": {"type": "string", "description": "Quando, ora locale: AAAA-MM-GG HH:MM."},
+            "say": {"type": "string", "description": "Cosa dire a quell'ora (facoltativo)."},
+            "domain": {"type": "string"},
+            "service": {"type": "string"},
+            "entity_id": {"type": "array", "items": {"type": "string"}},
+            "data": {"type": "object"},
+        },
+        ["at"],
+    ),
+    _tool("schedule_list", "Le cose programmate e non ancora eseguite.", {}, []),
+    _tool("schedule_cancel", "Annulla una programmazione.", {"job_id": {"type": "integer"}}, ["job_id"]),
+    _tool(
+        "outside_recent",
+        "Cosa è successo fuori casa: chi ha suonato, postino e corrieri visti dalle telecamere, quanti passaggi.",
+        {"hours": {"type": "integer", "description": "Quante ore indietro (di base 24)."}},
+        [],
+    ),
+    _tool("energy_now", "Quanto sta consumando la casa adesso, rispetto al solito a quest'ora, e quali apparecchi consumano di più.", {}, []),
+    _tool("home_maintenance", "Cosa c'è da sistemare in casa: lettiera, batterie scariche, dispositivi che non rispondono da giorni.", {}, []),
+]
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, SPEAK)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, SPEAK)}
 
 
 class ToolBox:
@@ -247,6 +273,7 @@ class ToolBox:
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
         self.travel = Travel(ha, memory)
+        self.house = None  # House: lo collega il server
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
@@ -283,6 +310,24 @@ class ToolBox:
         if self.video is None:
             return "schermo non disponibile"
         return await self.video.run(action, query, index)
+
+    async def _schedule_add(self, at: str, say: str = "", domain: str = "", service: str = "", entity_id: list[str] | None = None, data: dict | None = None) -> str:
+        return self.house.schedule(at, say, domain, service, entity_id, data)
+
+    async def _schedule_list(self) -> str:
+        return self.house.scheduled()
+
+    async def _schedule_cancel(self, job_id: int) -> str:
+        return self.house.unschedule(job_id)
+
+    async def _outside_recent(self, hours: int = 24) -> str:
+        return self.house.outside(max(1, min(hours, 14 * 24)))
+
+    async def _energy_now(self) -> str:
+        return self.house.energy()
+
+    async def _home_maintenance(self) -> str:
+        return "\n".join(self.house.maintenance()) or "niente da sistemare"
 
     async def _travel_time(self, destination: str) -> str:
         route = await self.travel.route(destination)

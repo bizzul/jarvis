@@ -19,6 +19,7 @@ from .background import Background
 from .brain import Brain
 from .config import Settings
 from .ha import HomeAssistant
+from .house import House
 from .hush import Hush
 from .media import Video
 from .memory import Memory
@@ -75,14 +76,17 @@ async def lifespan(_: FastAPI):
         await bg._speak(text, expects_reply)
 
     routines = bg.routines = Routines(bg, tools.travel)
+    house = tools.house = House(routines, tools)
+    routines.extra = house.morning
     visitors = tools.visitors
     visitors.publish, visitors.speak, visitors.describe = brain.bus.publish, visitor_speak, brain.describe_image
     visitors.note = brain.session.notes.append
     await tools.paperclip.start()
     bg.start()
     routines.start()
+    house.start()
     ui_bridge.start()
-    state.update(visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -90,6 +94,7 @@ async def lifespan(_: FastAPI):
         await asyncio.wait_for(bg.flush(), 30)
     except Exception:  # noqa: BLE001
         log.exception("archiviazione alla chiusura fallita")
+    house.stop()
     routines.stop()
     bg.stop()
     await voice.stop()
@@ -259,7 +264,11 @@ async def routines_now() -> dict:
     """Cosa vedono adesso le routine: impegni con tragitto, esercizio, cose lasciate accese. Non dice nulla."""
     r = state["routines"]
     events = [{**e, "start": f"{e['start']:%d/%m %H:%M}", "leave": f"{e['leave']:%H:%M}"} for e in await r.upcoming(hours=72)]
-    return {"home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on()}
+    h = state["house"]
+    return {
+        "home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on(), "maintenance": h.maintenance(),
+        "energy": h.energy(), "morning": await h.morning(), "outside": h.outside(), "scheduled": h.scheduled(), "car_home": h._car_home(),
+    }
 
 
 @app.post("/v1/visitors/test", dependencies=[Depends(auth)])
