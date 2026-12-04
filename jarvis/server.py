@@ -318,7 +318,7 @@ async def routines_now() -> dict:
     return {
         "home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on(), "maintenance": h.maintenance(),
         "energy": h.energy(), "morning": await h.morning(), "outside": h.outside(), "scheduled": h.scheduled(), "car_home": h._car_home(),
-        "today": h.today(), "kitchen": await h.kitchen(), "routines": h.routines(), "to_low_tariff": h._to_low(), "guests": r.guests(), "reminders": state["reminders"].listing(),
+        "today": h.today(), "cat": h.cat(), "leaving": await h.leaving(), "sleep": h.sleep_week(), "month": h.month(), "kitchen": await h.kitchen(), "routines": h.routines(), "to_low_tariff": h._to_low(), "guests": r.guests(), "reminders": state["reminders"].listing(),
     }
 
 

@@ -284,6 +284,28 @@ HOUSE_TOOLS = [
         {},
         [],
     ),
+    _tool(
+        "camera_look",
+        "Guarda adesso una telecamera di casa e risponde a una domanda su ciò che si vede ('chi c'è in giardino?', 'è "
+        "arrivato il pacco?', 'cosa fa il gatto?'). camera vuoto = tutte quelle esterne. Usalo solo quando lo chiede lui. "
+        "Per porte e garage aperti o chiusi usa prima i sensori (home_overview).",
+        {
+            "camera": {"type": "string", "description": "ingresso, portone, pacchi, esterno torretta, esterno bullet, esterno cupola, mangiatoia del gatto; vuoto = esterne."},
+            "question": {"type": "string", "description": "Cosa vuole sapere."},
+        },
+        ["question"],
+    ),
+    _tool(
+        "leaving_brief",
+        "Per quando dice che sta uscendo ('esco', 'sto uscendo', 'vado'): prossimo impegno col traffico, se serve l'ombrello, "
+        "promemoria aperti, autonomia dell'auto, cosa resta acceso. Dillo in tre o quattro frasi, solo ciò che conta, e "
+        "chiedi se deve spegnere ciò che è rimasto acceso.",
+        {},
+        [],
+    ),
+    _tool("sleep_week", "Sonno ed esercizio degli ultimi sette giorni (Eight Sleep e orologio), più l'ora consigliata per andare a letto.", {}, []),
+    _tool("energy_month", "Il conto dell'energia del mese: kWh, spesa, quota in tariffa alta, quanto pesano auto, pompa di calore e gli altri; e il mese scorso.", {}, []),
+    _tool("cat_status", "Come sta il gatto oggi: ultimo pasto, pasti di oggi, visite alla lettiera.", {}, []),
     _tool("energy_now", "Quanto sta consumando la casa adesso, rispetto al solito a quest'ora, e quali apparecchi consumano di più.", {}, []),
     _tool("home_maintenance", "Cosa c'è da sistemare in casa: lettiera, batterie scariche, dispositivi che non rispondono da giorni.", {}, []),
 ]
@@ -392,6 +414,21 @@ class ToolBox:
 
     async def _kitchen_now(self) -> str:
         return await self.house.kitchen()
+
+    async def _camera_look(self, question: str, camera: str = "") -> str:
+        return await self.house.look(camera, question)
+
+    async def _leaving_brief(self) -> str:
+        return await self.house.leaving()
+
+    async def _sleep_week(self) -> str:
+        return self.house.sleep_week()
+
+    async def _energy_month(self) -> str:
+        return self.house.month()
+
+    async def _cat_status(self) -> str:
+        return "\n".join(self.house.cat()) or "nessun dato sul gatto"
 
     async def _energy_now(self) -> str:
         return self.house.energy()

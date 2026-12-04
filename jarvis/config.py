@@ -141,6 +141,39 @@ class Settings(BaseSettings):
     tariff_wait_minutes: int = 120  # se la tariffa bassa parte entro così, conviene aspettare
     car_charging_entity: str = "sensor.the_dark_side_of_the_road_charging"
     propose_day: int = 6  # proposta di una routine da automatizzare: 6 = domenica, alle 11; -1 = mai
+    # Gatto: avviso se non mangia da troppo o se la lettiera è usata molto meno o molto più del solito.
+    cat_name: str = "Smoky"
+    cat_last_meal_entity: str = "sensor.living_room_smoky_last_meal_date"  # "2026-12-04 05:12:24"
+    cat_meals_entity: str = "sensor.living_room_smoky_meals_today"
+    cat_litter_visits_entity: str = "sensor.bizzul_today_s_litter_box_visits"
+    cat_litter_seen_entity: str = "sensor.litter_robot_4_last_seen"  # se la lettiera non si collega, le visite non contano
+    cat_meal_hours: int = 14
+    # Guardia notturna: una persona fuori mentre dormi (o a casa vuota, col buio) accende queste luci e scrive sul telefono.
+    night_guard: bool = True
+    night_lights: list[str] = ["light.luce_esterna_1", "light.up_floodlight"]
+    night_light_minutes: int = 4
+    # Telecamere che Jarvis può guardare quando glielo chiedi (camera_look).
+    cameras: dict[str, str] = {
+        "ingresso": "camera.casa_omar_entry_high_resolution_channel",
+        "portone": "camera.g4_doorbell_pro_medium_resolution_channel",
+        "pacchi": "camera.g4_doorbell_pro_package_camera",
+        "esterno torretta": "camera.g6_turret_high_resolution_channel",
+        "esterno bullet": "camera.g6_pro_bullet_high_resolution_channel",
+        "esterno cupola": "camera.g5_dome_ultra_medium_resolution_channel",
+        "mangiatoia del gatto": "camera.living_room_yumshare_solo_2",
+    }
+    # Sonno: ogni mattina si segnano i dati della notte, la domenica alle 10 il riepilogo della settimana.
+    sleep_entities: dict[str, str] = {
+        "punteggio": "sensor.omar_s_eight_sleep_side_sleep_fitness_score",
+        "hrv_ms": "sensor.omar_s_eight_sleep_side_hrv",
+        "battito": "sensor.omar_s_eight_sleep_side_heart_rate",
+        "debito_sonno_s": "sensor.bedroom_omar_s_eight_sleep_side_daily_sleep_debt",
+        "per_addormentarsi_s": "sensor.bedroom_omar_s_eight_sleep_side_time_to_fall_asleep",
+        "russare_pct": "sensor.bedroom_omar_s_eight_sleep_side_snore_percent",
+        "a_letto_dalle": "sensor.omar_s_eight_sleep_side_presence_start",
+        "alzato_alle": "sensor.omar_s_eight_sleep_side_presence_end",
+    }
+    sleep_bedtime_entity: str = "sensor.bedroom_omar_s_eight_sleep_side_recommended_bedtime"
     # Cucina
     meal_plan_entity: str = "calendar.cookidoo_meal_plan"
     shopping_lists: dict[str, str] = {"Lista Cookidoo": "todo.cookidoo_shopping_list", "Altri acquisti": "todo.cookidoo_additional_purchases"}
