@@ -169,8 +169,8 @@ async def pair_approve(body: PairIn) -> dict:
 
 
 @app.get("/v1/pair/devices", dependencies=[Depends(auth)])
-async def pair_devices() -> list[dict]:
-    return pairing.list()
+async def pair_devices(authorization: str = Header(default="")) -> list[dict]:
+    return pairing.list(authorization.removeprefix("Bearer ").strip())
 
 
 @app.delete("/v1/pair/devices/{device_id}", dependencies=[Depends(auth)])

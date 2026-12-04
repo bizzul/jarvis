@@ -75,6 +75,10 @@
       <div class="full row"><button class="primary" id="go">Collega</button><span id="err" role="alert"></span></div>
     </form>
   </div>
+
+  <h1 style="margin-top:38px">Dispositivi abbinati</h1>
+  <p class="lead">Chi è entrato inquadrando il codice QR (auto, tablet, altri browser). Ognuno ha un accesso suo: togliendolo, quel dispositivo dovrà rifare il QR.</p>
+  <div id="devices"></div>
 </main>
 <script>
 (() => {
@@ -174,8 +178,33 @@
     $('go').disabled = false;
   };
 
-  refresh(true);
-  setInterval(refresh, 2000);
+  // ---------- Dispositivi abbinati col QR ----------
+  const day = (ts) => ts ? new Date(ts * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  let lastDevices = '';
+  async function devices() {
+    let list;
+    try { list = await api('GET', '/v1/pair/devices'); } catch { return; }
+    const key = JSON.stringify(list);
+    if (key === lastDevices) return;
+    lastDevices = key;
+    const rows = list.sort((a, b) => b.created - a.created).map((d) => {
+      const del = el('button', { className: 'quiet', textContent: 'Rimuovi', type: 'button' });
+      del.onclick = async () => {
+        if (!confirm(d.current ? 'Rimuovere questo dispositivo? Uscirai da Jarvis e dovrai rientrare con il QR o con il token.' : `Rimuovere ${d.name}? Dovrà rifare il QR per rientrare.`)) return;
+        try { await api('DELETE', '/v1/pair/devices/' + d.id); } catch (e) { alert(e.message); }
+        if (d.current) { try { localStorage.removeItem('jarvis_token'); } catch {} location.href = '/'; return; }
+        devices();
+      };
+      const used = d.seen ? 'ultimo uso ' + day(d.seen) : 'mai usato';
+      return el('div', { className: 'card row' },
+        el('div', { className: 'grow' }, el('h2', { textContent: d.name }), el('div', { className: 'url', textContent: 'Abbinato il ' + day(d.created) + ' · ' + used })),
+        ...(d.current ? [el('span', { className: 'pill ok', textContent: 'Questo dispositivo' })] : []), del);
+    });
+    $('devices').replaceChildren(...(rows.length ? rows : [el('div', { className: 'card empty', textContent: 'Nessun dispositivo abbinato.' })]));
+  }
+
+  refresh(true); devices();
+  setInterval(refresh, 2000); setInterval(devices, 5000);
 })();
 </script>
 </body>

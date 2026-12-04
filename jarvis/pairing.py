@@ -105,8 +105,10 @@ class Pairing:
             self._save()
         return True
 
-    def list(self) -> list[dict]:
-        return [{"id": h[:12], **d} for h, d in self.devices.items()]
+    def list(self, token: str = "") -> list[dict]:
+        """I dispositivi abbinati; `current` segna quello che sta chiedendo l'elenco."""
+        mine = _hash(token) if token.startswith("dev_") else ""
+        return [{"id": h[:12], **d, "current": h == mine} for h, d in self.devices.items()]
 
     def revoke(self, device_id: str) -> bool:
         hits = [h for h in self.devices if h.startswith(device_id)] if len(device_id) >= 8 else []
