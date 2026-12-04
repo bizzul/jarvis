@@ -517,11 +517,14 @@ class CarDo(BaseModel):
 
 @app.post("/v1/car/do", dependencies=[Depends(auth)])
 async def car_do(body: CarDo) -> dict:
-    """I bottoni diretti della pagina dell'auto. Aprire non c'è: da qui il basculante si chiude soltanto."""
+    """I bottoni diretti della pagina dell'auto. Aprire e chiudere valgono solo per il basculante di Omar (l'ha chiesto lui)."""
     ha, s = state["ha"], settings
     if body.action == "garage_close":
         await ha.call_service("cover", "close_cover", {"entity_id": s.car_garage_entity})
         return {"reply": "Chiudo il garage."}
+    if body.action == "garage_open":
+        await ha.call_service("cover", "open_cover", {"entity_id": s.car_garage_entity})
+        return {"reply": "Apro il garage."}
     if body.action == "lights_off":
         lit = _house_lights()
         if lit:

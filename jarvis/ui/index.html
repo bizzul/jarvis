@@ -163,6 +163,8 @@
   #car button:disabled { opacity: .4; cursor: default; }
   #car button.talk { background: var(--ink); color: #06080c; border: 0; font-weight: 600; }
   #car button.talk[aria-pressed="true"] { background: #5adcc8; }
+  #car button.arm { border-color: #ffd28a; color: #ffd28a; }
+  #car button.arm small { color: inherit; }
   .car #carStatus { display: flex; position: fixed; top: max(16px, env(safe-area-inset-top)); right: 20px; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
     max-width: 70vw; font-size: clamp(13px, 1.4vw, 17px); color: var(--dim); pointer-events: none; }
   #carStatus span { border: 1px solid var(--line); border-radius: 99px; padding: 5px 14px; white-space: nowrap; background: rgba(14,17,24,.6); }
@@ -234,7 +236,7 @@
   <button type="button" data-ask="Sto arrivando a casa in macchina. Accendi la luce dell'ingresso se fuori è buio, e dimmi in due frasi cosa c'è da sapere a casa: chi ha suonato, pacchi, cose rimaste accese o aperte." data-label="Sto arrivando."><svg viewBox="0 0 24 24"><path d="M3 11.500 12 4l9 7.500"/><path d="M5.500 10v9.500h13V10"/><path d="M10 19.500v-5h4v5"/></svg>Sto arrivando</button>
   <button type="button" data-ask="Com'è la situazione a casa adesso? Due frasi: temperature, cose accese o aperte, il gatto." data-label="Com'è a casa?"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 8v4.500l3 2"/></svg>Com'è a casa?</button>
   <button type="button" data-ask="Cosa ho in programma nelle prossime ore, e quanto ci metto ad arrivare al prossimo impegno? Due frasi." data-label="Cosa ho oggi?"><svg viewBox="0 0 24 24"><rect x="4" y="5.500" width="16" height="14" rx="2.500"/><path d="M4 10h16M8.500 3.500v4M15.500 3.500v4"/></svg>Cosa ho oggi?</button>
-  <button type="button" data-do="garage_close" id="carGarage"><svg viewBox="0 0 24 24"><path d="M3 10.500 12 5l9 5.500V19H3z"/><path d="M7 19v-6h10v6M7 16h10"/></svg>Chiudi garage<small></small></button>
+  <button type="button" id="carGarage"><svg viewBox="0 0 24 24"><path d="M3 10.500 12 5l9 5.500V19H3z"/><path d="M7 19v-6h10v6M7 16h10"/></svg><span>Apri garage</span><small></small></button>
   <button type="button" data-do="lights_off" id="carLights"><svg viewBox="0 0 24 24"><path d="M9 17.500h6M10 20.500h4"/><path d="M7.500 13.500a6 6 0 1 1 9 0c-.8.8-1.200 1.500-1.300 2.500H8.800c-.1-1-.5-1.700-1.300-2.500z"/><path d="M4 4l16 16"/></svg>Spegni le luci<small></small></button>
   <button type="button" data-do="entry_light" id="carEntry"><svg viewBox="0 0 24 24"><path d="M9 17.500h6M10 20.500h4"/><path d="M7.500 13.500a6 6 0 1 1 9 0c-.8.8-1.200 1.500-1.300 2.500H8.800c-.1-1-.5-1.700-1.300-2.500z"/></svg>Luce ingresso<small></small></button>
 </div>
@@ -1679,24 +1681,32 @@
       pills.push([open ? 'warn' : 'ok', open ? 'Garage aperto' : 'Garage chiuso']);
       pills.push([d.lights ? 'warn' : 'ok', d.lights ? d.lights + (d.lights === 1 ? ' luce accesa' : ' luci accese') : 'Luci spente']);
       $('carStatus').replaceChildren(...pills.map(([c, t]) => Object.assign(document.createElement('span'), { className: c, textContent: t })));
-      $('carGarage').disabled = !open;
-      $('carGarage').lastChild.textContent = open ? 'è aperto' : 'è chiuso';
+      garageOpen = open;
+      if (!armed) { $('carGarage').children[1].textContent = open ? 'Chiudi garage' : 'Apri garage'; $('carGarage').lastChild.textContent = open ? 'è aperto' : 'è chiuso'; }
       $('carLights').lastChild.textContent = d.lights ? d.lights + ' accese' : '';
       $('carEntry').lastChild.textContent = d.entry === 'on' ? 'è accesa' : 'è spenta';
+    };
+    let garageOpen = false, armed = 0;
+    const carDo = async (b, action) => {
+      b.disabled = true;
+      try {
+        const r = await fetch('/v1/car/do', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ action }) });
+        if (r.status === 401) return gate();
+        setText($('heard'), ''); sayNote(r.ok ? (await r.json()).reply : 'Non ci sono riuscito.');
+      } catch { sayNote('Non riesco a raggiungere il server.'); }
+      finally { b.disabled = false; setTimeout(carStatus, 1500); setTimeout(carStatus, 15000); }
+    };
+    $('carGarage').onclick = () => {  // aprire chiede un secondo tocco: un dito di passaggio non apre casa
+      const b = $('carGarage');
+      if (garageOpen) return carDo(b, 'garage_close');
+      if (armed) { clearTimeout(armed); armed = 0; b.classList.remove('arm'); carDo(b, 'garage_open'); return; }
+      b.classList.add('arm'); b.lastChild.textContent = 'tocca ancora per aprire';
+      armed = setTimeout(() => { armed = 0; b.classList.remove('arm'); carStatus(); }, 5000);
     };
     $('carMic').onclick = listen;
     setInterval(() => $('carMic').setAttribute('aria-pressed', state === 'listening'), 300);
     document.querySelectorAll('#car [data-ask]').forEach((b) => { b.onclick = () => { talk = false; send(b.dataset.ask, undefined, b.dataset.label); }; });
-    document.querySelectorAll('#car [data-do]').forEach((b) => { b.onclick = async () => {
-      b.disabled = true;
-      try {
-        const r = await fetch('/v1/car/do', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ action: b.dataset.do }) });
-        if (r.status === 401) return gate();
-        setText($('heard'), ''); sayNote(r.ok ? (await r.json()).reply : 'Non ci sono riuscito.');
-      } catch { sayNote('Non riesco a raggiungere il server.'); }
-      b.disabled = false;
-      setTimeout(carStatus, 1500);
-    }; });
+    document.querySelectorAll('#car [data-do]').forEach((b) => { b.onclick = () => carDo(b, b.dataset.do); });
     carStatus(); setInterval(carStatus, 20000);
   }
 

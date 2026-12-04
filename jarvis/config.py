@@ -102,7 +102,7 @@ class Settings(BaseSettings):
 
     # Auto: clima acceso poco prima di partire, avviso la sera se l'autonomia non basta per domani.
     car_climate_entity: str = "climate.the_dark_side_of_the_road_climate"
-    # La pagina /car, per lo schermo dell'auto: pochi bottoni grandi. Il basculante da qui si può solo chiudere.
+    # La pagina /car, per lo schermo dell'auto: pochi bottoni grandi. Apre e chiude solo questo basculante.
     car_garage_entity: str = "cover.garage_omar"
     car_entry_light: str = "light.atrio"
     car_indoor_temp_entity: str = "climate.hmip_wth_1_003922699412df"  # soggiorno
