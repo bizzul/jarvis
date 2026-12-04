@@ -289,7 +289,7 @@ HOUSE_TOOLS = [
     _tool(
         "camera_look",
         "Guarda adesso una telecamera di casa e risponde a una domanda su ciò che si vede ('chi c'è in giardino?', 'è "
-        "arrivato il pacco?', 'cosa fa il gatto?'). camera vuoto = tutte quelle esterne. Usalo solo quando lo chiede lui. "
+        "arrivato il pacco?', 'cosa fa il gatto?'). camera vuoto = tutte quelle esterne. Usalo solo quando lo chiede lui. Le foto guardate COMPAIONO DA SOLE sugli schermi di Jarvis (una sola telecamera: foto grande; più telecamere: tutte insieme, affiancate): quindi usalo anche per 'mostrami', 'fammi vedere', 'fai vedere le telecamere/le foto di fuori/la sala', con question 'cosa si vede?', e poi di' in breve cosa si vede e che le foto sono sullo schermo. Non dire mai che non puoi mostrare le immagini. "
         "Per porte e garage aperti o chiusi usa prima i sensori (home_overview).",
         {
             "camera": {"type": "string", "description": "ingresso, portone, pacchi, esterno torretta, esterno bullet, sala (telecamera interna del soggiorno), mangiatoia del gatto; vuoto = esterne."},

@@ -226,7 +226,8 @@ class House:
         if len(chosen) > 1 and shown:  # più telecamere: le foto compaiono insieme, una accanto all'altra
             self.brain.bus.publish({"type": "looks", "id": min(shown.values()), "at": int(time.time()), "seconds": 35,
                                     "items": [{"image": f"/v1/looks/{shown[n]}.jpg", "name": n.capitalize()} for n, _ in picked if n in shown]})
-        return "\n".join(out) + "\n(descrizioni fatte da un modello su una foto: possono sbagliare)"
+        seen = "\n(le foto sono comparse adesso sugli schermi di Jarvis: lui le sta vedendo)" if shown else ""
+        return "\n".join(out) + "\n(descrizioni fatte da un modello su una foto: possono sbagliare)" + seen
 
     # ---------- Gatto ----------
 
