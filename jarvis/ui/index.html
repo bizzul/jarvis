@@ -1081,7 +1081,7 @@
       if (lvl >= 0) want = Math.max(0.05, lvl);  // audio vero: la bocca segue il volume
       const ttsBusy = speech.tts && (busy > 0 || queued > 0 || !!window.speechSynthesis?.speaking);
       if (speech.done && speech.pos >= len - 0.5 && !ttsBusy) {
-        const again = speech.cont || talk;
+        const again = (speech.cont || talk) && !speech.written;
         setState('idle'); react();
         if (again && !live) listen();  // a conversazione aperta il microfono è già lì
       }
@@ -1293,7 +1293,7 @@
     const my = turn, ctl = asking = new AbortController();
     mine = true;
     setText($('heard'), shown || text);
-    setState('thinking'); resetSpeech(!written);  // a una richiesta scritta risponde solo per iscritto
+    setState('thinking'); resetSpeech(!written); speech.written = written;  // a una richiesta scritta risponde solo per iscritto, e non riapre il microfono
     if (DEMO) return demoReply();
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
     try {
