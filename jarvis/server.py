@@ -249,10 +249,17 @@ async def weather() -> dict:
         temp = float(states.get(s.outdoor_temp_entity, {}).get("state"))
     except (TypeError, ValueError):
         temp = None
+    sun = states.get("sun.sun", {})
+    try:  # momento della giornata dall'altezza del sole: lo sfondo degli schermi lo segue
+        up = float(sun.get("attributes", {}).get("elevation"))
+        tod = "notte" if up < -6 else "giorno" if up > 8 else "alba" if sun["attributes"].get("rising") else "tramonto"
+    except (TypeError, ValueError):
+        tod = "notte" if sun.get("state") == "below_horizon" else "giorno"
     return {
         "temp": temp,
         "condition": str(states.get(s.weather_entity, {}).get("state", "")),
-        "night": states.get("sun.sun", {}).get("state") == "below_horizon",
+        "night": sun.get("state") == "below_horizon",
+        "tod": tod,
     }
 
 

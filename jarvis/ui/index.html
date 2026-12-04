@@ -21,6 +21,7 @@
   /* alone d'ambiente: il colore segue l'ora del giorno e, per un po', ciò di cui si è parlato */
   #aura { position: fixed; inset: 0; pointer-events: none; color: rgb(120,170,230); opacity: .1; mix-blend-mode: screen;
     transition: color 5s ease; background: radial-gradient(ellipse 75% 60% at 50% 44%, currentColor, transparent 70%); }
+  #sky { pointer-events: none; mix-blend-mode: screen; cursor: auto; }
   /* timer: in un angolo, ognuno col suo nome, un anellino di puntini che si svuota e il tempo che resta */
   #timers { position: fixed; top: max(18px, env(safe-area-inset-top)); right: 22px; display: grid; gap: 9px; justify-items: end; pointer-events: none;
     font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); font-variant-numeric: tabular-nums; }
@@ -171,6 +172,7 @@
 <body>
 <canvas id="c" aria-label="Jarvis. Tocca per parlare."></canvas>
 <div id="aura" aria-hidden="true"></div>
+<canvas id="sky" aria-hidden="true"></canvas>
 <div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
 <div id="timers"></div>
 <div id="clock" aria-label="Ora e data"><span></span><small></small><div id="wx" aria-label="Meteo fuori"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><b style="font-weight:inherit"></b></div></div>
@@ -434,6 +436,7 @@
     const d = Math.min(devicePixelRatio || 1, 2);
     W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.46 : 0.44);  // in kiosk sotto c'è solo il testo della risposta: Jarvis sta quasi al centro
     cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+    $('sky').width = W; $('sky').height = H;  // il cielo è tutto sfumato: un pixel per punto basta
   }
   addEventListener('resize', resize); resize();
   const N = 260, LIPS = Math.floor(N * 0.74), TAU = Math.PI * 2, R = Math.random;
@@ -716,7 +719,7 @@
   let build = 0;  // versione della pagina sul server: se cambia (aggiornamento), la pagina si ricarica da sola
   function ui(d) {
     if (d.build) { if (build && d.build !== build) return location.reload(); build = d.build; }
-    if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); }
+    if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); setTimeout(wxNow, 1500); }
     if (d.sync) synced = true;
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
     if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
@@ -827,6 +830,90 @@
     return [cx + (ix - cx) * breath, H / 2 + (iy - H / 2) * breath];
   }
 
+  // ---------- Cielo: lo sfondo segue il tempo che fa fuori e il momento della giornata ----------
+  // Sta su una tela sua, sopra i puntini e fusa in schermo: veli e fili sottili, mai in primo piano.
+  const SKYMAP = { sunny: 'sereno', 'clear-night': 'sereno', partlycloudy: 'poco', cloudy: 'nuvolo', fog: 'nebbia', rainy: 'pioggia', pouring: 'forte', hail: 'forte',
+    lightning: 'temporale', 'lightning-rainy': 'temporale', snowy: 'neve', 'snowy-rainy': 'neve', windy: 'vento', 'windy-variant': 'vento' };
+  const skc = $('sky'), s = skc.getContext('2d'), veils = {};
+  const sky = { wx: '', tod: '', t0: 0, stars: [], clouds: [], drops: [], flakes: [], gusts: [], motes: [], fog: [], flash: null, nextFlash: 0 };
+  function skySet(wx, tod) {  // ?sky=pioggia&tod=notte per provarlo senza aspettare il tempo vero
+    wx = params.get('sky') ?? wx; tod = params.get('tod') ?? tod;
+    if (wx === sky.wx && tod === sky.tod) return;
+    const night = tod === 'notte';
+    Object.assign(sky, { wx, tod, t0: performance.now(), flash: null, nextFlash: performance.now() + 4000 });
+    sky.stars = Array.from({ length: 80 }, () => ({ x: R(), y: R() * 0.8, s: 0.5 + R() * 1.1, ph: R() * TAU, k: 0.4 + R() }));
+    const nc = { poco: 3, nuvolo: 7, pioggia: 5, forte: 6, temporale: 7, neve: 5 }[wx] || 0;
+    sky.clouds = Array.from({ length: nc }, (_, i) => ({ x: R() * W, y: 0.06 + R() * (wx === 'poco' ? 0.22 : 0.36), rx: 0.22 + R() * 0.2, f: 0.22 + R() * 0.12, v: (4 + R() * 7) * (i % 2 ? 1 : 0.7) }));
+    const nd = { pioggia: 80, forte: 170, temporale: 190 }[wx] || 0;
+    sky.drops = Array.from({ length: nd }, () => ({ x: R() * W * 1.2, y: R() * H, v: 760 + R() * 300, l: 12 + R() * 16 }));
+    sky.flakes = wx === 'neve' ? Array.from({ length: 120 }, () => ({ x: R() * W, y: R() * H, v: 22 + R() * 40, s: 0.7 + R() * 1.4, ph: R() * TAU, w: 8 + R() * 22 })) : [];
+    sky.gusts = wx === 'vento' ? Array.from({ length: 22 }, () => ({ x: R() * W, y: R() * H, v: 420 + R() * 500, l: 60 + R() * 130, ph: R() * TAU })) : [];
+    sky.motes = (wx === 'sereno' || wx === 'poco') && tod && !night ? Array.from({ length: 46 }, () => ({ x: R() * W, y: R() * H, v: 5 + R() * 11, s: 0.6 + R() * 1.2, ph: R() * TAU })) : [];
+    sky.fog = wx === 'nebbia' ? Array.from({ length: 6 }, (_, i) => ({ x: R() * W, y: 0.12 + i * 0.15 + R() * 0.05, rx: 0.5 + R() * 0.4, ry: 0.07 + R() * 0.05, v: (5 + R() * 8) * (i % 2 ? 1 : -1) })) : [];
+  }
+  function veil(x, y, rx, ry, rgb, a) {  // velo morbido ovale: disegnato una volta, poi solo ingrandito
+    let c = veils[rgb];
+    if (!c) {
+      c = veils[rgb] = document.createElement('canvas'); c.width = c.height = 128;
+      const v = c.getContext('2d'), gr = v.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gr.addColorStop(0, `rgba(${rgb},1)`); gr.addColorStop(1, `rgba(${rgb},0)`); v.fillStyle = gr; v.fillRect(0, 0, 128, 128);
+    }
+    s.globalAlpha = a; s.drawImage(c, x - rx, y - ry, rx * 2, ry * 2); s.globalAlpha = 1;
+  }
+  const speck = (x, y, r, rgb, a) => { s.fillStyle = `rgba(${rgb},${a})`; s.beginPath(); s.arc(x, y, r, 0, TAU); s.fill(); };
+  const skyClear = () => ['sereno', 'poco', 'vento'].includes(sky.wx);
+  function drawSky(now, dt, t) {
+    s.clearRect(0, 0, W, H);
+    const { wx, tod } = sky;
+    if (!wx || calm) return;
+    const L = ease((now - sky.t0) / 4000), clear = skyClear(), night = tod === 'notte';  // a ogni cambio entra in dissolvenza
+    if (tod === 'alba' || tod === 'tramonto') veil(tod === 'alba' ? W * 0.2 : W * 0.8, H * 1.02, M * 1.1, M * 0.42, tod === 'alba' ? '240,170,150' : '245,150,80', 0.1 * L * (clear ? 1 : 0.4));
+    if (tod === 'giorno' && clear) veil(W * 0.84, H * 0.08, M * 0.75, M * 0.6, '255,225,170', (0.075 + 0.012 * Math.sin(t * 0.3)) * L);  // il sole: un chiarore caldo in alto
+    for (const m of sky.motes) {  // pulviscolo che sale
+      m.y -= m.v * dt; m.x += Math.sin(t * 0.3 + m.ph) * 4 * dt; if (m.y < -4) { m.y = H + 4; m.x = R() * W; }
+      speck(m.x, m.y, m.s, '255,232,190', 0.16 * L * (0.5 + 0.5 * Math.sin(t * 0.9 + m.ph)));
+    }
+    const sa = (night ? 1 : tod === 'giorno' ? 0 : 0.3) * (clear ? (wx === 'poco' ? 0.7 : 1) : 0.12);
+    if (sa > 0) for (const st of sky.stars) speck(st.x * W, st.y * H, st.s, '225,235,255', 0.34 * L * sa * (0.45 + 0.55 * Math.sin(t * st.k + st.ph)));
+    const crgb = night ? '150,165,200' : tod === 'alba' ? '230,190,185' : tod === 'tramonto' ? '235,180,140' : '205,215,230';
+    for (const c of sky.clouds) {
+      const rx = c.rx * M; c.x += c.v * dt; if (c.x - rx > W) c.x = -rx;
+      veil(c.x, c.y * H, rx, rx * c.f, crgb, 0.085 * L);
+    }
+    for (const f of sky.fog) {
+      const rx = f.rx * M; f.x += f.v * dt; if (f.x - rx > W) f.x = -rx; if (f.x + rx < 0) f.x = W + rx;
+      veil(f.x, f.y * H, rx, f.ry * M, crgb, 0.075 * L);
+    }
+    if (sky.drops.length) {  // pioggia: fili sottili, appena obliqui
+      s.strokeStyle = `rgba(${night ? '170,195,235' : '190,210,235'},${0.13 * L})`; s.lineWidth = 1; s.lineCap = 'round'; s.beginPath();
+      for (const d of sky.drops) {
+        d.y += d.v * dt; d.x -= d.v * 0.12 * dt;
+        if (d.y > H + 20) { d.y = -20 - R() * H * 0.3; d.x = R() * W * 1.2; }
+        s.moveTo(d.x, d.y); s.lineTo(d.x + d.l * 0.12, d.y - d.l);
+      }
+      s.stroke();
+    }
+    if (wx === 'temporale') {  // lampo: un chiarore lontano, ogni tanto
+      if (now > sky.nextFlash) { sky.flash = { t: 0, x: W * (0.15 + R() * 0.7) }; sky.nextFlash = now + 9000 + R() * 16000; }
+      const f = sky.flash;
+      if (f) {
+        f.t += dt; const k = f.t < 0.08 ? 1 : f.t < 0.16 ? 0.25 : f.t < 0.24 ? 0.8 : Math.max(0, 1 - (f.t - 0.24) / 0.6);
+        veil(f.x, H * 0.1, M * 0.9, M * 0.45, '200,215,255', 0.2 * L * k); if (f.t > 0.9) sky.flash = null;
+      }
+    }
+    for (const f of sky.flakes) {
+      f.y += f.v * dt; if (f.y > H + 4) { f.y = -4; f.x = R() * W; }
+      speck(f.x + Math.sin(t * 0.7 + f.ph) * f.w, f.y, f.s, '235,240,250', 0.36 * L * (0.6 + 0.4 * Math.sin(t + f.ph)));
+    }
+    for (const w of sky.gusts) {  // vento: scie lunghe che attraversano
+      w.x += w.v * dt; if (w.x - w.l > W) { w.x = -R() * W * 0.5; w.y = R() * H; }
+      const y = w.y + Math.sin(w.x * 0.006 + w.ph) * 14, gr = s.createLinearGradient(w.x, y, w.x - w.l, y);
+      gr.addColorStop(0, `rgba(200,215,235,${0.16 * L})`); gr.addColorStop(1, 'rgba(200,215,235,0)');
+      s.strokeStyle = gr; s.lineWidth = 1; s.beginPath(); s.moveTo(w.x, y); s.quadraticCurveTo(w.x - w.l / 2, y + 5, w.x - w.l, w.y + Math.sin((w.x - w.l) * 0.006 + w.ph) * 14); s.stroke();
+    }
+  }
+  if (params.has('sky')) skySet('', '');
+
   let prev = performance.now();
   function frame(now) {
     const dt = Math.min((now - prev) / 1000, 0.05), t = now / 1000; prev = now;
@@ -918,7 +1005,7 @@
       g.beginPath(); g.ellipse(ring.x ?? cx, ring.y ?? cy, ring.r, ring.r * (ring.flat ?? 0.62), 0, 0, TAU); g.stroke();
     }
 
-    if (!calm && !star && state === 'idle' && now > nextStar) { shoot(); nextStar = now + 14000 + R() * 22000; }
+    if (!calm && !star && state === 'idle' && now > nextStar && (!sky.wx || (sky.tod === 'notte' && skyClear()))) { shoot(); nextStar = now + 14000 + R() * 22000; }
     if (star) {  // stella cadente
       star.t += dt; star.x += star.vx * dt; star.y += star.vy * dt;
       const a = Math.sin(Math.PI * Math.min(1, star.t / star.life)) * 0.75, ex = star.x - star.vx * 0.13, ey = star.y - star.vy * 0.13;
@@ -950,6 +1037,7 @@
       g.fillStyle = `rgba(${rgb},${p.a * (0.55 + 0.45 * Math.sin(t * 1.3 + p.ph))})`;
       g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill();
     }
+    drawSky(now, dt, t);
     requestAnimationFrame(frame);
   }
   gest('hello');  // saluto: all'apertura i puntini si raccolgono in una J
@@ -1182,9 +1270,10 @@
       el.firstChild.style.display = icon ? '' : 'none';
       el.lastChild.textContent = d.temp == null ? '' : d.temp.toFixed(1).replace('.', ',') + '°';
       el.classList.toggle('on', d.temp != null || !!icon);
+      skySet(SKYMAP[d.condition] || '', d.tod || (d.night ? 'notte' : 'giorno'));
     } catch {}
   }
-  if (KIOSK) { wxNow(); setInterval(wxNow, 600000); }
+  wxNow(); setInterval(wxNow, 300000);  // anche fuori dal kiosk: lo sfondo segue il tempo
 
   // ---------- Musica in casa ----------
   // Evento «media» (e /v1/media/now all'apertura): cosa suona, dove e a che punto. Solo da guardare.
