@@ -263,6 +263,15 @@ class More:
 
     async def room_say(self, room: str, text: str) -> str:
         rooms, want = self._satellites(), room.strip().lower()
+        text = text.strip()[:400]
+        if want in ("", "casa", "ovunque", "tutti", "dappertutto"):  # dove c'è qualcuno adesso: lo decide Home Assistant
+            await self.ha.call_service("script", "jarvis_annuncio", {"messaggio": text})
+            self.log("detto", f"dove c'è qualcuno: {text[:200]}")
+            return "detto dove c'è qualcuno adesso (se in casa non c'è nessuno, è andato sul telefono)"
+        if "bagno" in want and "piccol" not in want and not any(want in r.lower() for r in rooms if r):  # il bagno grande ha il display Google
+            await self.ha.call_service("script", "annuncio_bagno", {"messaggio": text})
+            self.log("detto", f"in bagno: {text[:200]}")
+            return "detto dal display del bagno grande"
         name = next((r for r in rooms if r and r.lower() == want), None) or next((r for r in rooms if r and want and (want in r.lower() or r.lower() in want)), None)
         if not name:
             return "in quella stanza non c'è un altoparlante di Jarvis. Ci sono in: " + (", ".join(r for r in rooms if r) or "nessuna stanza")

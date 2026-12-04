@@ -166,6 +166,14 @@ PAPERCLIP_TOOLS = [
 
 VISITOR_TOOLS = [
     _tool(
+        "visitors_show",
+        "Chi è passato mentre non c'era: mette sugli schermi, insieme, le foto di chi ha suonato nelle ultime ore e ti dà il "
+        "riassunto di chi ha suonato e di cosa hanno visto le telecamere fuori. Per 'chi è venuto oggi?', 'è passato "
+        "qualcuno?', 'fammi vedere chi ha suonato'. Poi riassumi in breve e di' che le foto sono sullo schermo (se ce ne sono).",
+        {"hours": {"type": "number", "description": "Quante ore indietro (predefinito 24)."}},
+        [],
+    ),
+    _tool(
         "camera_live",
         "Apre sullo schermo il VIDEO IN DIRETTA di una telecamera, con l'audio: 'fammi vedere il portone dal vivo', 'apri "
         "il video del campanello', 'rispondi al campanello', 'voglio parlare con chi è alla porta'. Al portone e all'ingresso "
@@ -373,9 +381,11 @@ EXTRA_TOOLS = [
     _tool("intent_done", "Chiude una cosa da fare (fatta, o non serve più): usalo quando risponde alla tua domanda 'fatto?'.", {"intent_id": {"type": "integer"}}, ["intent_id"]),
     _tool(
         "room_say",
-        "Dice una frase solo sull'altoparlante di Jarvis di una stanza ('di' in studio che è pronto'). La frase è il messaggio per chi è lì, non una risposta a chi parla.",
-        {"room": {"type": "string"}, "text": {"type": "string"}},
-        ["room", "text"],
+        "Fa sentire una frase in una stanza ('di' in bagno che la cena è pronta'): dagli speaker di Jarvis dove ci sono, dal display del bagno "
+        "grande. Senza stanza ('avvisa che è pronto', 'dillo a chi è in casa') la frase esce dove c'è qualcuno adesso. La frase è il messaggio "
+        "per chi è lì, non una risposta a chi parla.",
+        {"room": {"type": "string", "description": "La stanza; vuoto = dove c'è qualcuno adesso."}, "text": {"type": "string"}},
+        ["text"],
     ),
     _tool("diary", "Il diario di Jarvis: cosa ha fatto da solo o su richiesta (comandi alla casa, porte, avvisi, frasi dette).", {"hours": {"type": "number", "description": "Quante ore indietro (predefinito 24)."}}, []),
     _tool("grill_status", "Stato della griglia: temperatura, sonde, pellet.", {}, []),
@@ -522,7 +532,7 @@ class ToolBox:
     async def _intent_done(self, intent_id: int) -> str:
         return self.extras.intent_done(intent_id)
 
-    async def _room_say(self, room: str, text: str) -> str:
+    async def _room_say(self, text: str, room: str = "") -> str:
         return await self.extras.room_say(room, text)
 
     async def _diary(self, hours: float = 24) -> str:
@@ -572,6 +582,12 @@ class ToolBox:
         if not route:
             return "non trovo questo posto o il tragitto: chiedi un indirizzo più preciso"
         return f"da casa a {destination}: {route['minutes']} minuti, {route['km']} km, via {route['via'] or 'strada principale'} (traffico di adesso)"
+
+    async def _visitors_show(self, hours: float = 24) -> str:
+        hours = max(1, min(float(hours or 24), 24 * 7))
+        shown = self.visitors.show(hours)
+        text = self.house.outside(int(hours)) if self.house else self.visitors.since(time.time() - hours * 3600)
+        return f"{text}\n({shown} foto di chi ha suonato sono ora sugli schermi)" if shown else f"{text}\n(nessuna foto da mostrare)"
 
     async def _camera_live(self, camera: str = "") -> str:
         return await self.live.open(camera)

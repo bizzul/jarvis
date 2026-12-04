@@ -146,6 +146,25 @@
   @keyframes live-out { from { opacity: 1; transform: none; filter: none; } to { opacity: 0; transform: scale(.06); filter: blur(24px) brightness(2.4) saturate(1.6); } }
   @keyframes live-dot { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { #live figure, #live.bye figure { animation: looks-fade .4s ease both; } #live.bye figure { animation-direction: reverse; } #live figcaption i { animation: none; } }
+  /* schermo a riposo: due o tre cose che contano adesso, sotto l'ora */
+  #glance { display: grid; gap: 4px; margin-top: 10px; font-size: .5em; font-weight: 400; letter-spacing: .03em; opacity: 0; transition: opacity .8s ease; }
+  #glance.on { opacity: .82; }
+  #glance div { display: flex; align-items: center; gap: .5em; }
+  #glance svg { flex: none; width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  /* gli ultimi scambi, da rileggere: si apre dalla linguetta sopra le frasi */
+  #histBtn { position: fixed; right: 16px; top: max(14px, env(safe-area-inset-top)); z-index: 3; height: 26px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: rgba(10,12,18,.5); color: var(--dim); font: inherit; font-size: 12px; letter-spacing: .08em; cursor: pointer; }
+  .kiosk #histBtn, .car #histBtn { display: none; }
+  #hist { position: fixed; inset: 0; z-index: 9; display: none; grid-template-rows: auto 1fr; background: rgba(6,8,12,.94); animation: looks-fade .3s ease both; }
+  #hist.on { display: grid; }
+  #hist header { display: flex; align-items: center; justify-content: space-between; padding: max(14px, env(safe-area-inset-top)) 18px 10px; font-size: 13px; letter-spacing: .22em; text-transform: uppercase; }
+  #hist header button { height: 38px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: 14px; letter-spacing: 0; text-transform: none; cursor: pointer; }
+  #hist ol { list-style: none; margin: 0; padding: 6px 18px max(24px, env(safe-area-inset-bottom)); overflow-y: auto; -webkit-overflow-scrolling: touch; display: grid; gap: 10px; align-content: start; width: min(720px, 100%); justify-self: center; box-sizing: border-box; }
+  #hist li { max-width: 86%; padding: 10px 14px; border-radius: 16px; font-size: 16px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #hist li.q { justify-self: end; background: rgba(120,160,255,.16); border-bottom-right-radius: 5px; }
+  #hist li.a { justify-self: start; background: rgba(255,255,255,.06); border-bottom-left-radius: 5px; }
+  #hist li.t { justify-self: center; max-width: none; padding: 6px 0 0; background: none; color: var(--dim); font-size: 12px; letter-spacing: .06em; }
+  #hist li.none { justify-self: center; background: none; color: var(--dim); }
+  #looks.many figure { flex-basis: calc(33.3% - 1.6vmin); max-width: min(30vw, 44vh); }
   #guest { z-index: 8; }  /* sopra il video in diretta: chi ha suonato resta di lato */
   #guest b { display: block; font-size: 1.25em; font-weight: 600; }
   #guest b:empty { display: none; }
@@ -254,8 +273,10 @@
 <canvas id="sky" aria-hidden="true"></canvas>
 <div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
 <div id="timers"></div>
-<div id="clock" aria-label="Ora e data"><span></span><small></small><div id="wx" aria-label="Meteo fuori"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><b style="font-weight:inherit"></b></div><div id="signs"></div></div>
+<div id="clock" aria-label="Ora e data"><span></span><small></small><div id="wx" aria-label="Meteo fuori"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><b style="font-weight:inherit"></b></div><div id="signs"></div><div id="glance" aria-label="Adesso"></div></div>
 <div id="player" aria-live="off"><div class="art"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><em>♪</em><em>♫</em><em>♪</em></div><div class="txt"><b></b><span></span></div><div class="prog"><i></i></div></div>
+<button type="button" id="histBtn" aria-label="Rileggi la conversazione">conversazione</button>
+<div id="hist" role="dialog" aria-label="Conversazione"><header><span>Conversazione</span><button type="button" id="histClose">Chiudi</button></header><ol></ol></div>
 <div class="captions" aria-live="polite"><p id="heard" class="soft"></p><p id="said" class="soft"></p></div>
 <form class="bar" id="bar">
   <button class="ic" type="button" id="mic" title="Parla (spazio)" aria-label="Parla">
@@ -1511,7 +1532,7 @@
   async function looks(d) {  // più telecamere guardate insieme: le foto una accanto all'altra
     if (!d.items?.length || looksBox?.id === d.id) return;
     const urls = [], el = document.createElement('div');
-    el.id = 'looks'; el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Foto dalle telecamere: ' + d.items.map((i) => i.name).join(', '));
+    el.id = 'looks'; el.classList.toggle('many', d.items.length > 4); el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Foto dalle telecamere: ' + d.items.map((i) => i.name).join(', '));
     await Promise.all(d.items.map(async (it, n) => {
       try {
         const r = await fetch(it.image, { headers: auth() }); if (!r.ok) return;
@@ -1532,6 +1553,44 @@
       fig.style.setProperty('--dy', (innerHeight / 2 - r.top - r.height / 2).toFixed(0) + 'px');
     });
   }
+  // ---------- Schermo a riposo e storico ----------
+  const GLANCE_ICONS = {
+    calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+    washer: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6.5h.01M11 6.5h.01"/>',
+    dish: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
+    car: '<path d="M5 16l1.5-5a2 2 0 0 1 2-1.5h7a2 2 0 0 1 2 1.5L19 16M4 16h16v3H4zM7.5 19v1.5M16.5 19v1.5"/>',
+  };
+  async function glance() {
+    const box = $('glance');
+    if (!box || !KIOSK || DEMO) return;
+    try {
+      const r = await fetch('/v1/glance', { headers: auth() }); if (!r.ok) return;
+      const items = (await r.json()).items || [];
+      box.replaceChildren(...items.map((it) => { const d = document.createElement('div'); d.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (GLANCE_ICONS[it.icon] || '') + '</svg>'; d.append(it.text); return d; }));
+    } catch {}
+  }
+  if (KIOSK) { glance(); setInterval(glance, 60000); setInterval(() => $('glance')?.classList.toggle('on', state === 'idle' && !liveBox && !looksBox), 2000); }
+  async function histOpen() {
+    const box = $('hist'), list = box.querySelector('ol');
+    box.classList.add('on'); list.replaceChildren(Object.assign(document.createElement('li'), { className: 'none', textContent: 'Carico…' }));
+    try {
+      const r = await fetch('/v1/history', { headers: auth() }); if (!r.ok) throw new Error(r.status);
+      const items = (await r.json()).items || [], rows = [];
+      let day = '';
+      for (const it of items) {
+        const when = new Date(it.at * 1000), d = when.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+        const stamp = (d !== day ? d + ' · ' : '') + when.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) + (it.how === 'voce' ? ' · a voce' : it.how === 'telefono' ? ' · dal telefono' : '');
+        day = d;
+        rows.push(Object.assign(document.createElement('li'), { className: 't', textContent: stamp }), Object.assign(document.createElement('li'), { className: 'q', textContent: it.q }), Object.assign(document.createElement('li'), { className: 'a', textContent: it.a }));
+      }
+      if (!rows.length) rows.push(Object.assign(document.createElement('li'), { className: 'none', textContent: 'Ancora nessuno scambio da rileggere.' }));
+      list.replaceChildren(...rows); list.scrollTop = list.scrollHeight;
+    } catch { list.replaceChildren(Object.assign(document.createElement('li'), { className: 'none', textContent: 'Non riesco a caricare lo storico.' })); }
+  }
+  $('histBtn').onclick = histOpen;
+  $('histClose').onclick = () => $('hist').classList.remove('on');
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') $('hist').classList.remove('on'); });
+
   // ---------- Video in diretta (e voce al campanello) ----------
   let liveBox = null;
   function closeLive(tell) {

@@ -15,6 +15,12 @@ import aiohttp
 
 log = logging.getLogger("jarvis.live")
 
+# Le risposte pronte quando suonano e lui non è in casa. Nessuna dice che la casa è vuota.
+QUICK = {
+    "PACCO": ("Lasci il pacco", "Buongiorno, può lasciare il pacco qui davanti. Grazie mille."),
+    "ARRIVO": ("Arrivo tra poco", "Arrivo tra poco, un momento per favore."),
+    "DOPO": ("Ripassi più tardi", "In questo momento non posso venire alla porta. Può ripassare più tardi? Grazie."),
+}
 LIVE_SECONDS = 180  # dopo tanto il video si chiude da solo
 CLIP_SECONDS = 300
 CLIP_BYTES = 3_000_000
@@ -25,6 +31,8 @@ class Live:
         self.s, self.ha, self.bus, self.voice, self.video = settings, ha, bus, voice, video
         self.sessions: dict[str, asyncio.Task] = {}
         self.clips: dict[str, tuple[bytes, str, float]] = {}
+        self.notify = None  # notifica sul telefono (la collega il server)
+        ha.event_listeners.append(self._on_event)
         self.last = ""  # l'ultima telecamera aperta in diretta: lì va la frase quando non si dice dove
 
     def camera(self, name: str) -> tuple[str, str]:
@@ -150,6 +158,27 @@ class Live:
         cam, until = getattr(self, "relay", ("", 0))
         self.relay = ("", 0)
         return cam if time.time() < until else ""
+
+    # ---------- Risposte pronte dal telefono ----------
+
+    def quick_actions(self, name: str) -> list[dict]:
+        """I bottoni della notifica «hanno suonato»: un tocco e Jarvis lo dice dal campanello."""
+        cam, _entity = self.camera(name)
+        if not self.speaker(cam):
+            return []
+        return [{"action": f"JARVIS_DOOR_{key}_{cam.replace(' ', '-')}", "title": title} for key, (title, _phrase) in QUICK.items()]
+
+    async def _on_event(self, event_type: str, data: dict) -> None:
+        action = str(data.get("action") or "")
+        if event_type != "mobile_app_notification_action" or not action.startswith("JARVIS_DOOR_"):
+            return
+        key, _, cam = action[len("JARVIS_DOOR_"):].partition("_")
+        if key not in QUICK:
+            return
+        out = await self.say(QUICK[key][1], cam.replace("-", " "))
+        log.info("risposta pronta al campanello (%s): %s", key, out)
+        if self.notify:
+            await self.notify("Jarvis", f"Ho detto fuori: «{QUICK[key][1]}»" if out.startswith("detto") else "Non sono riuscito a farlo sentire fuori.")
 
     # ---------- Voce ----------
 

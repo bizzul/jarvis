@@ -252,6 +252,17 @@ class Visitors:
         lines = [f"visita {vid} | {datetime.fromtimestamp(ts):%d/%m %H:%M} | {door} | {name or 'non riconosciuto'}{f' ({seen})' if seen and not name else ''}" for vid, ts, door, name, seen in rows]
         return "\n".join(lines) + "\nPersone che riconosco: " + (", ".join(known) or "nessuna")
 
+    def show(self, hours: float = 24) -> int:
+        """Mette sugli schermi, insieme, le foto di chi ha suonato nelle ultime ore. Dice quante sono."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT v.id, v.ts, v.door, p.name FROM visits v LEFT JOIN people p ON p.id = v.person WHERE v.ts >= ? ORDER BY v.id DESC LIMIT 6", (time.time() - hours * 3600,)
+            ).fetchall()
+        items = [{"image": f"/v1/visitors/{vid}.jpg", "name": f"{name or 'Sconosciuto'} · {door} · {datetime.fromtimestamp(ts):%H:%M}"} for vid, ts, door, name in reversed(rows) if self.picture(vid)]
+        if items:
+            self.publish({"type": "looks", "id": int(time.time() * 1000), "at": int(time.time()), "seconds": 45, "items": items})
+        return len(items)
+
     def since(self, ts: float) -> str:
         """Chi ha suonato da un certo momento, in una riga."""
         with self._lock:

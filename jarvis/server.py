@@ -7,6 +7,7 @@ import json
 import re
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -23,6 +24,7 @@ from .guests import GuestKeys
 from .ha import HomeAssistant
 from .house import House
 from .live import Live
+from .glance import Glance
 from .hush import Hush
 from .media import Video
 from .memory import Memory
@@ -76,7 +78,12 @@ async def lifespan(_: FastAPI):
     async def visitor_speak(text: str, expects_reply: bool) -> None:  # lo squillo si annuncia anche di notte
         if not any(s["state"] == "home" for e, s in ha.states.items() if e.startswith("person.")):
             log.info("squillo non annunciato: nessuno in casa")
-            await routines._notify("Jarvis: hanno suonato", text.replace(" Vuoi che apra?", ""))  # fuori casa: sul telefono
+            # fuori casa: sul telefono, con la foto della porta e le risposte pronte da far dire al campanello
+            rang = max(tools.visitors._rang.items(), key=lambda kv: kv[1], default=("", 0))[0]
+            door = next((d for d in settings.doorbells if d["name"] == rang), None)
+            cam = next((n for n, e in settings.cameras.items() if door and e == door.get("camera")), "")
+            await routines._notify("Jarvis: hanno suonato", text.replace(" Vuoi che apra?", ""), actions=live.quick_actions(cam) if cam else None,
+                                   tag="jarvis-ring", image=f"/api/camera_proxy/{door['camera']}" if door and door.get("camera") else "")
             return
         # Da dove dirlo lo decide Home Assistant (script.jarvis_dove_sono): dove c'è qualcuno adesso.
         try:
@@ -101,6 +108,8 @@ async def lifespan(_: FastAPI):
     extras = tools.extras = house.extras = Extras(house)
     live = tools.live = Live(settings, ha, brain.bus, voice, tools.video)
     tools.visitors.live = live
+    live.notify = routines._notify
+    glance = Glance(settings, ha, bg)
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
@@ -127,7 +136,7 @@ async def lifespan(_: FastAPI):
     house.start()
     extras.start()
     ui_bridge.start()
-    state.update(live=live, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -236,7 +245,9 @@ async def ask(body: AskIn) -> dict:
     if not text:
         raise HTTPException(400, "manca il testo")
     state["brain"].typed = True
+    state["asked"] = text
     out = "".join([d async for d in state["brain"].converse(f"(detto dall'orologio o dal telefono, fuori dagli schermi di casa: rispondi in una o due frasi) {text}", "")])
+    _chat_add(text, strip_tags(out), "telefono")
     return {"reply": strip_tags(out).strip()}
 
 
@@ -513,6 +524,7 @@ async def converse(body: ConverseIn) -> StreamingResponse:
             yield _sse("done", {"continue_conversation": _keep_listening(body.text, full)})
         finally:
             bus.publish({"type": "done", "text": strip_tags(full), "client": body.client})
+            _chat_add(body.text, strip_tags(full), "pagina" if body.client else "voce")
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -830,6 +842,38 @@ async def automation_set(automation_id: str, body: AutomationIn) -> dict:
     if not await state["extras"].automation_set(automation_id, body.on):
         raise HTTPException(404, "automazione non trovata")
     return {"ok": True}
+
+
+@app.get("/v1/glance", dependencies=[Depends(auth)])
+async def glance_now() -> dict:
+    """Schermo a riposo: le due o tre cose che contano adesso."""
+    return {"items": await state["glance"].items()}
+
+
+def _chat_log() -> list[dict]:
+    if "chat" not in state:
+        try:
+            state["chat"] = json.loads(state["memory"].get("chat_log") or "[]")
+        except ValueError:
+            state["chat"] = []
+    return state["chat"]
+
+
+def _chat_add(asked: str, said: str, how: str) -> None:
+    """Tiene gli ultimi scambi, per rileggerli da qualsiasi schermo."""
+    asked, said = asked.strip(), said.strip()
+    if not asked or not said:
+        return
+    log_ = _chat_log()
+    log_.append({"at": int(time.time()), "q": asked[:600], "a": said[:3000], "how": how})
+    del log_[:-60]
+    state["memory"].set("chat_log", json.dumps(log_, ensure_ascii=False))
+
+
+@app.get("/v1/history", dependencies=[Depends(auth)])
+async def history() -> dict:
+    """Gli ultimi scambi con Jarvis, i più vecchi per primi."""
+    return {"items": _chat_log()[-40:]}
 
 
 class PrefsIn(BaseModel):
