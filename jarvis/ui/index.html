@@ -1284,6 +1284,7 @@
   };
   let typed = false;  // la richiesta in partenza è stata scritta nella barra, non detta
   async function send(text, whisper, shown) {  // whisper: true/false se il microfono l'ha misurato
+    const written = typed; typed = false;
     text = text.trim();
     if (!text && photo) text = 'Guarda questa foto.';
     if (!text) return;
@@ -1292,7 +1293,6 @@
     const my = turn, ctl = asking = new AbortController();
     mine = true;
     setText($('heard'), shown || text);
-    const written = typed; typed = false;
     setState('thinking'); resetSpeech(!written);  // a una richiesta scritta risponde solo per iscritto
     if (DEMO) return demoReply();
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
