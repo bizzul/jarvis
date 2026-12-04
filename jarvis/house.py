@@ -21,6 +21,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS outside (id INTEGER PRIMARY KEY, ts REAL NOT NULL, camera TEXT NOT NULL, kind TEXT NOT NULL, seen TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, at REAL NOT NULL, say TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0);
 """
+WATCH = ("Fotogramma di una telecamera esterna di casa, scattato perché è passato qualcosa. Conta le persone, i veicoli e gli animali che si vedono "
+         "davvero, di' se c'è un pacco lasciato a terra, e descrivi in una frase breve in italiano cosa sta succedendo. Solo ciò che si vede.")
+WATCH_SCHEMA = {"type": "object", "properties": {"persone": {"type": "integer"}, "veicoli": {"type": "integer"}, "animali": {"type": "integer"}, "pacco": {"type": "boolean"}, "descrizione": {"type": "string"}},
+                "required": ["persone", "veicoli", "animali", "pacco", "descrizione"]}
 LOOK = (
     "È un fotogramma di una telecamera esterna di una casa in Svizzera, scattato perché è passata una persona o un "
     "veicolo. Rispondi con una sola riga che inizia con una di queste parole in maiuscolo, poi due punti e al massimo "
@@ -113,16 +117,29 @@ class House:
     # ---------- Fuori casa: postino e registro ----------
 
     async def _passed(self, cam: dict, kind: str) -> None:
-        now, seen = self.brain.now(), ""
-        watch = self.s.postman_watch and 7 <= now.hour < 19 and time.time() - self._looked > 150
+        now, seen, photo, local = self.brain.now(), "", None, None
+        at = self.__dict__.setdefault("_local_at", {})
+        if self.s.vision_url and time.time() - at.get(cam["name"], 0) > 20:  # prima guarda il modello di casa: gratis, e la foto non esce
+            at[cam["name"]] = time.time()
+            try:
+                photo = await self.ha.fetch(f"/api/camera_proxy/{cam['camera']}")
+                photo = await asyncio.to_thread(self.tools.visitors.faces.small, photo, 960)
+                local = json.loads(await self.brain.describe_local(photo, WATCH, WATCH_SCHEMA))
+            except Exception as err:  # noqa: BLE001
+                log.warning("modello di casa: foto da %s non guardata: %s", cam["name"], err)
+        busy = local is None or bool(local.get("persone") or local.get("veicoli"))  # se in casa non vede nessuno, inutile chiedere del postino
+        watch = busy and self.s.postman_watch and 7 <= now.hour < 19 and time.time() - self._looked > 150
         if watch and not self.memory.get(f"told:{now:%Y-%m-%d}:postino"):
             self._looked = time.time()
             try:
-                photo = await self.ha.fetch(f"/api/camera_proxy/{cam['camera']}")
-                photo = await asyncio.to_thread(self.tools.visitors.faces.small, photo)  # ridotta: basta per una divisa, costa molto meno
+                if photo is None:
+                    photo = await self.ha.fetch(f"/api/camera_proxy/{cam['camera']}")
+                    photo = await asyncio.to_thread(self.tools.visitors.faces.small, photo)  # ridotta: basta per una divisa, costa molto meno
                 seen = (await asyncio.wait_for(self.brain.describe_image(photo, LOOK), 15)).strip().splitlines()[0][:160]
             except Exception as err:  # noqa: BLE001
                 log.warning("foto da %s non guardata: %s", cam["name"], err)
+        if local and str(local.get("descrizione") or "").strip() and (not seen or seen.upper().startswith("ALTRO")):
+            seen = ("PACCO: " if local.get("pacco") else "ALTRO: ") + str(local["descrizione"]).strip()[:150]  # la descrizione di casa, più ricca
         with self._lock:
             self._db.execute("INSERT INTO outside(ts, camera, kind, seen) VALUES (?,?,?,?)", (time.time(), cam["name"], kind, seen))
             self._db.execute("DELETE FROM outside WHERE ts < ?", (time.time() - 14 * 86400,))
@@ -184,6 +201,12 @@ class House:
             try:
                 photo = await self.ha.fetch(f"/api/camera_proxy/{entity_id}")
                 photo = await asyncio.to_thread(self.tools.visitors.faces.small, photo)
+                if name in self.s.indoor_cameras:  # dentro casa: solo il modello di casa, mai fuori
+                    try:
+                        return f"{name}: " + await self.brain.describe_local(photo, ask.replace("@@", name))
+                    except Exception as err:  # noqa: BLE001
+                        log.warning("modello di casa: %s non guardata: %s", name, err)
+                        return f"{name}: è una telecamera interna e la guardo solo col modello che gira in casa, che adesso non risponde"
                 return f"{name}: " + (await asyncio.wait_for(self.brain.describe_image(photo, ask.replace("@@", name)), 20)).strip()
             except Exception as err:  # noqa: BLE001
                 log.warning("telecamera %s non guardata: %s", name, err)

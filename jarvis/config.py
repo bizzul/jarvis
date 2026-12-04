@@ -242,6 +242,11 @@ class Settings(BaseSettings):
     weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
     # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
     postman_watch: bool = True
+    # Modello di visione in casa (Ollama sul Mac mini): guarda i fotogrammi senza farli uscire. Vuoto = spento.
+    # Le telecamere interne passano SOLO di qui, mai da Claude; per le esterne fa da primo filtro e riduce la spesa.
+    vision_url: str = "http://192.168.2.243:11434"
+    vision_model: str = "gemma4"
+    indoor_cameras: list[str] = ["sala"]  # nomi in `cameras` che stanno dentro casa
     outdoor_cameras: list[dict] = [
         {"name": "G6 Turret", "event": "event.g6_turret_smart_detection", "camera": "camera.g6_turret_high_resolution_channel"},
         {"name": "G6 Pro Bullet", "event": "event.g6_pro_bullet_smart_detection", "camera": "camera.g6_pro_bullet_high_resolution_channel"},

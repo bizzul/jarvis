@@ -320,6 +320,21 @@ class Brain:
             log.warning("descrizione vuota: stop=%s, blocchi=%s", msg.stop_reason, [b.type for b in msg.content])
         return text
 
+    async def describe_local(self, jpeg: bytes, prompt: str, schema: dict | None = None, wait: float = 40) -> str:
+        """Come describe_image, ma col modello che gira in casa: la foto non esce dalla rete di casa."""
+        import base64
+
+        from . import net
+
+        if not self.s.vision_url:
+            raise RuntimeError("modello di visione in casa non configurato")
+        body = {"model": self.s.vision_model, "stream": False, "think": False, "options": {"temperature": 0},
+                "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(jpeg).decode()]}], **({"format": schema} if schema else {})}
+        async with net.session(wait) as http, http.post(self.s.vision_url.rstrip("/") + "/api/chat", json=body) as resp:
+            if resp.status >= 400:
+                raise RuntimeError(f"modello di casa: {resp.status} {(await resp.text())[:120]}")
+            return str(((await resp.json()).get("message") or {}).get("content") or "").strip()
+
     async def ask_json(self, prompt: str, schema: dict) -> dict:
         async with self.client.beta.messages.stream(
             model=self.s.bg_model,
