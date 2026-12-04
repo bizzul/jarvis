@@ -352,7 +352,7 @@ class Brain:
 
         if not self.s.vision_url:
             raise RuntimeError("modello di visione in casa non configurato")
-        body = {"model": self.s.vision_model, "stream": False, "think": False, "options": {"temperature": 0},
+        body = {"model": self.s.vision_model, "stream": False, "think": False, "options": {"temperature": 0, "num_predict": 400},  # un tetto: una risposta che non si chiude non resta appesa
                 "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(jpeg).decode()]}], **({"format": schema} if schema else {})}
         async with net.session(wait) as http, http.post(self.s.vision_url.rstrip("/") + "/api/chat", json=body) as resp:
             if resp.status >= 400:
