@@ -106,11 +106,30 @@ class Live:
         cam, entity = self.camera(name or "portone")
         if not entity:
             return "telecamera non trovata; ci sono: " + ", ".join(self.s.cameras)
-        self.last = cam
-        to = {"for": self.video.origin, "room": self.video.room} if self.video else {}
-        self.bus.publish({"type": "live", "id": int(time.time() * 1000), "camera": cam, "name": cam.capitalize(), "talk": bool(self.speaker(cam)), "seconds": LIVE_SECONDS, **to})
+        self.show(cam)
         return (f"video in diretta di «{cam}» aperto sullo schermo" + (": lì può tenere premuto il microfono per parlare con chi è alla porta, oppure dirti cosa riferire (door_say)" if self.speaker(cam) else " (questa telecamera non ha un altoparlante: solo video)")
                 + ". Non descrivere cosa si vede: non l'hai guardato.")
+
+    def show(self, name: str, label: str = "", seconds: int = LIVE_SECONDS) -> bool:
+        """Apre il video su tutti gli schermi di Jarvis insieme; chi si collega dopo lo ritrova aperto."""
+        cam, entity = self.camera(name)
+        if not entity:
+            return False
+        self.last = cam
+        self.current = {"type": "live", "id": int(time.time() * 1000), "camera": cam, "name": label or cam.capitalize(), "talk": bool(self.speaker(cam)), "until": int(time.time()) + seconds}
+        self.bus.publish(self.current)
+        return True
+
+    def now(self) -> dict | None:
+        cur = getattr(self, "current", None)
+        return cur if cur and cur["until"] > time.time() + 3 else None
+
+    def hide(self, live_id: int) -> None:
+        """Chiuso su uno schermo: si chiude su tutti."""
+        cur = getattr(self, "current", None)
+        if cur and cur["id"] == live_id:
+            self.current = None
+            self.bus.publish({"type": "live", "id": live_id, "close": True})
 
     # ---------- Voce ----------
 

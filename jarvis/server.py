@@ -318,6 +318,25 @@ async def live_offer(camera: str, body: OfferIn) -> dict:
         raise _live_fail(err) from err
 
 
+class HideIn(BaseModel):
+    id: int
+
+
+@app.post("/v1/live/hide", dependencies=[Depends(auth)])
+async def live_hide(body: HideIn) -> dict:
+    """Il video chiuso su uno schermo si chiude su tutti."""
+    state["live"].hide(body.id)
+    return {"ok": True}
+
+
+@app.post("/v1/live/{camera}/show", dependencies=[Depends(auth)])
+async def live_show(camera: str) -> dict:
+    """Apre il video di una telecamera su tutti gli schermi (il tocco sulla foto di chi ha suonato)."""
+    if not state["live"].show(camera):
+        raise HTTPException(404, "telecamera non trovata")
+    return {"ok": True}
+
+
 @app.delete("/v1/live/{sid}", dependencies=[Depends(auth)])
 async def live_close(sid: str) -> dict:
     state["live"].close(sid)
@@ -491,6 +510,8 @@ async def events(kiosk: bool = False, room: str = "") -> StreamingResponse:
             yield ": connesso\n\n"
             # timer in corso, meteo e sottovoce, per chi si collega adesso
             yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build()})
+            if cur := state["live"].now():  # un video in diretta già aperto altrove: lo ritrova anche chi arriva adesso
+                yield _sse("live", cur)
             while True:
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=20)

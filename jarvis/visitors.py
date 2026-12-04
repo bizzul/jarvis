@@ -89,8 +89,7 @@ class Visitors:
         cam = next((n for n, e in self.s.cameras.items() if e == door.get("camera")), "")
         if cam and self.s.ring_live:  # subito il video di quella porta su tutti gli schermi; la foto con il nome arriva dopo
             if live := getattr(self, "live", None):
-                live.last = cam  # «digli che scendo» va a quella porta
-            self.publish({"type": "live", "id": int(time.time() * 1000), "camera": cam, "name": door["name"], "talk": cam in self.s.door_speakers, "seconds": 90, "all": True, "for": "", "room": ""})
+                live.show(cam, door["name"], 90)  # e «digli che scendo» va a quella porta
         asyncio.create_task(self._guard(self.ring(door)))
 
     async def _guard(self, coro: Awaitable) -> None:
