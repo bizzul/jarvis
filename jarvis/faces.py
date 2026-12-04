@@ -68,6 +68,13 @@ class Faces:
             img = cv2.resize(img, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
         return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 86])[1].tobytes()
 
+    def small(self, jpeg: bytes, side: int = 1280) -> bytes:
+        """La stessa foto, rimpicciolita: per mandarla a descrivere senza sprecare."""
+        with self._lock:
+            self._load()
+            img = self._cv.imdecode(np.frombuffer(jpeg, np.uint8), self._cv.IMREAD_COLOR)
+            return jpeg if img is None else self._jpeg(img, side)
+
     def square(self, jpeg: bytes) -> bytes:
         """La foto intera ritagliata a quadrato al centro: per quando non si vede nessun viso."""
         with self._lock:

@@ -94,7 +94,8 @@ class House:
         if watch and not self.memory.get(f"told:{now:%Y-%m-%d}:postino"):
             self._looked = time.time()
             try:
-                photo = await self.ha.fetch(f"/api/camera_proxy/{cam['camera']}?width=1280")  # ridotta: basta per una divisa, costa un quarto
+                photo = await self.ha.fetch(f"/api/camera_proxy/{cam['camera']}")
+                photo = await asyncio.to_thread(self.tools.visitors.faces.small, photo)  # ridotta: basta per una divisa, costa molto meno
                 seen = (await asyncio.wait_for(self.brain.describe_image(photo, LOOK), 15)).strip().splitlines()[0][:160]
             except Exception as err:  # noqa: BLE001
                 log.warning("foto da %s non guardata: %s", cam["name"], err)
