@@ -184,8 +184,8 @@
       const match = query && n.text.toLowerCase().includes(query), dim = (focus && !near.has(n)) || (query && !match && !near.has(n));
       const depth = fade(n.sz), r = radius(n) * n.sk * (2.6 + .25 * Math.sin(t * 1.7 + n.tw)) * (n === sel || match ? 1.5 : 1), col = (KIND[n.kind] || ['', '#888'])[1];
       n.sr = Math.max(7, r * .45);
-      g.globalAlpha = (dim ? .28 : 1) * depth; g.drawImage(sprite(col), n.sx - r, n.sy - r, r * 2, r * 2);
-      if (!dim && (n.kind === 'me' || near.has(n) || match || n.deg >= 6 || n.sk > 1.5)) labels.push(n);
+      g.globalAlpha = (dim ? .4 : 1) * depth; g.drawImage(sprite(col), n.sx - r, n.sy - r, r * 2, r * 2);
+      if (!dim && (n.kind === 'me' || near.has(n) || match || (n.kind !== 'episode' && (n.deg >= 4 || n.sk > 1.1)) || n.sk > 2.2)) labels.push(n);  // le conversazioni sono tante: il nome solo da vicino
     }
     g.globalCompositeOperation = 'source-over'; g.textAlign = 'center'; g.textBaseline = 'top';
     for (const n of labels) {
