@@ -147,7 +147,7 @@ class Settings(BaseSettings):
     cat_meals_entity: str = "sensor.living_room_smoky_meals_today"
     cat_litter_visits_entity: str = "sensor.bizzul_today_s_litter_box_visits"
     cat_litter_seen_entity: str = "sensor.litter_robot_4_last_seen"  # se la lettiera non si collega, le visite non contano
-    cat_meal_hours: int = 14
+    cat_meal_hours: int = 20  # mangia anche di notte: sotto le venti ore è normale
     # Guardia notturna: una persona fuori mentre dormi (o a casa vuota, col buio) accende queste luci e scrive sul telefono.
     night_guard: bool = True
     night_lights: list[str] = ["light.luce_esterna_1", "light.up_floodlight"]

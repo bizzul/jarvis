@@ -290,7 +290,7 @@ class House:
             day = now - timedelta(days=d)
             night, moved = self.memory.get(f"sleep:{day:%Y-%m-%d}"), self.memory.get(f"exercise:{day:%Y-%m-%d}")
             if night or moved:
-                rows.append(f"{day:%a %d/%m}: " + (", ".join(f"{k} {v}" for k, v in json.loads(night).items()) if night else "sonno non registrato") + (f"; esercizio {moved} minuti (fatti/obiettivo)" if moved else ""))
+                rows.append(f"{'lun mar mer gio ven sab dom'.split()[day.weekday()]} {day:%d/%m}: " + (", ".join(f"{k} {v}" for k, v in json.loads(night).items()) if night else "sonno non registrato") + (f"; esercizio {moved} minuti (fatti/obiettivo)" if moved else ""))
         try:
             bed = f"\nOra di andare a letto consigliata da Eight Sleep per stasera: {datetime.fromisoformat(self.r._state(self.s.sleep_bedtime_entity)).astimezone(now.tzinfo):%H:%M}."
         except ValueError:
