@@ -262,6 +262,15 @@ class HomeAssistant:
                 raise RuntimeError(f"HA {resp.status}: {(await resp.text())[:300]}")
             return (await resp.json()).get("service_response") or {}
 
+    async def automation_save(self, auto_id: str, config: dict | None) -> None:
+        """Crea o aggiorna un'automazione di Home Assistant; con config None la cancella."""
+        assert self._session
+        url = f"{self.url}/api/config/automation/config/{auto_id}"
+        call = self._session.delete(url, headers=self._headers) if config is None else self._session.post(url, json=config, headers=self._headers)
+        async with call as resp:
+            if resp.status >= 400:
+                raise RuntimeError(f"HA {resp.status}: {(await resp.text())[:300]}")
+
     async def fetch(self, path: str) -> bytes:
         """Un file da Home Assistant: la foto di una telecamera, un'immagine."""
         assert self._session

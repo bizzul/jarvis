@@ -294,8 +294,15 @@ async def routines_now() -> dict:
     return {
         "home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on(), "maintenance": h.maintenance(),
         "energy": h.energy(), "morning": await h.morning(), "outside": h.outside(), "scheduled": h.scheduled(), "car_home": h._car_home(),
-        "today": h.today(), "guests": r.guests(), "reminders": state["reminders"].listing(),
+        "today": h.today(), "kitchen": await h.kitchen(), "routines": h.routines(), "to_low_tariff": h._to_low(), "guests": r.guests(), "reminders": state["reminders"].listing(),
     }
+
+
+@app.post("/v1/sign/test", dependencies=[Depends(auth)])
+async def sign_test(icon: str = "washer", text: str = "Lavatrice finita", minutes: float = 1) -> dict:
+    """Mostra un segno di prova sugli schermi."""
+    state["house"]._sign(icon, text[:40], min(minutes, 10))
+    return {"ok": True}
 
 
 @app.post("/v1/reminders/test", dependencies=[Depends(auth)])

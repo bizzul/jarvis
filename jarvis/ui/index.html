@@ -137,6 +137,11 @@
   .kiosk #clock { display: block; }
   #wx { display: none; align-items: center; gap: .4em; margin-top: 5px; font-size: .56em; font-weight: 400; letter-spacing: .04em; opacity: .9; }
   #wx.on { display: flex; }
+  /* segni di casa: lavatrice finita, tariffa, auto carica... sotto il meteo, per qualche minuto */
+  #signs { display: grid; gap: 4px; margin-top: 9px; font-size: .46em; font-weight: 400; letter-spacing: .04em; }
+  #signs div { display: flex; align-items: center; gap: .5em; opacity: 0; transform: translateY(-4px); transition: opacity 1.2s ease, transform 1.2s ease; }
+  #signs div.on { opacity: .85; transform: none; }
+  #signs svg { width: 1.35em; height: 1.35em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   #wx svg { width: 1.35em; height: 1.35em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .kiosk .captions { bottom: max(36px, env(safe-area-inset-bottom)); }
   .kiosk canvas { cursor: none; }
@@ -176,7 +181,7 @@
 <canvas id="sky" aria-hidden="true"></canvas>
 <div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
 <div id="timers"></div>
-<div id="clock" aria-label="Ora e data"><span></span><small></small><div id="wx" aria-label="Meteo fuori"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><b style="font-weight:inherit"></b></div></div>
+<div id="clock" aria-label="Ora e data"><span></span><small></small><div id="wx" aria-label="Meteo fuori"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><b style="font-weight:inherit"></b></div><div id="signs"></div></div>
 <div id="player" aria-live="off"><div class="art"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><em>♪</em><em>♫</em><em>♪</em></div><div class="txt"><b></b><span></span></div><div class="prog"><i></i></div></div>
 <div class="captions" aria-live="polite"><p id="heard" class="soft"></p><p id="said" class="soft"></p></div>
 <form class="bar" id="bar">
@@ -722,10 +727,30 @@
   ambient(); setInterval(ambient, 20000);
   // Dal server (evento «ui»): { gesture, text, timer: secondi | { name, seconds, total, paused, done }, timers: [...], sync, weather, hush }.
   let build = 0;  // versione della pagina sul server: se cambia (aggiornamento), la pagina si ricarica da sola
+  const SIGN = {
+    washer: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6.5h.01M11 6.5h.01"/>',
+    dish: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
+    bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>',
+    car: '<path d="M3 16v-4l2-5h14l2 5v4zM6 16v2M18 16v2M7 12.5h.01M17 12.5h.01"/>',
+    mail: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="m3 8 9 6 9-6"/>',
+    door: '<path d="M6 21V4h12v17M4 21h16M14.5 12.5h.01"/>',
+  };
+  function sign(d) {  // un segno discreto sotto l'ora; lo stesso testo non si ripete
+    const box = $('signs'), text = String(d.text || '').slice(0, 40);
+    if (!box || !text) return;
+    for (const x of [...box.children]) if (x.dataset.k === text) x.remove();
+    const el = document.createElement('div');
+    el.dataset.k = text;
+    el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SIGN[d.icon] || SIGN.bolt) + '</svg>';
+    el.append(text); box.append(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+    setTimeout(() => { el.classList.remove('on'); setTimeout(() => el.remove(), 1400); }, Math.max(5000, +d.ms || 600000));
+  }
   function ui(d) {
     if (d.build) { if (build && d.build !== build) return location.reload(); build = d.build; }
     if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); setTimeout(wxNow, 1500); }
     if (d.sync) synced = true;
+    if (d.sign) sign(d.sign);
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
     if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
       const names = d.timers.map((t) => String(t.name || '').trim().toLowerCase());

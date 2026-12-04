@@ -1,6 +1,7 @@
 """Lavori in background: archiviazione conversazioni, apprendimento abitudini, proattività."""
 
 import asyncio
+import json
 import logging
 import time
 from collections import Counter
@@ -34,6 +35,12 @@ ARCHIVE_SCHEMA = {
         },
     },
     "required": ["summary", "profile", "facts"],
+    "additionalProperties": False,
+}
+PROPOSAL_SCHEMA = {
+    "type": "object",
+    "properties": {"habit": {"type": "string"}, "question": {"type": "string"}},
+    "required": ["habit", "question"],
     "additionalProperties": False,
 }
 HABITS_SCHEMA = {
@@ -218,6 +225,28 @@ class Background:
         self.memory.prune_events()
         log.info("abitudini aggiornate: %d", len(data["habits"]))
         return len(data["habits"])
+
+    async def propose_routine(self) -> str:
+        """Sceglie un'abitudine molto regolare e chiede se farla diventare una routine automatica. Una alla volta."""
+        habits = [m["text"] for m in self.memory.list("habit", 25)]
+        done = json.loads(self.memory.get("habits_proposed") or "[]")
+        if not habits:
+            return "nessuna abitudine osservata"
+        data = await self.brain.ask_json(
+            f"Sono le abitudini di {self.s.user_name} osservate in casa:\n" + "\n".join(f"- {h}" for h in habits) + "\n\n"
+            "Già proposte in passato (non riproporle, nemmeno con altre parole):\n" + ("\n".join(f"- {h}" for h in done) or "nessuna") + "\n\n"
+            "Scegline al massimo una che sia un gesto semplice e ripetuto alla stessa ora (accendere o spegnere luci, tende, "
+            "clima, musica) e che un'automazione a orario farebbe bene al posto suo. In «habit» riportala; in «question» scrivi "
+            f"la domanda da fargli a voce, una frase sola e naturale, tipo: «{self.s.user_name}, ho notato che ogni sera verso le "
+            "22:30 spegni le luci del soggiorno: vuoi che lo faccia io ogni giorno a quell'ora?». Se nessuna è adatta, lascia "
+            "entrambi i campi vuoti.",
+            PROPOSAL_SCHEMA,
+        )
+        if not data["habit"].strip() or not data["question"].strip():
+            return "nessuna abitudine adatta"
+        self.memory.set("habits_proposed", json.dumps([*done, data["habit"]][-40:]))
+        await self._speak(data["question"].strip(), True)
+        return data["question"].strip()
 
     async def _habits_loop(self) -> None:
         while True:

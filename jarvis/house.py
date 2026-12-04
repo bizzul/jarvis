@@ -6,6 +6,7 @@ solo per guardare una foto (postino) o per dare un giudizio (consumo anomalo).
 
 import asyncio
 import json
+import re
 import logging
 import sqlite3
 import threading
@@ -57,6 +58,10 @@ class House:
         if self.r.home():
             await self.bg._speak(text, reply)
 
+    def _sign(self, icon: str, text: str, minutes: float = 15) -> None:
+        """Un segno discreto sugli schermi, sotto l'ora: resta per qualche minuto, senza voce."""
+        self.brain.bus.publish({"type": "ui", "sign": {"icon": icon, "text": text, "ms": int(minutes * 60000)}})
+
     async def _hass_note(self, title: str, message: str) -> None:
         """Una notifica dentro Home Assistant (campanella) e, se non è in casa, anche sul telefono."""
         try:
@@ -71,7 +76,18 @@ class House:
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
         if not old or not new or old["state"] == new["state"] or "unavailable" in (old["state"], new["state"]):
             return
-        if entity_id == self.s.vacation_entity and new["state"] == "on":
+        if (app := next(((n, a) for n, a in self.s.appliances.items() if entity_id in (a.get("state"), a.get("progress"))), None)):
+            await self._appliance(app[0], app[1], old["state"], new["state"])
+        elif entity_id == self.s.tariff_entity:
+            if new["state"] == "bassa":
+                self._sign("bolt", "Tariffa bassa")
+            elif new["state"] == "alta":
+                self._sign("bolt", "Tariffa alta")
+                if any((self._watts(e) or 0) > 1000 for e in self.s.extra_power_entities.values()):
+                    await self._say("È iniziata la tariffa alta e l'auto sta ancora caricando.")
+        elif entity_id == self.s.car_charging_entity and new["state"] == "complete" and self._car_home():
+            self._sign("car", "Auto carica", 30)
+        elif entity_id == self.s.vacation_entity and new["state"] == "on":
             left = self.r.left_on()
             await self.r._notify("Jarvis: modalità vacanza", "Da ora ti scrivo qui invece di parlare in casa. " + ("In casa è rimasto: " + ", ".join(left[:10]) + "." if left else "In casa è tutto spento e chiuso."))
         elif entity_id in self.s.fridge_doors:
@@ -108,6 +124,7 @@ class House:
             self._db.commit()
         if seen.upper().startswith("POSTINO") and self.r._once("postino"):
             await self._hass_note("Jarvis: posta", f"Il postino è passato alle {now:%H:%M}.")
+            self._sign("mail", f"Posta alle {now:%H:%M}", 120)
             await self._say("È appena passato il postino.")
 
     def outside(self, hours: int = 24) -> str:
@@ -160,7 +177,101 @@ class House:
         for entity_id, since in list(self._doors.items()):
             if time.time() - since > self.s.fridge_minutes * 60:
                 self._doors.pop(entity_id)
+                self._sign("door", f"{self.s.fridge_doors[entity_id]} aperto", 5)
                 await self._say(f"{self.s.fridge_doors[entity_id]} è aperto da {self.s.fridge_minutes} minuti.")
+
+    # ---------- Elettrodomestici e tariffa ----------
+
+    def _to_low(self) -> int | None:
+        """Minuti alla tariffa bassa, se adesso è alta."""
+        if self.r._state(self.s.tariff_entity) != "alta":
+            return None
+        text = self.r._state(self.s.tariff_change_entity)
+        h, m = re.search(r"(\d+)\s*h", text), re.search(r"(\d+)\s*m", text)
+        return (int(h[1]) * 60 if h else 0) + (int(m[1]) if m else 0) if (h or m) else None
+
+    async def _appliance(self, name: str, app: dict, old: str, new: str) -> None:
+        if "state" in app:
+            started, finished = new == "run" and old != "run" and old != "pause", old == "run" and new == "stop"
+        else:
+            try:
+                before, after = float(old), float(new)
+            except ValueError:
+                return
+            started, finished = before == 0 < after < 100, before < 100 <= after
+        short = name.split(" ", 1)[-1].split("'")[-1].capitalize()  # "La lavatrice" -> "Lavatrice"
+        if finished:
+            self._sign(app.get("icon", "washer"), f"{short} finita", 30)
+            await self._say(f"{name} ha finito.")
+        elif started and (wait := self._to_low()) is not None and 10 <= wait <= self.s.tariff_wait_minutes and self.r._once(f"tariff:{name}"):
+            when = self.brain.now() + timedelta(minutes=wait)
+            await self._say(f"{name} è partita in tariffa alta: alle {when:%H:%M} inizia la bassa. Se non hai fretta conviene rimandarla.")
+
+    # ---------- Routine ricorrenti (automazioni in Home Assistant) ----------
+
+    async def routine_add(self, name: str, at: str, domain: str, service: str, entity_id: list[str] | None = None, data: dict | None = None,
+                          days: list[str] | None = None, only_home: bool = True) -> str:
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+            return "orario non valido: usa HH:MM"
+        if f"{domain}.{service}" in self.s.blocked:
+            return f"{domain}.{service} è bloccato per sicurezza e non può diventare una routine"
+        slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40]
+        if not slug:
+            return "serve un nome per la routine"
+        conditions = [{"condition": "time", "weekday": days}] if days else []
+        if only_home and self.s.person_entity:
+            conditions.append({"condition": "state", "entity_id": self.s.person_entity, "state": "home"})
+        action = {"action": f"{domain}.{service}", **({"target": {"entity_id": entity_id}} if entity_id else {}), **({"data": data} if data else {})}
+        await self.ha.automation_save(f"jarvis_routine_{slug}", {
+            "alias": f"Jarvis: {name}", "description": "Routine creata da Jarvis su richiesta, a voce.", "mode": "single",
+            "triggers": [{"trigger": "time", "at": f"{at}:00"}], "conditions": conditions, "actions": [action],
+        })
+        log.info("routine creata: %s alle %s (%s.%s)", name, at, domain, service)
+        return f"routine «{name}» creata in Home Assistant: ogni {'giorno' if not days else ', '.join(days)} alle {at}" + (", solo se sei in casa" if only_home else "")
+
+    def routines(self) -> str:
+        rows = [f"{s['attributes'].get('friendly_name', e).removeprefix('Jarvis: ')} | {'attiva' if s['state'] == 'on' else 'spenta'} | ultima volta: {str(s['attributes'].get('last_triggered') or 'mai')[:16]}"
+                for e, s in self.ha.states.items() if e.startswith("automation.") and str(s["attributes"].get("id", "")).startswith("jarvis_routine_")]
+        return "\n".join(rows) or "nessuna routine creata da Jarvis"
+
+    async def routine_remove(self, name: str) -> str:
+        key = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+        ids = [str(s["attributes"]["id"]) for e, s in self.ha.states.items() if e.startswith("automation.") and str(s["attributes"].get("id", "")).startswith("jarvis_routine_")]
+        hit = next((i for i in ids if i == f"jarvis_routine_{key}"), None) or next((i for i in ids if key and key in i), None)
+        if not hit:
+            return "non trovo questa routine tra quelle create da Jarvis"
+        await self.ha.automation_save(hit, None)
+        return "routine tolta"
+
+    async def _propose(self) -> None:
+        now = self.brain.now()
+        if now.weekday() != self.s.propose_day or now.hour != 11 or not self.r.home() or self.r.guests() or self.bg._may_speak(priority=True):
+            return
+        if self.r._once("propose"):
+            log.info("proposta di routine: %s", await self.bg.propose_routine())
+
+    # ---------- Cucina ----------
+
+    async def kitchen(self) -> str:
+        now, lines = self.brain.now(), []
+        try:
+            plan = await self.ha.service_response("calendar", "get_events", {
+                "entity_id": self.s.meal_plan_entity, "start_date_time": now.replace(hour=0, minute=0).isoformat(), "end_date_time": (now + timedelta(days=4)).isoformat()})
+            meals = [f"{str(ev.get('start'))[:10]}: {ev.get('summary')}" for body in plan.values() for ev in body.get("events", [])]
+            lines.append("Piano pasti (Cookidoo): " + ("; ".join(meals) or "niente in programma nei prossimi giorni"))
+        except Exception as err:  # noqa: BLE001
+            log.warning("piano pasti non disponibile: %s", err)
+        for label, entity_id in self.s.shopping_lists.items():
+            try:
+                got = await self.ha.service_response("todo", "get_items", {"entity_id": entity_id, "status": "needs_action"})
+                items = [str(i.get("summary")) for body in got.values() for i in body.get("items", [])]
+                lines.append(f"{label} ({entity_id}): " + (", ".join(items[:40]) or "vuota"))
+            except Exception as err:  # noqa: BLE001
+                log.warning("lista %s non disponibile: %s", entity_id, err)
+        lines.append(f"Forno: {self.r._state(self.s.oven_state_entity) or 'sconosciuto'}.")
+        open_doors = [n for e, n in self.s.fridge_doors.items() if self.r._state(e) == "on"]
+        lines.append("Frigo: " + (", ".join(open_doors) + " aperto" if open_doors else "chiuso") + ". Cosa c'è dentro non lo vedo: chiedilo a lui.")
+        return "\n".join(lines)
 
     # ---------- Consumi ----------
 
@@ -390,5 +501,6 @@ class House:
                     await self._car()
                     await self._weekly()
                     await self._evening()
+                    await self._propose()
             except Exception:  # noqa: BLE001
                 log.exception("controllo di casa fallito")

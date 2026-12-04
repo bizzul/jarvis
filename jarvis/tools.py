@@ -257,6 +257,33 @@ HOUSE_TOOLS = [
         {"hours": {"type": "integer", "description": "Quante ore indietro (di base 24)."}},
         [],
     ),
+    _tool(
+        "routine_add",
+        "Crea una routine che si ripete: un'automazione in Home Assistant che esegue un servizio ogni giorno (o in certi "
+        "giorni) a un orario. Usalo quando chiede 'fallo ogni sera', 'tutti i giorni alle 7...', o quando accetta una "
+        "routine che gli hai proposto tu. Per una volta sola usa schedule_add. Se il nome esiste già, la sostituisce.",
+        {
+            "name": {"type": "string", "description": "Nome breve: 'Luci soggiorno spente la sera'."},
+            "at": {"type": "string", "description": "Ora locale HH:MM."},
+            "domain": {"type": "string"},
+            "service": {"type": "string"},
+            "entity_id": {"type": "array", "items": {"type": "string"}},
+            "data": {"type": "object"},
+            "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "description": "Vuoto = tutti i giorni."},
+            "only_home": {"type": "boolean", "description": "true (predefinito) = solo se è in casa."},
+        },
+        ["name", "at", "domain", "service"],
+    ),
+    _tool("routine_list", "Le routine ricorrenti create da Jarvis in Home Assistant.", {}, []),
+    _tool("routine_remove", "Toglie una routine creata da Jarvis.", {"name": {"type": "string"}}, ["name"]),
+    _tool(
+        "kitchen_now",
+        "La cucina adesso: piano pasti di Cookidoo dei prossimi giorni, liste della spesa, forno, frigo. Usalo per 'cosa "
+        "cucino stasera', 'cosa manca', 'cosa c'è in programma'. Per aggiungere alla spesa gli ingredienti di una ricetta "
+        "usa home_call todo.add_item sulla lista indicata; per più cotture insieme usa timer con un nome per pentola.",
+        {},
+        [],
+    ),
     _tool("energy_now", "Quanto sta consumando la casa adesso, rispetto al solito a quest'ora, e quali apparecchi consumano di più.", {}, []),
     _tool("home_maintenance", "Cosa c'è da sistemare in casa: lettiera, batterie scariche, dispositivi che non rispondono da giorni.", {}, []),
 ]
@@ -352,6 +379,19 @@ class ToolBox:
 
     async def _outside_recent(self, hours: int = 24) -> str:
         return self.house.outside(max(1, min(hours, 14 * 24)))
+
+    async def _routine_add(self, name: str, at: str, domain: str, service: str, entity_id: list[str] | None = None, data: dict | None = None,
+                           days: list[str] | None = None, only_home: bool = True) -> str:
+        return await self.house.routine_add(name, at, domain, service, entity_id, data, days, only_home)
+
+    async def _routine_list(self) -> str:
+        return self.house.routines()
+
+    async def _routine_remove(self, name: str) -> str:
+        return await self.house.routine_remove(name)
+
+    async def _kitchen_now(self) -> str:
+        return await self.house.kitchen()
 
     async def _energy_now(self) -> str:
         return self.house.energy()

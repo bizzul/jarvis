@@ -129,6 +129,20 @@ class Settings(BaseSettings):
     # Modalità di casa: due interruttori in Home Assistant, che si accendono anche chiedendolo a Jarvis.
     vacation_entity: str = "input_boolean.modalita_vacanza"  # casa vuota per giorni: tutto arriva sul telefono
     guests_entity: str = "input_boolean.modalita_ospiti"  # ospiti in casa: niente cose personali ad alta voce
+    # Elettrodomestici: avviso a voce e segno sugli schermi quando finiscono; alla partenza, consiglio sulla tariffa.
+    # "state" = sensore run/stop, "progress" = percentuale (chi non ha lo stato).
+    appliances: dict[str, dict] = {
+        "La lavatrice": {"state": "sensor.washer_machine_state", "icon": "washer"},
+        "L'asciugatrice": {"state": "sensor.dryer_machine_state", "icon": "washer"},
+        "La lavastoviglie": {"progress": "sensor.dishwasher_progress", "icon": "dish"},
+    }
+    tariff_change_entity: str = "sensor.time_until_next_tariff_change"  # "3 hours and 9 minutes"
+    tariff_wait_minutes: int = 120  # se la tariffa bassa parte entro così, conviene aspettare
+    car_charging_entity: str = "sensor.the_dark_side_of_the_road_charging"
+    propose_day: int = 6  # proposta di una routine da automatizzare: 6 = domenica, alle 11; -1 = mai
+    # Cucina
+    meal_plan_entity: str = "calendar.cookidoo_meal_plan"
+    shopping_lists: dict[str, str] = {"Lista Cookidoo": "todo.cookidoo_shopping_list", "Altri acquisti": "todo.cookidoo_additional_purchases"}
     evening_hour: int = 21  # riassunto della sera (a voce se sei in casa, sul telefono se no); -1 = spento
     weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
     # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
