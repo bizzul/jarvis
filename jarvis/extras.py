@@ -11,11 +11,12 @@
 import asyncio
 import json
 import logging
+import re
 import sqlite3
 import statistics
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .reminders import meters
@@ -40,7 +41,7 @@ CREATE TABLE IF NOT EXISTS diary (id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind
 CREATE INDEX IF NOT EXISTS diary_ts ON diary(ts);
 CREATE TABLE IF NOT EXISTS intents (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created REAL NOT NULL, asked INTEGER NOT NULL DEFAULT 0, last REAL NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0);
 """
-QUIET_SERVICES = ("notify.", "persistent_notification.", "tts.", "assist_satellite.", "conversation.", "calendar.", "weather.", "waze_travel_time.", "todo.get_items", "input_number.set_value")
+QUIET_SERVICES = ("notify.", "persistent_notification.", "tts.", "assist_satellite.", "conversation.", "calendar.", "weather.", "waze_travel_time.", "todo.get_items", "input_number.set_value", "input_datetime.set_datetime")
 ON = ("on", "1", "true")
 
 
@@ -302,6 +303,11 @@ class Extras(More):
         while True:
             await asyncio.sleep(60)
             n += 1
+            if self.ha.connected and n % 5 == 1 and self.s.heartbeat_entity in self.ha.states:
+                try:
+                    await self.ha.call_service("input_datetime", "set_datetime", {"entity_id": self.s.heartbeat_entity, "datetime": f"{self.brain.now():%Y-%m-%d %H:%M:%S}"})
+                except Exception as err:  # noqa: BLE001
+                    log.warning("battito non scritto: %s", err)
             if not self.ha.connected or not self.s.proactive:
                 continue
             try:
@@ -315,6 +321,7 @@ class Extras(More):
                         await self._charge()
                     await self._cat()
                     await self._costs_tick()
+                    await self._weekly_tick()
             except Exception:  # noqa: BLE001
                 log.exception("controllo fallito")
 
@@ -495,10 +502,14 @@ class Extras(More):
         s = self.s
         if not s.charge_shift or not s.charge_km_entity or s.charge_km_entity not in self.ha.states:
             return
+        trips = await self.r.upcoming(hours=20)
         if self.memory.get("charge:now") == f"{self.brain.now():%Y-%m-%d}":
             need = 3000.0  # oggi ha chiesto di caricare subito: nessuna autonomia basta, quindi nessuna pausa
         else:
-            need = round(sum(2 * ev["km"] for ev in await self.r.upcoming(hours=20)) * 1.3 + 30)
+            need = round(sum(2 * ev["km"] for ev in trips) * 1.3 + 30)
+        if s.car_leave_entity in self.ha.states:  # la prossima partenza in auto: l'automazione di là accende il clima un quarto d'ora prima
+            leave = next((ev["leave"] for ev in trips if ev["km"] >= 3 and ev["leave"] > self.brain.now()), None)
+            await self.ha.call_service("input_datetime", "set_datetime", {"entity_id": s.car_leave_entity, "datetime": f"{leave:%Y-%m-%d %H:%M:%S}" if leave else "2000-01-01 00:00:00"})
         await self.ha.call_service("input_number", "set_value", {"entity_id": s.charge_km_entity, "value": min(need, 3000)})
 
     async def charge_now(self) -> str:
@@ -517,6 +528,87 @@ class Extras(More):
             km = self.r._number(self.s.charge_km_entity)
             return "la pausa in tariffa alta la gestisce Home Assistant (automazioni jarvis_ricarica_*)" + (f"; per gli impegni in calendario servono {km:.0f} km" if km is not None and km < 3000 else "")
         return "ricarica in pausa fino alla tariffa bassa" if self.memory.get("charge:paused") else "ricarica non in pausa"
+
+    # ---------- Collaudo delle automazioni ed energia della settimana ----------
+
+    async def automations_check(self) -> str:
+        """Le automazioni jarvis_* in Home Assistant: accese, con entità che esistono e che danno un valore."""
+        domains = "sensor|binary_sensor|switch|light|climate|cover|lock|vacuum|input_boolean|input_number|input_select|input_datetime|counter|person|device_tracker|script|automation|select|number"
+        bad, total = [], 0
+        for eid, st in sorted(self.ha.states.items()):
+            if not eid.startswith("automation.") or not str(st["attributes"].get("id", "")).startswith("jarvis_"):
+                continue
+            total += 1
+            name = st["attributes"].get("friendly_name", eid)
+            if st["state"] != "on":
+                bad.append(f"{name}: è spenta")
+                continue
+            try:
+                raw = (await self.ha.fetch(f"/api/config/automation/config/{st['attributes']['id']}")).decode()
+            except Exception as err:  # noqa: BLE001
+                bad.append(f"{name}: non riesco a leggerla ({err})")
+                continue
+            services = set(re.findall(r'"action":\s*"([a-z_]+\.[a-z0-9_]+)"', raw))
+            for ref in sorted(set(re.findall(rf"\b(?:{domains})\.[a-z0-9_]+\b", raw)) - services):
+                if ref.split(".")[1] in ("turn_on", "turn_off", "last_changed", "last_reported", "attributes", "state") or ref.endswith("_"):
+                    continue
+                cur = self.ha.states.get(ref)
+                if cur is None:
+                    bad.append(f"{name}: {ref} non esiste più")
+                elif cur["state"] in ("unknown", "unavailable"):
+                    try:
+                        days = (datetime.now(timezone.utc) - datetime.fromisoformat(cur["last_changed"])).total_seconds() / 86400
+                    except (KeyError, ValueError, TypeError):
+                        days = 0
+                    if days >= 2:
+                        bad.append(f"{name}: {ref} è senza valore da {days:.0f} giorni")
+        if not total:
+            return "non trovo automazioni jarvis_* in Home Assistant"
+        return f"{total} automazioni controllate, " + ("tutte a posto" if not bad else f"{len(bad)} problemi:\n" + "\n".join(bad[:25]))
+
+    async def _used(self, entity: str, days: int) -> float | None:
+        """I kWh passati da un contatore negli ultimi giorni: somma degli aumenti, così regge l'azzeramento di inizio mese."""
+        start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows = json.loads(await self.ha.fetch(f"/api/history/period/{start}?filter_entity_id={entity}&minimal_response&no_attributes"))
+        total, last = 0.0, None
+        for row in rows[0] if rows else []:
+            try:
+                v = float(row["state"])
+            except (ValueError, TypeError):
+                continue
+            if last is not None and v > last:
+                total += v - last
+            last = v
+        return total if last is not None else None
+
+    async def energy_week(self, days: int = 7) -> str:
+        days = max(1, min(int(days or 7), 31))
+        high, low = (self.r._number(e) or 0.0 for e in self.s.energy_price_entities)
+        lines = []
+        for name, (e_high, e_low) in self.s.energy_meters.items():
+            try:
+                a, b = await self._used(e_high, days), await self._used(e_low, days)
+            except Exception as err:  # noqa: BLE001
+                lines.append(f"{name}: non disponibile ({err})")
+                continue
+            if a is None and b is None:
+                continue
+            a, b = a or 0.0, b or 0.0
+            share = f", {100 * b / (a + b):.0f}% in tariffa bassa" if a + b > 0 else ""
+            lines.append(f"{name}: {a + b:.0f} kWh (alta {a:.0f}, bassa {b:.0f}{share}), circa {a * high + b * low:.2f} franchi")
+            if name == "Auto" and b > 0 and high > low:
+                lines.append(f"Caricare l'auto in tariffa bassa ha fatto risparmiare circa {b * (high - low):.2f} franchi rispetto alla alta")
+        return f"Energia degli ultimi {days} giorni (contatori di Home Assistant, prezzi di adesso):\n" + "\n".join(lines) if lines else "non ho contatori di energia da leggere"
+
+    async def _weekly_tick(self) -> None:
+        now = self.brain.now()
+        if now.weekday() == 6 and now.hour == 10 and self.r._once("auto-check"):
+            out = await self.automations_check()
+            if "problemi" in out or "non trovo" in out:
+                await self.r._notify("Jarvis: collaudo delle automazioni", out[:900])
+            self.log("collaudo", out.split("\n")[0])
+        if now.weekday() == 6 and now.hour == 18 and self.r._once("energy-week"):
+            await self.r._notify("Jarvis: energia della settimana", (await self.energy_week(7))[:900])
 
     # ---------- Costi ----------
 

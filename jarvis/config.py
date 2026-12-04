@@ -168,6 +168,14 @@ class Settings(BaseSettings):
     # Ricarica dell'auto: in tariffa alta aspetta la bassa, se la batteria basta già per gli impegni in calendario
     charge_shift: bool = True
     charge_km_entity: str = "input_number.jarvis_auto_km_necessari"  # qui Jarvis scrive i km per gli impegni in calendario
+    car_leave_entity: str = "input_datetime.jarvis_auto_partenza"  # l'ora a cui partire per il prossimo impegno: la usa l'automazione del clima dell'auto
+    heartbeat_entity: str = "input_datetime.jarvis_battito"  # Jarvis ci scrive l'ora ogni 5 minuti: se si ferma, Home Assistant avvisa
+    energy_meters: dict[str, list[str]] = {  # contatori mensili divisi per tariffa: [alta, bassa]
+        "Casa in tutto": ["sensor.atrio_shellypro3em_mainpower_quadro_1_consumption_alta", "sensor.atrio_shellypro3em_mainpower_quadro_1_consumption_bassa"],
+        "Pompa di calore": ["sensor.hvac_consumption_alta", "sensor.hvac_consumption_bassa"],
+        "Auto": ["sensor.wall_connector_tesla_carica_mensile_alta", "sensor.wall_connector_tesla_carica_mensile_bassa"],
+    }
+    energy_price_entities: list[str] = ["input_number.tariffa_amb_alta", "input_number.tariffa_amb_bassa"]
     charge_min_percent: int = 50
     car_charge_switch: str = "switch.the_dark_side_of_the_road_charge"
     car_battery_entity: str = "sensor.the_dark_side_of_the_road_battery_level"
