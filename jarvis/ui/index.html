@@ -1335,7 +1335,7 @@
             else if (event === 'ui') ui(data);
             else if (event === 'visitor') visitor(data);
             else if (event === 'looks') looks(data);
-            else if (event === 'live') live(data);
+            else if (event === 'live') camLive(data);
             else if (event === 'media') media(data);
             else if (event === 'video') video(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
@@ -1534,11 +1534,12 @@
     if (o.sid) fetch('/v1/live/' + o.sid, { method: 'DELETE', headers: auth() }).catch(() => {});
     o.el.classList.add('bye'); setTimeout(() => { o.el.remove(); if (o.stillUrl) URL.revokeObjectURL(o.stillUrl); }, 750);
   }
-  async function live(d) {
+  async function camLive(d) {
     const key = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     if (!d.local && (d.for ? d.for !== CLIENT : !(DEMO || (KIOSK && (!d.room || !ROOM || key(d.room) === key(ROOM)))))) return;  // non è per questa pagina
     if (!d.camera || liveBox?.id === d.id) return;
     closeLive(); closeLooks(); closeGuest(true);
+    live?.stop();  // il microfono aperto sentirebbe il video
     const el = document.createElement('div'), fig = document.createElement('figure'), frame = document.createElement('div'), vid = document.createElement('video'),
       img = new Image(), wait = document.createElement('div'), cap = document.createElement('figcaption'), dot = document.createElement('i'), name = document.createElement('b'), hint = document.createElement('span');
     el.id = 'live'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Video in diretta: ' + d.name);
@@ -1653,7 +1654,7 @@
       el.lastChild.append(document.createElement('b'), document.createElement('span'));
       guestCaption(el, d);
       const o = guest = { id: d.id, el, url, timer: setTimeout(() => { if (guest === o) closeGuest(); }, Math.max(3, +d.seconds || 40) * 1000) };
-      el.onclick = () => { if (guest !== o) return; const g = o.d || d; closeGuest(); if (g.live) live({ local: true, id: 'v' + g.id, camera: g.live, name: g.door || g.live, talk: !!g.talk, seconds: 180 }); };  // tocco sulla foto di chi ha suonato: si apre il video
+      el.onclick = () => { if (guest !== o) return; const g = o.d || d; closeGuest(); if (g.live) camLive({ local: true, id: 'v' + g.id, camera: g.live, name: g.door || g.live, talk: !!g.talk, seconds: 180 }); };  // tocco sulla foto di chi ha suonato: si apre il video
       document.body.append(el);
     } catch { if (guestLoading === load) guestLoading = null; if (url?.startsWith('blob:')) URL.revokeObjectURL(url); }
   }
