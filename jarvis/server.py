@@ -173,6 +173,17 @@ async def pair_devices(authorization: str = Header(default="")) -> list[dict]:
     return pairing.list(authorization.removeprefix("Bearer ").strip())
 
 
+class DeviceNameIn(BaseModel):
+    name: str
+
+
+@app.patch("/v1/pair/devices/{device_id}", dependencies=[Depends(auth)])
+async def pair_rename(device_id: str, body: DeviceNameIn) -> dict:
+    if not pairing.rename(device_id, body.name):
+        raise HTTPException(404, "dispositivo non trovato, oppure nome vuoto")
+    return {"ok": True}
+
+
 @app.delete("/v1/pair/devices/{device_id}", dependencies=[Depends(auth)])
 async def pair_revoke(device_id: str) -> dict:
     if not pairing.revoke(device_id):

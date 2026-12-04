@@ -195,10 +195,17 @@
         if (d.current) { try { localStorage.removeItem('jarvis_token'); } catch {} location.href = '/'; return; }
         devices();
       };
+      const ren = el('button', { className: 'quiet', textContent: 'Rinomina', type: 'button' });
+      ren.onclick = async () => {
+        const name = (prompt('Nome del dispositivo', d.name) || '').trim();
+        if (!name || name === d.name) return;
+        try { await api('PATCH', '/v1/pair/devices/' + d.id, { name }); } catch (e) { alert(e.message); }
+        devices();
+      };
       const used = d.seen ? 'ultimo uso ' + day(d.seen) : 'mai usato';
       return el('div', { className: 'card row' },
         el('div', { className: 'grow' }, el('h2', { textContent: d.name }), el('div', { className: 'url', textContent: 'Abbinato il ' + day(d.created) + ' · ' + used })),
-        ...(d.current ? [el('span', { className: 'pill ok', textContent: 'Questo dispositivo' })] : []), del);
+        ...(d.current ? [el('span', { className: 'pill ok', textContent: 'Questo dispositivo' })] : []), ren, del);
     });
     $('devices').replaceChildren(...(rows.length ? rows : [el('div', { className: 'card empty', textContent: 'Nessun dispositivo abbinato.' })]));
   }

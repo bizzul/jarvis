@@ -110,6 +110,15 @@ class Pairing:
         mine = _hash(token) if token.startswith("dev_") else ""
         return [{"id": h[:12], **d, "current": h == mine} for h, d in self.devices.items()]
 
+    def rename(self, device_id: str, name: str) -> bool:
+        name = " ".join(name.split())[:40]
+        hits = [h for h in self.devices if h.startswith(device_id)] if len(device_id) >= 8 and name else []
+        for h in hits:
+            self.devices[h]["name"] = name
+        if hits:
+            self._save()
+        return bool(hits)
+
     def revoke(self, device_id: str) -> bool:
         hits = [h for h in self.devices if h.startswith(device_id)] if len(device_id) >= 8 else []
         for h in hits:
