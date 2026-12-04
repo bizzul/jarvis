@@ -244,15 +244,15 @@ class Settings(BaseSettings):
     weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
     # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
     postman_watch: bool = True
-    # Come sta ultimamente: i sensori da cui si calcolano IN CASA le tendenze (chiave → [entità, max|last]).
+    # Come sta ultimamente: i sensori da cui si calcolano IN CASA le tendenze (chiave → [entità, max|last|morning]).
     # max = valore che si accumula nel giorno (passi); last = l'ultimo letto oggi (peso). Fuori escono solo frasi senza numeri.
     body_entities: dict[str, list[str]] = {
         "steps": ["sensor.omars_iphone_17_pro_max_health_steps", "max"],
         "active_kcal": ["sensor.omars_iphone_17_pro_max_active_energy", "max"],
         "rhr": ["sensor.omars_iphone_17_pro_max_resting_heart_rate", "last"],
-        "hrv": ["sensor.omar_s_eight_sleep_side_hrv", "last"],
-        "slept_s": ["sensor.omar_s_eight_sleep_side_time_slept", "last"],
-        "sleep_score": ["sensor.omar_s_eight_sleep_side_sleep_fitness_score", "last"],
+        "hrv": ["sensor.omar_s_eight_sleep_side_hrv", "morning"],  # i sensori della notte valgono al mattino: la sera ripartono
+        "slept_s": ["sensor.omar_s_eight_sleep_side_time_slept", "morning"],
+        "sleep_score": ["sensor.omar_s_eight_sleep_side_sleep_fitness_score", "morning"],
         "weight": ["sensor.omar_weight", "last"],
         "body_fat": ["sensor.omar_body_fat", "last"],
     }

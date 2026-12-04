@@ -354,8 +354,14 @@ class House:
     def _sleep_note(self) -> None:
         """I dati della notte appena passata, segnati una volta al giorno."""
         now = self.brain.now()
-        if not 9 <= now.hour < 12 or not self.s.sleep_entities or self.memory.get(f"sleep:{now:%Y-%m-%d}"):
+        if not 8 <= now.hour < 13 or not self.s.sleep_entities or self.memory.get(f"sleep:{now:%Y-%m-%d}"):
             return
+        try:  # serve che sia già alzato: finché è a letto i dati sono ancora quelli della notte in corso
+            up = datetime.fromisoformat(self.r._state(self.s.sleep_entities.get("alzato_alle", ""))).astimezone(now.tzinfo)
+            if up.date() != now.date() or self.r._state(self.s.bed_presence_entity) == "on":
+                return
+        except ValueError:
+            pass
         night = {}
         for name, entity_id in self.s.sleep_entities.items():
             value = self.r._state(entity_id)
@@ -366,6 +372,35 @@ class House:
                     continue
         if night.get("punteggio") is not None:
             self.memory.set(f"sleep:{now:%Y-%m-%d}", json.dumps(night))
+
+    async def _sleep_backfill(self) -> None:
+        """Una volta: le notti dei giorni scorsi, lette dallo storico di Home Assistant com'erano a metà mattina."""
+        if self.memory.get("sleep:backfilled") or not self.s.sleep_entities:
+            return
+        now = self.brain.now()
+        names = {e: n for n, e in self.s.sleep_entities.items()}
+        start, end = ((now - timedelta(days=d)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for d in (12, 0))
+        rows = json.loads(await self.ha.fetch(f"/api/history/period/{start}?end_time={end}&filter_entity_id={','.join(names)}&minimal_response&no_attributes"))
+        nights: dict[str, dict] = {}
+        for series in rows:
+            if not series or series[0].get("entity_id") not in names:
+                continue
+            name = names[series[0]["entity_id"]]
+            for row in series[1:]:
+                try:
+                    at, value = datetime.fromisoformat(row["last_changed"]).astimezone(now.tzinfo), row["state"]
+                    if not 5 <= at.hour < 12 or value in ("unknown", "unavailable", ""):
+                        continue  # conta l'ultimo valore del mattino: dopo, i sensori ripartono per la notte nuova
+                    nights.setdefault(f"{at:%Y-%m-%d}", {})[name] = f"{datetime.fromisoformat(value).astimezone(now.tzinfo):%H:%M}" if "T" in value else round(float(value), 1)
+                except (KeyError, TypeError, ValueError):
+                    continue
+        saved = 0
+        for day, night in nights.items():
+            if day != f"{now:%Y-%m-%d}" and night.get("punteggio") is not None and not self.memory.get(f"sleep:{day}"):
+                self.memory.set(f"sleep:{day}", json.dumps(night))
+                saved += 1
+        self.memory.set("sleep:backfilled", "1")
+        log.info("sonno: recuperate %d notti dallo storico di Home Assistant", saved)
 
     def sleep_week(self) -> str:
         now, rows = self.brain.now(), []
@@ -771,6 +806,9 @@ class House:
                 if n == 1:
                     await self._cat_count()
                     await self.r._guard(self.trends.backfill())
+                    await self.r._guard(self._sleep_backfill())
+                if n % 4 == 2:
+                    self._sleep_note()  # anche subito dopo un riavvio: la finestra del mattino non si perde più
                 if n % 20 == 1:
                     self.trends.sample()
                 if not self.s.proactive:

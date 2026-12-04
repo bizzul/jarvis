@@ -53,7 +53,7 @@ class Trends:
                 fresh = datetime.fromisoformat(st.get("last_updated", "")).astimezone(now.tzinfo).date() == now.date()
             except (TypeError, ValueError):
                 continue
-            if not fresh:  # un valore di ieri non ancora aggiornato dal telefono non è di oggi
+            if not fresh or (how == "morning" and not 5 <= now.hour < 12):  # un valore di ieri non è di oggi; quelli della notte si leggono al mattino
                 continue
             rec = self._day(day) if rec is None else rec
             new = max(rec.get(key, 0), value) if how == "max" else value
@@ -64,7 +64,7 @@ class Trends:
 
     async def backfill(self) -> None:
         """La prima volta: i giorni passati che Home Assistant ricorda ancora, per avere subito un «solito»."""
-        if self.memory.get("body:backfilled2") or not self.s.body_entities:
+        if self.memory.get("body:backfilled3") or not self.s.body_entities:
             return
         now = self.brain.now()
         start = (now - timedelta(days=12)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -81,12 +81,15 @@ class Trends:
                     value, at = float(row["state"]), datetime.fromisoformat(row["last_changed"]).astimezone(now.tzinfo)
                 except (KeyError, TypeError, ValueError):
                     continue
+                if kind == "morning" and not 5 <= at.hour < 12:
+                    continue
                 rec = days.setdefault(f"{at:%Y-%m-%d}", {})
                 rec[key] = round(max(rec.get(key, 0), value) if kind == "max" else value, 2)
         for day, rec in days.items():
             if day != f"{now:%Y-%m-%d}":
-                self.memory.set(f"body:{day}", json.dumps({**rec, **self._day(day)}))
-        self.memory.set("body:backfilled2", "1")
+                keep = {k: v for k, v in self._day(day).items() if self.s.body_entities.get(k, ["", ""])[1] != "morning"}  # i valori della notte letti a fine giornata erano sbagliati
+                self.memory.set(f"body:{day}", json.dumps({**rec, **keep}))
+        self.memory.set("body:backfilled3", "1")
         log.info("tendenze: recuperati %d giorni dallo storico di Home Assistant", len(days))
 
     def _series(self, key: str, days: int = 35) -> list[tuple[int, float]]:
