@@ -137,6 +137,29 @@ class Memory:
             self._db.commit()
         return n
 
+    def graph(self, extra: list[dict] | None = None, k: int = 5, min_score: float = 0.35) -> dict:
+        """I ricordi come nodi e la loro vicinanza di significato come collegamenti (gli stessi con cui vengono ripescati).
+
+        `extra` sono nodi in più (fili aperti, momenti): {id, kind, text, at}; vengono collegati allo stesso modo."""
+        with self._lock:
+            rows = self._db.execute("SELECT id, kind, text, updated, source, embedding FROM memories WHERE kind!='old' ORDER BY id").fetchall()
+        nodes = [{"id": f"m{r[0]}", "kind": r[1], "text": r[2], "at": r[3], "source": r[4] or ""} for r in rows]
+        vecs = [np.frombuffer(r[5], dtype=np.float32) for r in rows]
+        for x in extra or []:
+            nodes.append({"id": x["id"], "kind": x["kind"], "text": x["text"], "at": x.get("at", 0), "source": ""})
+            vecs.append(self._embed(x["text"]))
+        if len(nodes) < 2:
+            return {"nodes": nodes, "edges": []}
+        m = np.stack(vecs)
+        sim = m @ m.T
+        np.fill_diagonal(sim, 0)
+        edges: dict[tuple[int, int], float] = {}
+        for i in range(len(nodes)):
+            for j in np.argsort(sim[i])[-k:]:
+                if sim[i, j] >= min_score:
+                    edges[(min(i, int(j)), max(i, int(j)))] = float(sim[i, j])
+        return {"nodes": nodes, "edges": [{"a": nodes[a]["id"], "b": nodes[b]["id"], "w": round(w, 3)} for (a, b), w in edges.items()]}
+
     def first_ts(self) -> float:
         with self._lock:
             row = self._db.execute("SELECT MIN(created) FROM memories").fetchone()

@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Jarvis · Mappa dei ricordi</title>
+<style>
+  :root { --bg: #04060a; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(12,15,21,.92); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas.drag { cursor: grabbing; }
+  #top { position: fixed; left: 0; right: 0; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+    padding: calc(12px + env(safe-area-inset-top)) 14px 10px; background: linear-gradient(#04060a 55%, rgba(4,6,10,0)); pointer-events: none; }
+  #top > * { pointer-events: auto; }
+  #top b { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; margin-right: 4px; }
+  a { color: var(--dim); text-decoration: none; } a:hover { color: var(--ink); }
+  input[type=search] { flex: 1 1 150px; min-width: 0; max-width: 260px; height: 36px; padding: 0 12px; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.05); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; font: inherit; font-size: 13px; color: var(--ink); border: 1px solid var(--line); border-radius: 99px; background: rgba(255,255,255,.04); cursor: pointer; }
+  .chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+  .chip.off { opacity: .35; }
+  label.links { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+  input[type=range] { width: 110px; accent-color: #9db4ff; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  #side { position: fixed; z-index: 3; right: 14px; top: 110px; bottom: 14px; width: min(360px, calc(100vw - 28px)); display: none; flex-direction: column; gap: 10px;
+    padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); overflow: auto; }
+  #side.on { display: flex; }
+  #side .pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--line); }
+  #side .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  #side p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #side small { color: var(--dim); }
+  #side h3 { margin: 8px 0 0; font-size: 12px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  #side button.near { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 9px 10px; text-align: left; font: inherit; font-size: 14px; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.03); cursor: pointer; }
+  #side button.near:hover { background: rgba(255,255,255,.08); }
+  #side button.near i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); transform: translateY(-1px); }
+  #side button.near span { flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #side button.near em { flex: none; font-style: normal; font-size: 12px; color: var(--dim); }
+  #close { position: absolute; right: 10px; top: 8px; width: 34px; height: 34px; font-size: 20px; line-height: 1; color: var(--dim); border: 0; background: none; cursor: pointer; }
+  #msg { position: fixed; left: 0; right: 0; top: 46%; text-align: center; color: var(--dim); pointer-events: none; }
+  #hint { position: fixed; left: 14px; bottom: calc(12px + env(safe-area-inset-bottom)); font-size: 12px; color: var(--dim); pointer-events: none; }
+  @media (max-width: 640px) { #side { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 52vh; } #hint { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Mappa dei ricordi di Jarvis: stelle nello spazio, legate per vicinanza di significato"></canvas>
+<div id="top">
+  <b>Jarvis</b><a href="/memory">← Cosa so di te</a>
+  <input id="q" type="search" placeholder="Cerca nella mappa…" aria-label="Cerca nella mappa" autocomplete="off">
+  <span id="chips"></span>
+  <label class="links">Collegamenti <input id="thr" type="range" min="35" max="80" value="52" aria-label="Quanti collegamenti mostrare: a sinistra molti, a destra solo i più forti"></label>
+</div>
+<aside id="side" aria-live="polite"><button id="close" aria-label="Chiudi">×</button><div id="body" style="display:contents"></div></aside>
+<div id="msg">Carico i ricordi…</div>
+<div id="hint">Trascina per girare attorno · rotella o due dita per avvicinarti · tocca una stella per vedere a cosa è legata</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const KIND = {
+    me: ['Tu', '#ffffff'], profile: ['Su di te', '#9db4ff'], fact: ['Fatti', '#7fd6c2'], episode: ['Conversazioni', '#8b93a7'],
+    habit: ['Abitudini', '#f2c879'], thread: ['In sospeso', '#ff9d8a'], moment: ['Momenti nostri', '#e3a6ff'],
+  };
+  const cv = $('c'), g = cv.getContext('2d');
+  let W = 0, H = 0, D = 1, nodes = [], edges = [], byId = {}, hidden = new Set(), sel = null, hover = null, alpha = 1, query = '', idle = 0;
+  // Lo sguardo: si gira attorno a un punto (tx,ty,tz), da una certa distanza
+  const view = { yaw: .5, pitch: .25, dist: 900, tx: 0, ty: 0, tz: 0 };
+  const dust = Array.from({ length: 420 }, () => { const u = Math.random() * 2 - 1, a = Math.random() * 6.283, r = 1400 + Math.random() * 1600, q = Math.sqrt(1 - u * u); return { x: r * q * Math.cos(a), y: r * u, z: r * q * Math.sin(a), s: .4 + Math.random() * 1.1, p: Math.random() * 6.283 }; });
+
+  function size() { D = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W * D; cv.height = H * D; }
+  addEventListener('resize', size); size();
+
+  const thr = () => +$('thr').value / 100;
+  const shown = (n) => !hidden.has(n.kind);
+  let liveCache = null;
+  const live = () => liveCache || (liveCache = edges.filter((e) => (e.w >= thr() || e.hub) && shown(e.a) && shown(e.b)));
+  const short = (t, n = 34) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
+  const glow = {};
+  function sprite(color) {  // una stella: cuore bianco, alone del suo colore
+    if (glow[color]) return glow[color];
+    const c = document.createElement('canvas'); c.width = c.height = 96;
+    const x = c.getContext('2d'), gr = x.createRadialGradient(48, 48, 0, 48, 48, 48);
+    gr.addColorStop(0, '#fff'); gr.addColorStop(.1, '#fff'); gr.addColorStop(.22, color); gr.addColorStop(.5, color + '44'); gr.addColorStop(1, color + '00');
+    x.fillStyle = gr; x.fillRect(0, 0, 96, 96);
+    return (glow[color] = c);
+  }
+
+  async function load() {
+    let data;
+    try {
+      const r = await fetch('/v1/memory/graph', { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+      if (!r.ok) throw new Error(r.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : 'Non riesco a leggere i ricordi (' + r.status + ').');
+      data = await r.json();
+    } catch (e) { $('msg').textContent = e.message; return; }
+    if (!data.nodes || !data.nodes.length) { $('msg').textContent = 'Jarvis non ha ancora ricordi da collegare.'; return; }
+    $('msg').remove();
+    nodes = [{ id: 'me', kind: 'me', text: 'Tu', at: 0 }, ...data.nodes].map((n, i) => {
+      const u = Math.random() * 2 - 1, a = Math.random() * 6.283, r = i ? 160 + Math.random() * 240 : 0, q = Math.sqrt(1 - u * u);
+      return { ...n, x: r * q * Math.cos(a), y: r * u, z: r * q * Math.sin(a), vx: 0, vy: 0, vz: 0, deg: 0, tw: Math.random() * 6.283, sx: 0, sy: 0, sk: 0, sz: 0 };
+    });
+    byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+    edges = (data.edges || []).filter((e) => byId[e.a] && byId[e.b]).map((e) => ({ a: byId[e.a], b: byId[e.b], w: e.w }));
+    for (const n of nodes) if (['profile', 'thread', 'moment'].includes(n.kind)) edges.push({ a: byId.me, b: n, w: .6, hub: true });  // ciò che riguarda te parte da te
+    edges.forEach((e, i) => { e.bend = (((i * 2654435761) >>> 0) / 4294967296 - .5) * .34; e.ph = ((i * 40503) % 997) / 997; e.sp = .1 + ((i * 7919) % 100) / 700; });
+    const kinds = [...new Set(nodes.map((n) => n.kind))].filter((k) => k !== 'me');
+    $('chips').replaceChildren(...kinds.map((k) => {
+      const b = document.createElement('button');
+      b.className = 'chip'; b.style.setProperty('--c', (KIND[k] || [k, '#888'])[1]); b.setAttribute('aria-pressed', 'true');
+      b.innerHTML = '<i></i>'; b.append((KIND[k] || [k])[0] + ' ' + nodes.filter((n) => n.kind === k).length);
+      b.onclick = () => { hidden.has(k) ? hidden.delete(k) : hidden.add(k); b.classList.toggle('off', hidden.has(k)); b.setAttribute('aria-pressed', String(!hidden.has(k))); if (sel && !shown(sel)) pick(null); degrees(); alpha = .6; };
+      return b;
+    }));
+    degrees(); requestAnimationFrame(tick);
+  }
+  function degrees() { liveCache = null; for (const n of nodes) n.deg = 0; for (const e of live()) { e.a.deg++; e.b.deg++; } }
+  const radius = (n) => (n.kind === 'me' ? 15 : 5 + Math.min(8, Math.sqrt(n.deg) * 1.7));
+
+  // ---------- Disposizione nello spazio: le stelle si respingono, i legami tirano ----------
+  function step() {
+    const act = nodes.filter(shown), es = live();
+    for (let i = 0; i < act.length; i++) {
+      const a = act[i];
+      for (let j = i + 1; j < act.length; j++) {
+        const b = act[j]; let dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z, d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; dz = Math.random() - .5; d2 = 1; }
+        if (d2 > 360000) continue;
+        const f = 3200 / d2 * alpha; a.vx += dx * f; a.vy += dy * f; a.vz += dz * f; b.vx -= dx * f; b.vy -= dy * f; b.vz -= dz * f;
+      }
+      a.vx -= a.x * .012 * alpha; a.vy -= a.y * .012 * alpha; a.vz -= a.z * .012 * alpha;
+    }
+    for (const e of es) {
+      const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, dz = e.b.z - e.a.z, d = Math.hypot(dx, dy, dz) || 1, want = e.hub ? 190 : 170 - e.w * 100;
+      const f = (d - want) / d * (e.hub ? .02 : .05 + e.w * .08) * alpha;
+      e.a.vx += dx * f; e.a.vy += dy * f; e.a.vz += dz * f; e.b.vx -= dx * f; e.b.vy -= dy * f; e.b.vz -= dz * f;
+    }
+    const cap = (v) => Math.max(-30, Math.min(30, v));
+    for (const n of act) { n.vx *= .82; n.vy *= .82; n.vz *= .82; n.x += cap(n.vx); n.y += cap(n.vy); n.z += cap(n.vz); }
+    alpha = Math.max(.02, alpha * .992);
+  }
+
+  // ---------- Disegno: prospettiva, filamenti curvi, impulsi che scorrono ----------
+  function project(p, out) {
+    const cyw = Math.cos(view.yaw), syw = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+    const x = p.x - view.tx, y = p.y - view.ty, z = p.z - view.tz;
+    const x1 = x * cyw - z * syw, z1 = x * syw + z * cyw, y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp + view.dist;
+    const k = z2 > 30 ? Math.min(W, H) * .95 / z2 : 0;
+    out.sx = W / 2 + x1 * k; out.sy = H / 2 + y2 * k; out.sk = k; out.sz = z2;
+  }
+  function draw(now) {
+    const t = now / 1000;
+    g.setTransform(D, 0, 0, D, 0, 0); g.globalCompositeOperation = 'source-over'; g.fillStyle = '#04060a'; g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+    const o = {};
+    for (const d of dust) {  // polvere di stelle lontane: gira con lo sguardo e dà profondità
+      project(d, o); if (!o.sk) continue;
+      g.globalAlpha = .22 + .18 * Math.sin(t * .9 + d.p); g.fillStyle = '#aab8d8'; g.fillRect(o.sx, o.sy, d.s, d.s);
+    }
+    for (const n of nodes) project(n, n);
+    const es = live(), near = new Set(), focus = sel || hover;
+    if (focus) { near.add(focus); for (const e of es) { if (e.a === focus) near.add(e.b); if (e.b === focus) near.add(e.a); } }
+    const fade = (z) => Math.max(.12, Math.min(1, 1.25 - z / (view.dist * 1.9)));
+    for (const e of es) {
+      const a = e.a, b = e.b; if (!a.sk || !b.sk) continue;
+      const on = focus && (a === focus || b === focus), dx = b.sx - a.sx, dy = b.sy - a.sy;
+      const cx = (a.sx + b.sx) / 2 - dy * e.bend, cy = (a.sy + b.sy) / 2 + dx * e.bend, depth = fade((a.sz + b.sz) / 2);
+      const col = (KIND[(a.kind === 'me' ? b : a).kind] || ['', '#8fa6d8'])[1];
+      g.globalAlpha = (on ? .85 : focus ? .05 : e.hub ? .1 : .1 + (e.w - .35) * .55) * depth;
+      g.strokeStyle = on ? '#ffffff' : col; g.lineWidth = on ? 1.5 : .6 + (e.w - .35) * 1.4;
+      g.beginPath(); g.moveTo(a.sx, a.sy); g.quadraticCurveTo(cx, cy, b.sx, b.sy); g.stroke();
+      if (on || (!focus && e.w > thr() + .06)) {  // l'impulso: un punto di luce che corre lungo il filamento
+        const u = (t * (on ? .45 : e.sp) + e.ph) % 1, v = 1 - u, px = v * v * a.sx + 2 * v * u * cx + u * u * b.sx, py = v * v * a.sy + 2 * v * u * cy + u * u * b.sy, r = (on ? 7 : 4.5) * Math.sin(u * Math.PI);
+        g.globalAlpha = (on ? .95 : .6) * depth; g.drawImage(sprite(col), px - r, py - r, r * 2, r * 2);
+      }
+    }
+    const order = nodes.filter((n) => shown(n) && n.sk).sort((a, b) => b.sz - a.sz), labels = [];
+    for (const n of order) {
+      const match = query && n.text.toLowerCase().includes(query), dim = (focus && !near.has(n)) || (query && !match && !near.has(n));
+      const depth = fade(n.sz), r = radius(n) * n.sk * (2.6 + .25 * Math.sin(t * 1.7 + n.tw)) * (n === sel || match ? 1.5 : 1), col = (KIND[n.kind] || ['', '#888'])[1];
+      n.sr = Math.max(7, r * .45);
+      g.globalAlpha = (dim ? .12 : 1) * depth; g.drawImage(sprite(col), n.sx - r, n.sy - r, r * 2, r * 2);
+      if (!dim && (n.kind === 'me' || near.has(n) || match || n.deg >= 6 || n.sk > 1.5)) labels.push(n);
+    }
+    g.globalCompositeOperation = 'source-over'; g.textAlign = 'center'; g.textBaseline = 'top';
+    for (const n of labels) {
+      const big = n === focus || n.kind === 'me';
+      g.globalAlpha = big ? 1 : Math.min(.85, fade(n.sz)); g.font = `${big ? 13 : 11}px ui-sans-serif, system-ui, sans-serif`; g.fillStyle = '#e8edf5';
+      g.fillText(short(n.text, near.has(n) ? 44 : 26), n.sx, n.sy + n.sr + 5);
+    }
+    g.globalAlpha = 1;
+  }
+  function tick(now) {
+    if (alpha > .021) step();
+    if (!ptrs.size && !sel && now - idle > 2500) view.yaw += .0012;  // a riposo la volta gira piano
+    draw(now); requestAnimationFrame(tick);
+  }
+
+  // ---------- Scheda di un ricordo ----------
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  function pick(n, center) {
+    sel = n; $('side').classList.toggle('on', !!n);
+    if (!n) return;
+    const [label, color] = KIND[n.kind] || [n.kind, '#888'];
+    const links = live().filter((e) => e.a === n || e.b === n).map((e) => ({ n: e.a === n ? e.b : e.a, w: e.w, hub: e.hub })).sort((a, b) => b.w - a.w);
+    const pill = el('span', { className: 'pill' }, el('i'), label); pill.style.setProperty('--c', color);
+    const when = n.at ? new Date(n.at * 1000).toLocaleDateString('it-CH', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const src = n.kind === 'me' ? 'Da qui partono le cose che Jarvis sa di te, quelle in sospeso e i momenti vostri.' : [n.source === 'said' ? 'detto da te' : n.id[0] === 'm' && n.kind !== 'episode' && n.kind !== 'habit' ? 'dedotto' : '', when].filter(Boolean).join(' · ');
+    $('body').replaceChildren(pill, el('p', { textContent: n.kind === 'me' ? 'Tu' : n.text }), el('small', { textContent: src }),
+      el('h3', { textContent: links.length ? 'Collegato a ' + links.length + (links.length === 1 ? ' ricordo' : ' ricordi') : 'Nessun collegamento a questa soglia' }),
+      ...links.map((l) => {
+        const b = el('button', { className: 'near' }, el('i'), el('span', { textContent: l.n.text }), el('em', { textContent: l.hub ? '' : Math.round(l.w * 100) + '%' }));
+        b.style.setProperty('--c', (KIND[l.n.kind] || ['', '#888'])[1]); b.onclick = () => pick(l.n, true); return b;
+      }));
+    $('side').scrollTop = 0;
+    if (center) glide(n);
+  }
+  function glide(n) {  // lo sguardo si sposta sulla stella scelta, con dolcezza
+    const from = { ...view }, to = { tx: n.x, ty: n.y, tz: n.z, dist: Math.min(view.dist, 520) }, t0 = performance.now();
+    const go = (t) => { const p = Math.min(1, (t - t0) / 600), s = 1 - (1 - p) ** 3; for (const k in to) view[k] = from[k] + (to[k] - from[k]) * s; if (p < 1) requestAnimationFrame(go); };
+    requestAnimationFrame(go);
+  }
+  $('close').onclick = () => pick(null);
+
+  // ---------- Girare attorno, avvicinarsi, toccare ----------
+  function at(px, py) {
+    let best = null, bz = 1e9;
+    for (const n of nodes) { if (!shown(n) || !n.sk) continue; if (Math.hypot(n.sx - px, n.sy - py) < (n.sr || 8) + 9 && n.sz < bz) { bz = n.sz; best = n; } }
+    return best;
+  }
+  const ptrs = new Map(); let moved = 0, pinch = 0;
+  const zoom = (f) => { view.dist = Math.max(140, Math.min(3200, view.dist / f)); };
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; cv.classList.add('drag');
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = ptrs.get(e.pointerId);
+    if (!p) { hover = at(e.clientX, e.clientY); cv.style.cursor = hover ? 'pointer' : ''; return; }
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy); idle = performance.now();
+    if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch) zoom(d / pinch);
+      pinch = d;
+    } else { view.yaw -= dx * .006; view.pitch = Math.max(-1.45, Math.min(1.45, view.pitch + dy * .006)); }
+  });
+  const up = (e) => {
+    if (!ptrs.delete(e.pointerId)) return;
+    if (moved < 6) { const n = at(e.clientX, e.clientY); pick(n, !!n); }
+    pinch = 0; idle = performance.now(); if (!ptrs.size) cv.classList.remove('drag');
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); idle = performance.now(); zoom(Math.exp(-e.deltaY * .0015)); }, { passive: false });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') pick(null); });
+  $('thr').oninput = () => { degrees(); alpha = .5; if (sel) pick(sel); };
+  $('q').oninput = () => {
+    query = $('q').value.trim().toLowerCase();
+    const hits = query ? nodes.filter((n) => shown(n) && n.text.toLowerCase().includes(query)) : [];
+    if (hits.length === 1) pick(hits[0], true);
+  };
+  window.memoryMap = { get nodes() { return nodes; }, get edges() { return edges; }, pick: (id) => pick(byId[id], true), view };
+  load();
+})();
+</script>
+</body>
+</html>

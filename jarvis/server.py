@@ -928,6 +928,20 @@ async def memory_page() -> FileResponse:
     return FileResponse(Path(__file__).parent / "ui" / "memory.html", headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/map", include_in_schema=False)
+async def map_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "map.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/memory/graph", dependencies=[Depends(auth)])
+async def memory_graph() -> dict:
+    """La mappa dei ricordi: nodi (ricordi, fili aperti, momenti) e collegamenti per vicinanza di significato."""
+    f = state["bg"].friend
+    extra = [{"id": f"t{t['id']}", "kind": "thread", "text": t["text"], "at": t["since"]} for t in f.threads()]
+    extra += [{"id": f"s{m['id']}", "kind": "moment", "text": m["text"], "at": m["at"]} for m in f.moments()]
+    return await asyncio.to_thread(state["memory"].graph, extra)
+
+
 @app.get("/v1/memory", dependencies=[Depends(auth)])
 async def memory_list() -> list[dict]:
     return await asyncio.to_thread(state["memory"].list, None, 2000)
