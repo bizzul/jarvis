@@ -532,17 +532,11 @@
   let W = 0, H = 0, M = 0, cx = 0, cy = 0;
   function resize() {
     const d = Math.min(devicePixelRatio || 1, 2);
-    W = cv.clientWidth || innerWidth; H = cv.clientHeight || innerHeight; M = Math.min(W, H);  // la misura vera del disegno: all'avvio della web app iOS a volte dà una finestra sbagliata e poi non avvisa cx = W / 2; cy = H * (KIOSK ? 0.46 : CAR ? 0.40 : 0.44);  // in kiosk sotto c'è solo il testo della risposta: Jarvis sta quasi al centro
+    W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.46 : CAR ? 0.40 : 0.44);  // in kiosk sotto c'è solo il testo della risposta: Jarvis sta quasi al centro
     cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
     $('sky').width = W; $('sky').height = H;  // il cielo è tutto sfumato: un pixel per punto basta
   }
   addEventListener('resize', resize); resize();
-  // Se la finestra cambia misura senza dirlo (avvio della web app, rotazione, ritorno in primo piano) il disegno resterebbe stirato.
-  const refit = () => { if ((cv.clientWidth && cv.clientWidth !== W) || (cv.clientHeight && cv.clientHeight !== H)) resize(); };
-  if (window.ResizeObserver) new ResizeObserver(refit).observe(cv);
-  window.visualViewport?.addEventListener('resize', refit);
-  for (const ev of ['pageshow', 'orientationchange', 'visibilitychange']) addEventListener(ev, () => setTimeout(refit, 60));
-  setInterval(refit, 2000);
   const N = 260, LIPS = Math.floor(N * 0.74), TAU = Math.PI * 2, R = Math.random;
   const P = Array.from({ length: N }, (_, i) => ({
     x: R() * W, y: R() * H, vx: 0, vy: 0,
