@@ -1282,6 +1282,7 @@
       photoSet(c.toDataURL('image/jpeg', 0.82).split(',')[1]); $('text').focus();
     } catch { photoSet(''); }
   };
+  let typed = false;  // la richiesta in partenza è stata scritta nella barra, non detta
   async function send(text, whisper, shown) {  // whisper: true/false se il microfono l'ha misurato
     text = text.trim();
     if (!text && photo) text = 'Guarda questa foto.';
@@ -1291,7 +1292,8 @@
     const my = turn, ctl = asking = new AbortController();
     mine = true;
     setText($('heard'), shown || text);
-    setState('thinking'); resetSpeech(true);
+    const written = typed; typed = false;
+    setState('thinking'); resetSpeech(!written);  // a una richiesta scritta risponde solo per iscritto
     if (DEMO) return demoReply();
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
     try {
@@ -1887,7 +1889,7 @@
   $('voice').onclick = () => { voiceOn = !voiceOn; store.set('jarvis_voice', voiceOn ? 'on' : 'off'); $('voice').setAttribute('aria-pressed', voiceOn); if (!voiceOn) { window.speechSynthesis?.cancel(); stopAudio(); } };
   $('mic').onclick = cv.onclick = listen;
   if (!SR && !canRecord) $('mic').hidden = true;
-  $('bar').onsubmit = (e) => { e.preventDefault(); talk = false; const v = $('text').value; $('text').value = ''; send(v); };
+  $('bar').onsubmit = (e) => { e.preventDefault(); talk = false; typed = true; const v = $('text').value; $('text').value = ''; send(v); };
   addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); listen(); } });
   $('gateForm').onsubmit = (e) => { e.preventDefault(); const t = $('token').value.trim(); if (t) { pairing = 0; enter(t); } };
 
