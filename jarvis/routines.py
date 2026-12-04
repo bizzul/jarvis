@@ -55,6 +55,9 @@ class Routines:
     def home(self) -> bool:
         return self._state(self.s.person_entity) == "home"
 
+    def guests(self) -> bool:
+        return self._state(self.s.guests_entity) == "on"
+
     def _once(self, key: str) -> bool:
         """True la prima volta che si vede questa chiave oggi (resiste ai riavvii)."""
         key = f"{self.brain.now():%Y-%m-%d}:{key}"
@@ -160,7 +163,7 @@ class Routines:
         if ex is None:
             return
         self.memory.set(f"exercise:{now:%Y-%m-%d}", f"{ex[0]:.0f}/{ex[1]:.0f}")  # per il buongiorno di domani
-        if now.hour < self.s.coach_hour or now.hour >= self.s.quiet_start_hour or not self.home() or ex[0] >= ex[1]:
+        if now.hour < self.s.coach_hour or now.hour >= self.s.quiet_start_hour or not self.home() or self.guests() or ex[0] >= ex[1]:
             return
         if self.bg._may_speak(priority=True) or not self._once("coach"):
             return

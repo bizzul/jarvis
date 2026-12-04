@@ -186,6 +186,12 @@ class Brain:
         lines = [f"Ora: {self.now():%A %d %B %Y, %H:%M}", f"Stanza: {room or 'sconosciuta'}"]
         if (who := self._speaker(room)):
             lines.append(who)
+        modes = self.tools.ha.states
+        if modes.get(self.s.guests_entity, {}).get("state") == "on":
+            lines.append(f"Modalità ospiti attiva ({self.s.guests_entity}): ci sono ospiti in casa. Non dire ad alta voce cose personali "
+                         "(posta, impegni, salute, conti) se non te le chiede lui in modo esplicito; resta cordiale con tutti.")
+        if modes.get(self.s.vacation_entity, {}).get("state") == "on":
+            lines.append(f"Modalità vacanza attiva ({self.s.vacation_entity}): la casa è vuota per giorni, gli avvisi vanno sul telefono.")
         if self.hush and (quiet := self.hush.context()):
             lines.append(quiet)
         if new_session and (intro := self._session_intro()):

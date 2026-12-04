@@ -73,6 +73,7 @@ async def lifespan(_: FastAPI):
     async def visitor_speak(text: str, expects_reply: bool) -> None:  # lo squillo si annuncia anche di notte
         if not any(s["state"] == "home" for e, s in ha.states.items() if e.startswith("person.")):
             log.info("squillo non annunciato: nessuno in casa")
+            await routines._notify("Jarvis: hanno suonato", text.replace(" Vuoi che apra?", ""))  # fuori casa: sul telefono
             return
         await bg._speak(text, expects_reply)
 
@@ -293,6 +294,7 @@ async def routines_now() -> dict:
     return {
         "home": r.home(), "upcoming": events, "exercise": r.exercise(), "left_on": r.left_on(), "maintenance": h.maintenance(),
         "energy": h.energy(), "morning": await h.morning(), "outside": h.outside(), "scheduled": h.scheduled(), "car_home": h._car_home(),
+        "today": h.today(), "guests": r.guests(), "reminders": state["reminders"].listing(),
     }
 
 

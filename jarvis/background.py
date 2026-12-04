@@ -265,6 +265,8 @@ class Background:
         q0, q1 = self.s.quiet_start_hour, self.s.quiet_end_hour
         if (q0 > q1 and (now.hour >= q0 or now.hour < q1)) or (q0 <= q1 and q0 <= now.hour < q1):
             return "ore di silenzio"
+        if not priority and self.ha.states.get(self.s.guests_entity, {}).get("state") == "on":
+            return "ci sono ospiti"
         day_start = now.replace(hour=0, minute=0, second=0).timestamp()
         self._spoken_today = [x for x in self._spoken_today if x[0] >= day_start]
         if not priority and len(self._spoken_today) >= self.s.proactive_max_per_day:

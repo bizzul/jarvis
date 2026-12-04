@@ -71,7 +71,10 @@ class House:
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
         if not old or not new or old["state"] == new["state"] or "unavailable" in (old["state"], new["state"]):
             return
-        if entity_id in self.s.fridge_doors:
+        if entity_id == self.s.vacation_entity and new["state"] == "on":
+            left = self.r.left_on()
+            await self.r._notify("Jarvis: modalità vacanza", "Da ora ti scrivo qui invece di parlare in casa. " + ("In casa è rimasto: " + ", ".join(left[:10]) + "." if left else "In casa è tutto spento e chiuso."))
+        elif entity_id in self.s.fridge_doors:
             if new["state"] == "on":
                 self._doors[entity_id] = time.time()
             else:
@@ -276,7 +279,7 @@ class House:
         if self.brain.now().hour != self.s.evening_hour or not self.r._once("evening"):
             return
         facts = self.today()
-        if not self.r.home():
+        if not self.r.home() or self.r.guests():  # fuori casa, o con ospiti: per iscritto
             await self.r._notify("Jarvis: riassunto della sera", "\n".join(facts))
             return
         await self.bg.proactive_tick(
