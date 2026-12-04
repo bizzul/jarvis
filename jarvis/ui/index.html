@@ -199,7 +199,7 @@
   const speech = { raw: '', text: '', pos: 0, sync: -1, done: true, tts: false, cont: false };
   const cleanText = (t) => t.replace(/\[[^\[\]\n]{1,30}\]\s?/g, '').replace(/\[[^\]\n]{0,30}$/, '');  // via le indicazioni di tono
   function resetSpeech(tts) {
-    speechSynthesis?.cancel(); stopAudio();
+    window.speechSynthesis?.cancel(); stopAudio();
     Object.assign(speech, { raw: '', text: '', pos: 0, sync: -1, done: false, tts: !!tts && voiceOn && (serverVoice || 'speechSynthesis' in window), cont: false });
     pending = ''; queued = 0; sayNote(''); cueAt = -1; cueLast = '';
   }
@@ -897,19 +897,23 @@
 
   async function follow() {  // ciò che succede dagli speaker di casa
     for (;;) {
+      const stop = new AbortController();
       try {
-        const r = await fetch('/v1/events', { headers: auth() });
+        const r = await fetch('/v1/events', { headers: auth(), signal: stop.signal });
         if (r.status === 401) return gate();
         for await (const [event, data] of sse(r)) {
-          if (event === 'satellite') { satellite(data.state); continue; }
-          if (data.client === CLIENT) continue;
-          if (event === 'user') { setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
-          else if (event === 'delta') feed(data.text);
-          else if (event === 'ui') ui(data);
-          else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
-          else if (event === 'say') { setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
+          try {  // un evento che va storto non deve far cadere il flusso
+            if (event === 'satellite') { satellite(data.state); continue; }
+            if (data.client === CLIENT) continue;
+            if (event === 'user') { setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
+            else if (event === 'delta') feed(data.text);
+            else if (event === 'ui') ui(data);
+            else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
+            else if (event === 'say') { setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
+          } catch (err) { console.warn('evento', event, err); }
         }
       } catch {}
+      stop.abort();  // chiude davvero il flusso vecchio: il browser ne tiene aperti pochi per volta
       await new Promise((ok) => setTimeout(ok, 3000));
     }
   }
@@ -1001,7 +1005,7 @@
   }
   function listen() {
     if (rec) return rec.stop();
-    speechSynthesis?.cancel(); stopAudio(); audio();
+    window.speechSynthesis?.cancel(); stopAudio(); audio();
     if (serverVoice && canRecord) return record();
     if (!window.isSecureContext) return sayNote('Su questo indirizzo il browser non concede il microfono: serve l\'indirizzo https di Jarvis.');
     if (!SR) return $('text').focus();
@@ -1021,7 +1025,7 @@
   // ---------- Comandi ----------
   let voiceOn = store.get('jarvis_voice') !== 'off';
   $('voice').setAttribute('aria-pressed', voiceOn);
-  $('voice').onclick = () => { voiceOn = !voiceOn; store.set('jarvis_voice', voiceOn ? 'on' : 'off'); $('voice').setAttribute('aria-pressed', voiceOn); if (!voiceOn) { speechSynthesis?.cancel(); stopAudio(); } };
+  $('voice').onclick = () => { voiceOn = !voiceOn; store.set('jarvis_voice', voiceOn ? 'on' : 'off'); $('voice').setAttribute('aria-pressed', voiceOn); if (!voiceOn) { window.speechSynthesis?.cancel(); stopAudio(); } };
   $('mic').onclick = cv.onclick = listen;
   if (!SR && !canRecord) $('mic').hidden = true;
   $('bar').onsubmit = (e) => { e.preventDefault(); talk = false; const v = $('text').value; $('text').value = ''; send(v); };
