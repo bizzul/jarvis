@@ -367,6 +367,11 @@ EXTRA_TOOLS = [
     _tool("energy_week", "Consumi di energia degli ultimi giorni: casa, pompa di calore e auto, divisi tra tariffa alta e bassa, con la spesa stimata e il risparmio della ricarica in tariffa bassa.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),
     _tool("hammam_at", "Fa trovare l'hammam pronta a un'ora ('prepara l'hammam per le 17'): scrive l'ora in Home Assistant, che la accende da solo con l'anticipo giusto e avvisa quando è a temperatura. Per accenderla subito usa lo script prepara_hammam. Con at vuoto toglie la programmazione.",
           {"at": {"type": "string", "description": "A che ora deve essere pronta, ora locale: AAAA-MM-GG HH:MM. Vuoto per annullare."}}, ["at"]),
+    _tool("phone_links", "Manda sul telefono una notifica con uno o più link da aprire (prodotti trovati, una pagina di confronto, un articolo): toccandola si apre il primo, gli altri sono bottoni. Usalo quando chiede un link o di confrontare prodotti: a voce i link non si possono dire. "
+          "Per confrontare prodotti di Galaxus metti come primo link la pagina di confronto https://www.galaxus.ch/it/comparison/ID-ID (gli id dei prodotti trovati, uniti da un trattino, fino a 4) e poi le pagine dei singoli prodotti.",
+          {"title": {"type": "string", "description": "Titolo breve della notifica."}, "text": {"type": "string", "description": "Una o due frasi: cosa sono i link e il consiglio in breve."},
+           "links": {"type": "array", "maxItems": 3, "items": {"type": "object", "properties": {"label": {"type": "string", "description": "Nome corto del bottone, massimo 25 caratteri."}, "url": {"type": "string"}}, "required": ["label", "url"]}}},
+          ["title", "text", "links"]),
     _tool("cat_photo", "Manda sul telefono l'ultima foto del gatto alla mangiatoia e dice cosa si vede.", {}, []),
     _tool("car_charge_now", "Fa ripartire subito la ricarica dell'auto quando è stata messa in pausa per aspettare la tariffa bassa (lo fa un'automazione di Home Assistant, che poi per dodici ore non la ferma più).", {}, []),
     _tool(
@@ -521,6 +526,9 @@ class ToolBox:
 
     async def _hammam_at(self, at: str) -> str:
         return await self.extras.hammam_at(at)
+
+    async def _phone_links(self, title: str, text: str, links: list[dict]) -> str:
+        return await self.extras.phone_links(title, text, links)
 
     async def _cat_photo(self) -> str:
         return await self.extras.cat_photo()

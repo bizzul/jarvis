@@ -643,6 +643,16 @@ class Extras(More):
         self.log("azione", f"Hammam pronta per le {when:%H:%M}")
         return f"fatto: Home Assistant accende l'hammam alle {start:%H:%M}, {lead} minuti prima, per averla pronta alle {when:%H:%M} del {when:%d.%m}; quando la cabina è a temperatura arriva l'avviso. Se dopo due ore è ancora accesa la spegne"
 
+    async def phone_links(self, title: str, text: str, links: list[dict]) -> str:
+        good = [{"label": str(k.get("label") or "Apri")[:25], "url": str(k.get("url") or "").strip()} for k in (links or []) if str(k.get("url") or "").strip().startswith("https://")][:3]
+        if not good:
+            return "nessun link valido: servono indirizzi che iniziano con https://"
+        if not self.s.notify_service:
+            return "non ho un telefono a cui mandare notifiche"
+        data = {"url": good[0]["url"], "clickAction": good[0]["url"], "actions": [{"action": "URI", "title": k["label"], "uri": k["url"]} for k in good]}
+        await self.ha.call_service("notify", self.s.notify_service, {"title": title.strip()[:60] or "Jarvis", "message": text.strip()[:400], "data": data})
+        return f"mandati sul telefono {len(good)} link: toccando la notifica si apre il primo"
+
     def costs_data(self, days: int = 14) -> dict:
         data = self._days(max(1, min(days, 90)))
         models: dict[str, float] = {}
