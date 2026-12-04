@@ -11,6 +11,7 @@ from .config import Settings
 from .ha import HomeAssistant
 from .mail import Mail
 from .mcp_client import McpHub
+from .media import Music, Video
 from .paperclip import Paperclip
 from .travel import Travel
 from .visitors import Visitors
@@ -197,7 +198,36 @@ TRAVEL_TIME = _tool(
     {"destination": {"type": "string", "description": "Indirizzo o luogo, il più preciso possibile, con la città."}},
     ["destination"],
 )
-CONVERSATION_TOOLS = [TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
+MUSIC = _tool(
+    "music",
+    "Musica di Spotify sugli speaker di casa. Usalo per ogni richiesta di musica ('metti i Pink Floyd', 'musica in tutta "
+    "la casa', 'sposta la musica in cucina', 'pausa', 'la prossima', 'alza il volume'): non usare home_call per Spotify. "
+    "play cerca e fa partire (query = artista, brano, album o playlist); move sposta ciò che suona su un altro speaker; "
+    "pause, resume, next, previous; volume (0-100); status dice cosa suona; devices elenca gli speaker. Il risultato dice "
+    "se la musica è partita davvero: se dice di no, riferiscilo, non fingere.",
+    {
+        "action": {"type": "string", "enum": ["play", "move", "pause", "resume", "next", "previous", "volume", "status", "devices"]},
+        "query": {"type": "string", "description": "Cosa mettere (solo play)."},
+        "kind": {"type": "string", "enum": ["any", "track", "album", "artist", "playlist"], "description": "Che cosa è la query, se è chiaro."},
+        "where": {"type": "string", "description": "Speaker o gruppo, es. 'Everywhere' (tutte le Alexa). Vuoto = dove sta già suonando, altrimenti tutta la casa."},
+        "volume": {"type": "integer", "description": "0-100 (solo volume)."},
+    },
+    ["action"],
+)
+YOUTUBE = _tool(
+    "youtube",
+    "Video di YouTube sullo schermo di Jarvis (concerti dal vivo, dirette, tutorial...). search cerca e mostra sullo "
+    "schermo una lista numerata: dilla in breve (due o tre titoli) e chiedi quale; play avvia il video scelto, index = "
+    "numero nella lista dell'ultima ricerca ('il secondo' = 2; se la richiesta è precisa e il primo risultato è quello "
+    "giusto, avvialo subito dopo la ricerca); stop chiude il video o la lista.",
+    {
+        "action": {"type": "string", "enum": ["search", "play", "stop"]},
+        "query": {"type": "string", "description": "Cosa cercare (solo search)."},
+        "index": {"type": "integer", "description": "Numero nella lista, da 1 (solo play)."},
+    },
+    ["action"],
+)
+CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 _SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, SPEAK)}
 
@@ -210,6 +240,8 @@ class ToolBox:
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
         self.travel = Travel(ha, memory)
+        self.music = Music(ha, settings.music_default)
+        self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
@@ -233,6 +265,17 @@ class ToolBox:
         except Exception as err:  # noqa: BLE001 - l'errore torna al modello
             log.warning("tool %s fallito: %s", name, err)
             return f"errore: {err}", True
+
+    async def _music(self, action: str, query: str = "", kind: str = "any", where: str = "", volume: int | None = None) -> str:
+        out = await self.music.run(action, query, kind, where, volume)
+        if self.ui and action in ("play", "move"):
+            self.ui.action("media_player", action)
+        return out
+
+    async def _youtube(self, action: str, query: str = "", index: int = 0) -> str:
+        if self.video is None:
+            return "schermo non disponibile"
+        return await self.video.run(action, query, index)
 
     async def _travel_time(self, destination: str) -> str:
         route = await self.travel.route(destination)

@@ -70,6 +70,7 @@ class Settings(BaseSettings):
 
     # Sottovoce: Jarvis sussurra se glielo chiedi, se sussurri tu, e in questi casi di casa
     whisper_states: str = "input_select.omar_status=sleeping,input_boolean.bedtime=on"  # entità=stato, separati da virgola
+    music_default: str = "Everywhere"  # speaker o gruppo Spotify usato quando non si dice dove
     whisper_dark: bool = True  # di notte (ore di silenzio) con tutte le luci spente
     # pezzi di entity_id delle "luci" che non illuminano la casa: LED di stato, esterno, garage, forno…
     whisper_ignore_lights: str = (

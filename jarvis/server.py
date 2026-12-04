@@ -19,6 +19,7 @@ from .brain import Brain
 from .config import Settings
 from .ha import HomeAssistant
 from .hush import Hush
+from .media import Video
 from .memory import Memory
 from .routines import Routines
 from .tools import ToolBox
@@ -45,6 +46,7 @@ async def lifespan(_: FastAPI):
     bg = Background(settings, ha, memory, brain, tools)
     voice = Voice(settings)
     ui_bridge = tools.ui = UiBridge(ha, brain.bus, settings.data_dir)
+    tools.video = Video(brain.bus)
     hush = brain.hush = Hush(settings, ha, brain.bus, brain.now)
 
     async def timer_done(name: str) -> None:  # allo scadere Jarvis lo dice dallo speaker
@@ -209,6 +211,8 @@ async def converse(body: ConverseIn) -> StreamingResponse:
         bus.publish({"type": "user", "text": body.text, "client": body.client})
         state["hush"].hear(body.text, body.whisper)
         tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
+        if video := state["brain"].tools.video:
+            video.origin = body.client or ""  # lista e video vanno sulla pagina che ha chiesto
         stream = state["brain"].converse(body.text, body.room)
         try:
             async for delta in stream if tags else strip_tags_stream(stream):
