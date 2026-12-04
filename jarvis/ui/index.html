@@ -1556,17 +1556,16 @@
     el.onclick = (e) => { if (e.target === el && liveBox === o) closeLive(true); };
     frame.onclick = () => { if (vid.muted) { vid.muted = false; vid.play().catch(() => {}); say(o.tip || ''); } };
 
-    if (d.talk && canRecord) {  // tieni premuto e parla: la frase suona dall'altoparlante del campanello
-      const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Tieni premuto per parlare a chi è fuori');
+    if (d.talk && canRecord) {  // un tocco e parli, un altro tocco e la frase suona dall'altoparlante del campanello (il tocco serve all'iPhone per chiedere il microfono)
+      const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Parla a chi è fuori: tocca, parla, tocca di nuovo');
       b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
-      o.tip = 'Tieni premuto il microfono per parlare';
+      o.tip = 'Tocca il microfono, parla, tocca di nuovo';
       let mr = null, stream = null, chunks = [], cut = 0, held = false;
       const stop = () => { held = false; clearTimeout(cut); if (mr && mr.state !== 'inactive') mr.stop(); else { stream?.getTracks().forEach((t) => t.stop()); stream = null; } b.classList.remove('rec'); };
       o.stopRec = stop;
-      b.onpointerdown = async (e) => {
-        e.preventDefault(); if (held || mr) return;
-        held = true; b.classList.add('rec'); vid.muted = true; say('Parla…'); chunks = [];
-        try { b.setPointerCapture(e.pointerId); } catch {}
+      b.onclick = async () => {
+        if (held || mr) return stop();
+        held = true; b.classList.add('rec'); vid.muted = true; say('Parla… poi tocca di nuovo'); chunks = [];
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
         catch (err) { held = false; b.classList.remove('rec'); vid.muted = false; say('Il microfono non parte'); return; }
         if (!held) { stream.getTracks().forEach((t) => t.stop()); stream = null; vid.muted = false; say(o.tip); return; }  // rilasciato subito
@@ -1585,8 +1584,22 @@
         };
         m.start(250); cut = setTimeout(stop, 20000);
       };
-      b.onpointerup = b.onpointercancel = stop;
-      b.oncontextmenu = (e) => e.preventDefault();
+      cap.append(b);
+    }
+    else if (d.talk && KIOSK && ROOM) {  // display a parete: la pagina non ha il microfono, ascolta lo speaker del display e Jarvis riferisce fuori
+      const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Parla a chi è fuori');
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+      o.tip = 'Tocca il microfono e di\' la frase';
+      let busy = 0;
+      b.onclick = async () => {
+        if (busy) return;
+        busy = 1; b.classList.add('rec'); vid.muted = true; say('Di\' la frase dopo il segnale…');
+        try {
+          const r = await fetch('/v1/door/' + cam + '/listen', { method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ room: ROOM }) });
+          if (!r.ok) say('Qui non riesco ad ascoltare');
+        } catch { say('Qui non riesco ad ascoltare'); }
+        setTimeout(() => { busy = 0; if (liveBox === o) { b.classList.remove('rec'); vid.muted = false; say(o.tip); } }, 14000);
+      };
       cap.append(b);
     }
     else if (d.talk) o.tip = 'Per parlare: «Jarvis, digli che…»';  // qui la pagina non ha il microfono

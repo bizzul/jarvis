@@ -131,6 +131,26 @@ class Live:
             self.current = None
             self.bus.publish({"type": "live", "id": live_id, "close": True})
 
+    async def listen(self, name: str, room: str) -> None:
+        """Dal display a parete: lo speaker di quella stanza ascolta una frase, che poi va dritta al campanello."""
+        cam, _entity = self.camera(name)
+        if not self.speaker(cam):
+            raise LookupError("qui non c'è un altoparlante")
+        key = room.strip().lower()
+        sats = [e for e, s in self.ha.states.items() if e.startswith("assist_satellite.") and s["state"] not in ("unavailable", "unknown")
+                and (self.ha.entity_area.get(e) or "").lower() == key]
+        if not sats:
+            raise LookupError("in questa stanza non c'è uno speaker che ascolta")
+        sat = self.s.ring_satellite if self.s.ring_satellite in sats else sats[0]
+        self.relay = (cam, time.time() + 30)
+        await self.ha.call_service("assist_satellite", "start_conversation", {"entity_id": sat, "start_message": "Dimmi."})
+
+    def take_relay(self) -> str:
+        """La telecamera a cui riferire la prossima frase detta a uno speaker, se è stata chiesta da poco."""
+        cam, until = getattr(self, "relay", ("", 0))
+        self.relay = ("", 0)
+        return cam if time.time() < until else ""
+
     # ---------- Voce ----------
 
     def clip(self, key: str) -> tuple[bytes, str] | None:

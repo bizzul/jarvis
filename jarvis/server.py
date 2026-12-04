@@ -362,6 +362,20 @@ async def door_talk(camera: str, request: Request) -> dict:
     return {"ok": True}
 
 
+class ListenIn(BaseModel):
+    room: str
+
+
+@app.post("/v1/door/{camera}/listen", dependencies=[Depends(auth)])
+async def door_listen(camera: str, body: ListenIn) -> dict:
+    """Display senza microfono nella pagina: ascolta lo speaker della stanza, e la frase va al campanello."""
+    try:
+        await state["live"].listen(camera, body.room)
+    except Exception as err:  # noqa: BLE001
+        raise _live_fail(err) from err
+    return {"ok": True}
+
+
 @app.get("/v1/door/clip/{key}.{ext}")
 async def door_clip(key: str, ext: str) -> Response:
     """L'audio che Home Assistant viene a prendere: indirizzo a caso, valido pochi minuti."""
@@ -470,6 +484,13 @@ async def converse(body: ConverseIn) -> StreamingResponse:
     async def gen():
         full = ""
         bus.publish({"type": "user", "text": body.text, "client": body.client})
+        if not body.client and (cam := state["live"].take_relay()):  # frase chiesta dal tasto sul display: va dritta al campanello
+            out = await state["live"].say(body.text, cam)
+            full = "Detto." if out.startswith("detto") else "Non sono riuscito a farlo sentire fuori."
+            yield _sse("delta", {"text": full})
+            yield _sse("done", {"continue_conversation": False})
+            bus.publish({"type": "done", "text": full, "client": body.client})
+            return
         state["hush"].hear(body.text, body.whisper)
         tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
         if video := state["brain"].tools.video:
