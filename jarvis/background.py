@@ -23,7 +23,15 @@ ARCHIVE_SCHEMA = {
     "properties": {
         "summary": {"type": "string"},
         "profile": {"type": "array", "items": {"type": "string"}},
-        "facts": {"type": "array", "items": {"type": "string"}},
+        "facts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "said": {"type": "boolean"}},
+                "required": ["text", "said"],
+                "additionalProperties": False,
+            },
+        },
     },
     "required": ["summary", "profile", "facts"],
     "additionalProperties": False,
@@ -149,22 +157,28 @@ class Background:
                 f"assistente di casa ({self.brain.now():%d/%m/%Y %H:%M}).\n\n<conversazione>\n{text}\n</conversazione>\n\n"
                 "Prepara ciò che Jarvis deve ricordare in futuro:\n"
                 "- summary: due o tre frasi, con la data, su cosa si è parlato, a che punto è rimasto il "
-                "ragionamento e cosa resta aperto.\n"
-                "- profile: fatti stabili sulla persona emersi qui (gusti, relazioni, lavoro, salute, preferenze "
-                "sulla casa). Frasi complete e autosufficienti. Vuoto se non c'è nulla di nuovo.\n"
-                "- facts: informazioni puntuali utili più avanti (decisioni, impegni con data, cose da fare). "
-                "Vuoto se non c'è nulla.\n"
+                "ragionamento e cosa resta aperto. Distingui ciò che ha detto lui da ciò che ha stimato o proposto "
+                "Jarvis («Jarvis ha stimato...», «ha chiesto...»): una domanda non è una decisione.\n"
+                f"- profile: fatti stabili sulla persona che {self.s.user_name} ha detto di sé in modo esplicito (gusti, "
+                "relazioni, lavoro, salute, preferenze sulla casa). Frasi complete e autosufficienti. Niente che sia "
+                "solo dedotto dal suo comportamento o detto da Jarvis. Vuoto se non c'è nulla di nuovo.\n"
+                "- facts: informazioni puntuali utili più avanti (decisioni, impegni con data, cose da fare), ognuna "
+                f"con said: true solo se l'ha affermato {self.s.user_name} con parole sue; false se è una deduzione. "
+                "Non sono fatti da ricordare: le risposte, i calcoli e le stime di Jarvis (tempi di viaggio, orari di "
+                "partenza, meteo, stato della casa), le domande e le ipotesi («quanto ci vuole per...», «e se "
+                "andassi...»), ciò che vale solo per oggi. Chiedere quanto ci vuole per arrivare in un posto non "
+                "significa avere un appuntamento lì. Nel dubbio lascia fuori. Vuoto se non c'è nulla.\n"
                 "Non includere comandi di routine alla casa.",
                 ARCHIVE_SCHEMA,
             )
         except Exception:  # noqa: BLE001
             log.exception("archiviazione sessione fallita")
             return
-        await asyncio.to_thread(self.memory.add, data["summary"], "episode")
+        await asyncio.to_thread(self.memory.add, data["summary"], "episode", "inferred")
         for t in data["profile"]:
-            await asyncio.to_thread(self.memory.add, t, "profile")
-        for t in data["facts"]:
-            await asyncio.to_thread(self.memory.add, t, "fact")
+            await asyncio.to_thread(self.memory.add, t, "profile", "said")
+        for f in data["facts"]:
+            await asyncio.to_thread(self.memory.add, f["text"], "fact", "said" if f["said"] else "inferred")
         log.info("sessione archiviata: %d profile, %d fact", len(data["profile"]), len(data["facts"]))
 
     # ---------- Abitudini ----------
@@ -299,7 +313,8 @@ class Background:
         people = [self.ha.describe(e) for e in self.ha.states if e.startswith("person.")]
         weather = [self.ha.describe(e) for e in self.ha.states if e.startswith("weather.")][:2]
         habits = [m["text"] for m in self.memory.list("habit", 25)]
-        todo = [m["text"] for m in self.memory.list("fact", 15)]
+        todo = [f"({'detto da lui' if m['source'] == 'said' else 'dedotto, non confermato'}, {datetime.fromtimestamp(m['updated'], now.tzinfo):%d/%m}) {m['text']}"
+                for m in self.memory.list("fact", 15)]
         said = [f"{datetime.fromtimestamp(ts, now.tzinfo):%H:%M} {m}" for ts, m in self._spoken_today]
         agenda = await self._agenda()
         prompt = (
@@ -307,8 +322,9 @@ class Background:
             f"Persone:\n" + "\n".join(people) + "\nMeteo:\n" + "\n".join(weather) + "\n"
             "Eventi dell'ultima ora:\n" + ("\n".join(recent) or "nessuno") + "\n"
             "Agenda delle prossime 24 ore:\n" + ("\n".join(agenda) or "nessun impegno") + "\n"
-            "Abitudini note:\n" + ("\n".join(habits) or "ancora nessuna") + "\n"
-            "Fatti e impegni ricordati:\n" + ("\n".join(todo) or "nessuno") + "\n"
+            "Abitudini osservate (cosa fa di solito, non cosa farà oggi):\n" + ("\n".join(habits) or "ancora nessuna") + "\n"
+            "Appunti dalla memoria (non sono l'agenda: un impegno è certo solo se sta nell'agenda qui sopra o se "
+            "l'appunto è «detto da lui»; quelli «dedotti» non vanno mai annunciati come impegni):\n" + ("\n".join(todo) or "nessuno") + "\n"
             "Già detto oggi di tua iniziativa:\n" + ("\n".join(said) or "niente") + "\n</contesto>\n\n"
             f"Questo non è un messaggio di {self.s.user_name}: ti sei attivato per il motivo indicato sopra. "
             "Guarda il contesto, verifica con gli strumenti ciò che serve e decidi se c'è qualcosa "

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 import jsonschema
@@ -71,9 +72,14 @@ HOME_CALL = _tool(
 REMEMBER = _tool(
     "remember",
     "Salva nella memoria a lungo termine qualcosa che varrà anche in futuro: preferenze, fatti personali, "
-    "decisioni, promemoria. Scrivi una frase completa e autosufficiente.",
-    {"text": {"type": "string"}, "kind": {"type": "string", "enum": ["profile", "fact"]}},
-    ["text", "kind"],
+    "decisioni, promemoria. Scrivi una frase completa e autosufficiente, con la data se è un impegno. Non salvare "
+    "come impegno una domanda, un'ipotesi o un calcolo tuo.",
+    {
+        "text": {"type": "string"},
+        "kind": {"type": "string", "enum": ["profile", "fact"]},
+        "said": {"type": "boolean", "description": "true se l'ha detto lui in modo esplicito; false se è una tua deduzione o un tuo calcolo."},
+    },
+    ["text", "kind", "said"],
 )
 RECALL = _tool(
     "recall",
@@ -344,12 +350,16 @@ class ToolBox:
             return self.ui.cancel_timer(name)
         return self.ui.list_timers()
 
-    async def _remember(self, text: str, kind: str) -> str:
-        return f"salvato (id {await asyncio.to_thread(self.memory.add, text, kind)})"
+    async def _remember(self, text: str, kind: str, said: bool = False) -> str:
+        return f"salvato (id {await asyncio.to_thread(self.memory.add, text, kind, 'said' if said else 'inferred')})"
 
     async def _recall(self, query: str) -> str:
         hits = await asyncio.to_thread(self.memory.search, query, 8, None, 0.25)
-        return "\n".join(f"[{m['id']}] ({m['kind']}) {m['text']}" for m in hits) or "nessun ricordo pertinente"
+        origin = {"said": "detto da lui", "observed": "abitudine osservata"}
+        return "\n".join(
+            f"[{m['id']}] ({'riassunto automatico' if m['kind'] == 'episode' else origin.get(m.get('source', ''), 'dedotto, non confermato')}, "
+            f"{time.strftime('%d/%m/%Y', time.localtime(m['updated']))}) {m['text']}" for m in hits
+        ) or "nessun ricordo pertinente"
 
     async def _forget(self, id: int) -> str:  # noqa: A002
         return "eliminato" if self.memory.delete(id) else "id non trovato"

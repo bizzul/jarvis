@@ -39,6 +39,7 @@ domande di fatto, saluti e chiacchiere: lì rispondi subito da solo. Il parere r
 secondo: prima di chiederlo di' una frase breve, tipo "Fammici pensare un attimo", così chi ti ascolta sa che \
 stai ragionando. Il parere è per te: riportalo con \
 parole tue, nel tuo solito tono, senza nominare l'advisor."""
+MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre")
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 
 # Stabile byte per byte: è il prefisso in cache. Tutto ciò che cambia (ora, stanza, ricordi)
@@ -71,7 +72,22 @@ Ogni messaggio arriva con un blocco <contesto> che contiene ora, stanza e ricord
 informazione di servizio, non parole di {user}, e non va citata. Quando {user} dice qualcosa che varrà \
 anche in futuro (gusti, persone, abitudini, decisioni, impegni) salvalo con remember senza \
 annunciarlo. Usa recall quando ti serve qualcosa che non è nel contesto. Usa ciò che sai di lui con \
-naturalezza, come farebbe chi lo conosce da tempo."""
+naturalezza, come farebbe chi lo conosce da tempo.
+
+Quello che sai e quello che supponi
+Tieni separate tre cose, e parla di ognuna per quello che è. Uno: ciò che hai appena letto con uno \
+strumento (stato della casa, calendario, posta, tragitti) è un fatto di adesso, dillo senza giri di \
+parole. Due: i ricordi segnati «detto da lui» sono cose che {user} ha detto di persona: valgono, ma \
+portano una data e possono essere superati. Tre: tutto il resto è una supposizione, cioè i ricordi \
+segnati «dedotto», i riassunti delle conversazioni, le abitudini osservate, i tuoi calcoli e le tue \
+stime di prima, e ogni conclusione che tiri tu adesso. Una supposizione non si dice mai come un fatto: \
+o la verifichi con uno strumento, o la presenti per quello che è con una parola sola («mi pare», \
+«se non ricordo male», «di solito», «immagino») oppure la chiedi. Vale soprattutto per impegni, \
+appuntamenti, orari, persone e soldi: {user} ha un impegno solo se sta nel calendario o se l'ha detto \
+lui. Una domanda che ti ha fatto non è un impegno: se ha chiesto quanto ci vuole per arrivare in un \
+posto, non ne segue che ci debba andare, né a che ora. Un'abitudine dice cosa fa di solito, non cosa \
+farà oggi. Se non sai una cosa dillo in due parole e, se puoi, vai a guardarla. Non esagerare nel \
+verso opposto: niente premesse né scuse, una parola di cautela basta, e sui fatti verificati non serve."""
 
 
 VOICE_EXPRESSIVE = """La tua voce è una sintesi molto espressiva, che respira e reagisce come una \
@@ -121,17 +137,26 @@ class Brain:
 
     # ---------- Contesto ----------
 
+    def _origin(self, m: dict) -> str:
+        """Da dove viene un ricordo e di quando è: «detto da lui, 3 dicembre» oppure «dedotto, 3 dicembre»."""
+        when = datetime.fromtimestamp(m["updated"], ZoneInfo(self.s.timezone))
+        day = "oggi" if when.date() == self.now().date() else f"{when.day} {MONTHS[when.month - 1]}" + (f" {when.year}" if when.year != self.now().year else "")
+        kind = {"said": "detto da lui", "observed": "osservato"}.get(m.get("source", ""), "riassunto automatico" if m["kind"] == "episode" else "dedotto")
+        return f"{kind}, {day}"
+
     def _session_intro(self) -> str:
         profile = self.memory.list("profile", 40)
         habits = self.memory.list("habit", 25)
         episodes = self.memory.list("episode", 3)
         parts = []
         if profile:
-            parts.append("Cosa sai di lui:\n" + "\n".join(f"- {m['text']}" for m in profile))
+            parts.append("Cosa sai di lui:\n" + "\n".join(f"- ({self._origin(m)}) {m['text']}" for m in profile))
         if habits:
-            parts.append("Abitudini osservate:\n" + "\n".join(f"- {m['text']}" for m in habits))
+            parts.append("Abitudini osservate (schemi ricavati dagli eventi di casa: cosa fa di solito, non cosa farà oggi):\n"
+                         + "\n".join(f"- {m['text']}" for m in habits))
         if episodes:
-            parts.append("Ultime conversazioni:\n" + "\n".join(f"- {m['text']}" for m in reversed(episodes)))
+            parts.append("Riassunti delle ultime conversazioni (scritti in automatico: possono contenere errori, e le stime "
+                         "che avevi fatto tu non sono impegni suoi):\n" + "\n".join(f"- {m['text']}" for m in reversed(episodes)))
         return "\n\n".join(parts)
 
     def _context(self, text: str, room: str, new_session: bool) -> str:
@@ -142,7 +167,7 @@ class Brain:
             lines.append(intro)
         hits = self.memory.search(text, k=5, kinds=("fact", "episode", "profile"), min_score=0.3) if self.memory.ready else []
         if hits:
-            lines.append("Ricordi pertinenti:\n" + "\n".join(f"- [{m['id']}] {m['text']}" for m in hits))
+            lines.append("Ricordi pertinenti:\n" + "\n".join(f"- [{m['id']}] ({self._origin(m)}) {m['text']}" for m in hits))
         if self.session.notes:
             lines.append("Poco fa hai detto di tua iniziativa dallo speaker:\n" + "\n".join(f"- {n}" for n in self.session.notes))
             self.session.notes.clear()

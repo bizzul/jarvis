@@ -42,6 +42,12 @@ class Memory:
         Path(data_dir).mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(Path(data_dir) / "jarvis.db", check_same_thread=False)
         self._db.executescript(SCHEMA)
+        # Da dove viene un ricordo: "said" = l'ha detto la persona; "inferred" = dedotto (riassunti, stime,
+        # conclusioni di Jarvis); "observed" = schema statistico sugli eventi di casa. Vuoto (ricordi vecchi)
+        # vale come dedotto: non si può più sapere.
+        if "source" not in [c[1] for c in self._db.execute("PRAGMA table_info(memories)")]:
+            self._db.execute("ALTER TABLE memories ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+            self._db.commit()
         self._lock = threading.Lock()
         self._embed_lock = threading.Lock()
         self._embed_model = embed_model
@@ -66,44 +72,48 @@ class Memory:
 
     # ---------- Ricordi ----------
 
-    def add(self, text: str, kind: str = "fact") -> int:
-        """Salva un ricordo; se ne esiste uno quasi identico dello stesso tipo lo aggiorna."""
+    def add(self, text: str, kind: str = "fact", source: str = "") -> int:
+        """Salva un ricordo; se ne esiste uno quasi identico dello stesso tipo lo aggiorna.
+
+        Un ricordo detto dalla persona non viene declassato da una deduzione successiva sullo stesso tema."""
         text = text.strip()
         vec = self._embed(text)
         now = time.time()
         with self._lock:
-            for mid, blob in self._db.execute("SELECT id, embedding FROM memories WHERE kind=?", (kind,)):
+            for mid, blob, old in self._db.execute("SELECT id, embedding, source FROM memories WHERE kind=?", (kind,)).fetchall():
                 if float(np.frombuffer(blob, dtype=np.float32) @ vec) > 0.92:
+                    if old == "said" and source != "said":
+                        return mid  # resta ciò che ha detto lui
                     self._db.execute(
-                        "UPDATE memories SET text=?, updated=?, embedding=? WHERE id=?",
-                        (text, now, vec.tobytes(), mid),
+                        "UPDATE memories SET text=?, updated=?, embedding=?, source=? WHERE id=?",
+                        (text, now, vec.tobytes(), source, mid),
                     )
                     self._db.commit()
                     return mid
             cur = self._db.execute(
-                "INSERT INTO memories(kind, text, created, updated, embedding) VALUES (?,?,?,?,?)",
-                (kind, text, now, now, vec.tobytes()),
+                "INSERT INTO memories(kind, text, created, updated, embedding, source) VALUES (?,?,?,?,?,?)",
+                (kind, text, now, now, vec.tobytes(), source),
             )
             self._db.commit()
             return int(cur.lastrowid)
 
     def search(self, query: str, k: int = 6, kinds: tuple[str, ...] | None = None, min_score: float = 0.3) -> list[dict]:
         vec = self._embed(query)
-        sql, args = "SELECT id, kind, text, updated, embedding FROM memories", ()
+        sql, args = "SELECT id, kind, text, updated, embedding, source FROM memories", ()
         if kinds:
             sql += f" WHERE kind IN ({','.join('?' * len(kinds))})"
             args = kinds
         with self._lock:
             rows = self._db.execute(sql, args).fetchall()
         scored = [
-            {"id": r[0], "kind": r[1], "text": r[2], "updated": r[3], "score": float(np.frombuffer(r[4], dtype=np.float32) @ vec)}
+            {"id": r[0], "kind": r[1], "text": r[2], "updated": r[3], "source": r[5], "score": float(np.frombuffer(r[4], dtype=np.float32) @ vec)}
             for r in rows
         ]
         scored = [m for m in scored if m["score"] >= min_score]
         return sorted(scored, key=lambda m: m["score"], reverse=True)[:k]
 
     def list(self, kind: str | None = None, limit: int = 100) -> list[dict]:
-        sql = "SELECT id, kind, text, updated FROM memories"
+        sql = "SELECT id, kind, text, updated, source FROM memories"
         args: tuple = ()
         if kind:
             sql += " WHERE kind=?"
@@ -111,7 +121,7 @@ class Memory:
         sql += " ORDER BY updated DESC LIMIT ?"
         with self._lock:
             rows = self._db.execute(sql, (*args, limit)).fetchall()
-        return [{"id": r[0], "kind": r[1], "text": r[2], "updated": r[3]} for r in rows]
+        return [{"id": r[0], "kind": r[1], "text": r[2], "updated": r[3], "source": r[4]} for r in rows]
 
     def delete(self, memory_id: int) -> bool:
         with self._lock:
@@ -124,7 +134,7 @@ class Memory:
             self._db.execute("DELETE FROM memories WHERE kind=?", (kind,))
             self._db.commit()
         for t in texts:
-            self.add(t, kind)
+            self.add(t, kind, "observed" if kind == "habit" else "")
 
     # ---------- Eventi di casa ----------
 
