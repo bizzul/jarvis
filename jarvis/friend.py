@@ -144,7 +144,7 @@ class Friend:
             "2) threads: i fili aperti della sua vita, cioè cose personali rimaste in sospeso di cui un amico chiederebbe («com'è andato il colloquio?», «il ginocchio "
             "va meglio?», «hai poi deciso per il viaggio?»). Riporta quelli già aperti con il loro id (closed true se dalle conversazioni risulta che la cosa è risolta "
             "o non conta più; aggiorna il testo se c'è una novità) e aggiungi quelli nuovi con id 0. text: una frase breve e completa. due: la data in cui la cosa "
-            f"succede, come GG/MM, o vuoto. Non sono fili: i comandi alla casa, i promemoria pratici, le curiosità, le stime fatte da te. Al massimo {MAX_OPEN} aperti; pochi e veri.",
+            f"succede, come GG/MM, o vuoto. Riguardano lui, la sua salute, il lavoro, le persone e gli animali a cui tiene, i progetti di vita. Non sono fili: i comandi alla casa, i promemoria pratici, le curiosità, le stime fatte da te, e nemmeno le prove e le scelte tecniche su casa, domotica, auto o su Jarvis, gli acquisti, cosa ascoltare o guardare. Se non c'è niente di personale in sospeso, la lista è vuota: va bene così. Al massimo {MAX_OPEN} aperti; pochi e veri.",
             REFLECT_SCHEMA,
             model=self.s.portrait_model or self.s.model,
         )
