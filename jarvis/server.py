@@ -78,7 +78,21 @@ async def lifespan(_: FastAPI):
             log.info("squillo non annunciato: nessuno in casa")
             await routines._notify("Jarvis: hanno suonato", text.replace(" Vuoi che apra?", ""))  # fuori casa: sul telefono
             return
-        await bg._speak(text, expects_reply, settings.ring_satellite)
+        # Da dove dirlo lo decide Home Assistant (script.jarvis_dove_sono): dove c'è qualcuno adesso.
+        try:
+            spot = await ha.service_response("script", "jarvis_dove_sono", {})
+        except Exception as err:  # noqa: BLE001
+            log.warning("non so in che stanza siete: %s", err)
+            spot = {}
+        where = spot.get("altoparlante") or "tutti"
+        log.info("squillo: annuncio in %s (%s)", spot.get("stanza") or "stanza sconosciuta", where)
+        if where == "bagno":  # lì c'è solo un altoparlante che non ascolta: si annuncia e basta
+            said = text.replace(" Vuoi che apra?", "")
+            await ha.call_service("script", "annuncio_bagno", {"messaggio": said})
+            brain.session.notes.append(said)
+            brain.bus.publish({"type": "say", "text": said})
+            return
+        await bg._speak(text, expects_reply, settings.ring_satellite if where == "shelly" or expects_reply else "")
 
     routines = bg.routines = Routines(bg, tools.travel)
     house = tools.house = House(routines, tools)
