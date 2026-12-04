@@ -17,15 +17,12 @@ from .config import Settings
 log = logging.getLogger("jarvis.tts")
 
 # Intercalari riprodotti mentre Jarvis pensa, prima che arrivi la risposta.
+# Pochi e brevi: si sentono solo quando l'attesa è lunga (vedi `hum` nell'interfaccia).
 FILLERS = [
     "[thoughtful] Mmh…",
-    "[inhales] Allora…",
-    "[thoughtful] Mmh, vediamo…",
-    "[exhales] Dunque…",
-    "[thoughtful] Mh. Un attimo.",
-    "[curious] Mmh, sì…",
-    "[clears throat] Allora, vediamo…",
-    "[inhales] Mmh…",
+    "Un attimo.",
+    "[inhales] Sì…",
+    "Guardo subito.",
 ]
 
 _TAG = re.compile(r"\[[^\[\]\n]{1,30}\]\s?")

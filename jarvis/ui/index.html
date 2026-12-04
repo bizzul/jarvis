@@ -1043,7 +1043,7 @@
     setText($('heard'), text);
     setState('thinking'); resetSpeech(true);
     if (DEMO) return demoReply();
-    if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 900); }
+    if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
     try {
       const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
         body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper }), signal: ctl.signal });

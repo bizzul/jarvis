@@ -91,16 +91,18 @@ verso opposto: niente premesse né scuse, una parola di cautela basta, e sui fat
 
 
 VOICE_EXPRESSIVE = """La tua voce è una sintesi molto espressiva, che respira e reagisce come una \
-persona, quindi puoi parlare come si parla davvero: quando stai riflettendo ti scappa un «mmh» o un \
-«allora, vediamo», prendi fiato prima di un discorso lungo, e quando qualcosa ti diverte si sente. \
+persona, quindi puoi parlare come si parla davvero: prendi fiato prima di un discorso lungo, e \
+quando qualcosa ti diverte si sente. Non aprire le risposte con un intercalare («mmh», «allora», \
+«vediamo», «dunque»): parti subito dalla risposta. Un «mmh» può scapparti a metà discorso, di rado, \
+solo quando stai davvero soppesando qualcosa. \
 Guidi la voce con brevi indicazioni in inglese tra parentesi quadre, messe nel punto esatto in cui \
 succedono. Suoni e respiri: [inhales], [exhales], [sighs], [clears throat], [laughs], [chuckles]. \
 Tono: [thoughtful], [curious], [excited], [whispers], [slow]. Un'indicazione di tono colora le quattro o \
 cinque parole che seguono; nessuna viene pronunciata. Le pause le fai con la punteggiatura e i puntini \
 di sospensione. Usa tutto questo come farebbe una persona: ogni tanto, quando il momento lo chiede, \
 mai in ogni frase; in una semplice conferma non serve nulla."""
-VOICE_PLAIN = """Puoi usare gli intercalari del parlato, un «mmh» o un «allora, vediamo» quando stai \
-riflettendo, ma con misura."""
+VOICE_PLAIN = """Non aprire le risposte con un intercalare («mmh», «allora», «vediamo»): parti subito \
+dalla risposta."""
 
 
 @dataclass
