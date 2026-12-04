@@ -48,6 +48,8 @@
     </div>
     <div id="threads"></div>
     <div id="moments"></div>
+    <div class="item" id="latelyBox"><div class="meta" style="margin-bottom:10px"><span class="pill">Come stai ultimamente</span><span class="grow">calcolato in casa dai tuoi sensori: da qui escono solo queste frasi</span></div><p id="lately"></p><div class="meta" id="known"></div></div>
+    <div id="places"></div>
   </section>
   <div class="tools">
     <input id="q" type="search" placeholder="Cerca…" aria-label="Cerca nei ricordi" autocomplete="off">
@@ -143,6 +145,14 @@
       return el('div', { className: 'item' }, el('p', { textContent: t.text }),
         el('div', { className: 'meta' }, el('span', { className: 'pill', textContent: 'In sospeso' }),
           el('span', { className: 'grow', textContent: 'dal ' + day(t.since) + (t.due ? ' · per il ' + t.due : '') + (t.asked ? ' · te ne ho chiesto il ' + day(t.asked) : '') }), del));
+    }));
+    $('lately').textContent = (f.lately || []).length ? f.lately.map((x) => '• ' + x).join('\n') : 'Niente di diverso dal tuo solito (o non ci sono ancora abbastanza giorni per dirlo).';
+    $('known').textContent = f.known ? 'Dati raccolti finora: ' + f.known + '.' : '';
+    $('places').replaceChildren(...(f.places || []).map((p) => {
+      const del = el('button', { className: 'quiet danger', textContent: 'Dimentica' });
+      del.onclick = async () => { try { await api('DELETE', '/v1/friend/places/' + p.id); friend(); } catch (e) { $('err').textContent = e.message; } };
+      return el('div', { className: 'item' }, el('p', { textContent: p.text.charAt(0).toUpperCase() + p.text.slice(1) }),
+        el('div', { className: 'meta' }, el('span', { className: 'pill', textContent: 'Posto dove torni' }), el('span', { className: 'grow', textContent: p.visits + (p.visits === 1 ? ' sosta' : ' soste') }), del));
     }));
     $('moments').replaceChildren(...(f.moments || []).slice().reverse().map((m) => {
       const del = el('button', { className: 'quiet danger', textContent: 'Togli' });

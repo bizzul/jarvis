@@ -143,6 +143,8 @@ class Friend:
             out.append("(Ci sono cose personali sue in sospeso, ma adesso potrebbe non essere solo: non tirarle fuori tu.)")
         if (story := self.story()):
             out.append(story)
+        if alone and (house := self.bg.tools.house) and (lately := house.trends.context()):
+            out.append(lately)
         return out
 
     def add(self, text: str, due: str = "") -> str:
@@ -197,11 +199,12 @@ class Friend:
             "<fatti>\n" + "\n".join(map(line, facts)) + "\n</fatti>\n\n"
             "<conversazioni_recenti>\n" + "\n".join(f"- ({self._day(m['updated'])}) {m['text']}" for m in reversed(episodes)) + "\n</conversazioni_recenti>\n\n"
             "<momenti_vostri_già_tenuti>\n" + ("\n".join(f"- {m['text']}" for m in self.moments()[-40:]) or "(nessuno)") + "\n</momenti_vostri_già_tenuti>\n\n"
+            "<come_sta_ultimamente>\n" + ((self.bg.tools.house.trends.context() if self.bg.tools.house else "") or "(niente di diverso dal solito)") + "\n</come_sta_ultimamente>\n\n"
             "<fili_aperti>\n" + ("\n".join(f"- id {t['id']}: {t['text']} (aperto il {self._day(t['since'])}" + (f", per il {t['due']}" if t.get("due") else "") + ")" for t in opened) or "(nessuno)") + "\n</fili_aperti>\n\n"
             "1) portrait: riscrivi il ritratto, in italiano, al massimo 280 parole, in prosa asciutta a brevi paragrafi con questi titoli in maiuscolo quando hai "
             "qualcosa da dire: CHI È, LE PERSONE (e gli animali) DELLA SUA VITA, DI COSA SI OCCUPA, COSA LO OCCUPA IN QUESTO PERIODO, GUSTI E UMORISMO, COME VUOLE CHE GLI "
             "SI PARLI, LA NOSTRA STORIA (da quando vi conoscete, cose fatte insieme, battute ricorrenti). Parti dal ritratto di ieri e aggiornalo: ciò che è cambiato va "
-            "corretto, ciò che non vale più va tolto, ciò che è detto da lui vale più di ciò che è dedotto, e nel dubbio lascia fuori. Niente dati di casa (luci, "
+            "corretto, ciò che non vale più va tolto, ciò che i sensori dicono di come sta ultimamente entra in COSA LO OCCUPA IN QUESTO PERIODO solo se dura e conta (e può diventare un filo: «dorme poco da una settimana»), ciò che è detto da lui vale più di ciò che è dedotto, e nel dubbio lascia fuori. Niente dati di casa (luci, "
             "temperature, orari delle routine), niente elenchi di fatti slegati, niente invenzioni: se sai poco, il ritratto è corto.\n"
             "2) threads: i fili aperti della sua vita, cioè cose personali rimaste in sospeso di cui un amico chiederebbe («com'è andato il colloquio?», «il ginocchio "
             "va meglio?», «hai poi deciso per il viaggio?»). Riporta quelli già aperti con il loro id (closed true se dalle conversazioni risulta che la cosa è risolta "

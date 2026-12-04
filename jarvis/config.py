@@ -244,6 +244,18 @@ class Settings(BaseSettings):
     weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
     # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
     postman_watch: bool = True
+    # Come sta ultimamente: i sensori da cui si calcolano IN CASA le tendenze (chiave → [entità, max|last]).
+    # max = valore che si accumula nel giorno (passi); last = l'ultimo letto oggi (peso). Fuori escono solo frasi senza numeri.
+    body_entities: dict[str, list[str]] = {
+        "steps": ["sensor.omars_iphone_17_pro_max_health_steps", "max"],
+        "active_kcal": ["sensor.omars_iphone_17_pro_max_active_energy", "max"],
+        "rhr": ["sensor.omars_iphone_17_pro_max_resting_heart_rate", "last"],
+        "hrv": ["sensor.omar_s_eight_sleep_side_hrv", "last"],
+        "slept_s": ["sensor.omar_s_eight_sleep_side_time_slept", "last"],
+        "weight": ["sensor.omar_weight", "last"],
+        "body_fat": ["sensor.omar_body_fat", "last"],
+    }
+    places_learn: bool = True  # tiene i posti dove torna (solo quelli, mai il percorso), per capire le abitudini fuori casa
     # Pacco lasciato fuori: dopo ogni passaggio al portone il modello di casa guarda la telecamera dei pacchi.
     parcel_camera: str = "pacchi"  # nome in `cameras`; vuoto = spento
     parcel_door: str = "Campanello di sotto"  # nome in `outdoor_cameras` della telecamera che vede chi arriva lì

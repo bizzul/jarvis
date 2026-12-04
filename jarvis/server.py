@@ -974,7 +974,9 @@ async def friend_get() -> dict:
     """Il ritratto che Jarvis ha di lui e i fili aperti: per la pagina Memoria."""
     f = state["bg"].friend
     text, at = f.portrait()
-    return {"portrait": text, "at": at, "threads": f.threads(), "moments": f.moments()}
+    t = state["house"].trends
+    return {"portrait": text, "at": at, "threads": f.threads(), "moments": f.moments(), "lately": t.lately(), "known": t.known(),
+            "places": [{"id": p["id"], "text": t.describe(p).split("] ", 1)[-1], "visits": len(p["visits"])} for p in t.places()]}
 
 
 @app.put("/v1/friend/portrait", dependencies=[Depends(auth)])
@@ -1000,6 +1002,13 @@ async def friend_tidy() -> dict:
 async def friend_moment_delete(moment_id: int) -> dict:
     if not state["bg"].friend.remove_moment(moment_id):
         raise HTTPException(404, "momento non trovato")
+    return {"ok": True}
+
+
+@app.delete("/v1/friend/places/{place_id}", dependencies=[Depends(auth)])
+async def friend_place_delete(place_id: int) -> dict:
+    if not state["house"].trends.forget(place_id):
+        raise HTTPException(404, "posto non trovato")
     return {"ok": True}
 
 

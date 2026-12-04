@@ -422,6 +422,12 @@ EXTRA_TOOLS = [
         ["action"],
     ),
     _tool(
+        "place_label",
+        "Dà un nome a uno dei posti dove torna ('[posto 3]' nel contesto), quando te lo dice lui: 'è la palestra', 'è casa di mia madre'.",
+        {"place_id": {"type": "integer"}, "label": {"type": "string", "description": "Il nome, breve: 'la palestra'."}},
+        ["place_id", "label"],
+    ),
+    _tool(
         "shared_moment",
         "Tiene un momento della vostra storia: qualcosa che tra amici si ricorderebbe (una risata, una prima volta, una cosa costruita o "
         "andata storta insieme, una serata particolare), o una battuta o un modo di dire che può tornare (joke true). Una frase al passato, "
@@ -592,6 +598,9 @@ class ToolBox:
         if action == "add":
             return self.friend.add(text, due)
         return self.friend.update(thread_id, note, done=action == "close")
+
+    async def _place_label(self, place_id: int, label: str) -> str:
+        return self.house.trends.label(place_id, label)
 
     async def _shared_moment(self, text: str, joke: bool = False) -> str:
         return self.friend.add_moment(text, joke)

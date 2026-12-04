@@ -15,6 +15,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .trends import Trends
 from .watch import Watch
 
 log = logging.getLogger("jarvis.house")
@@ -54,6 +55,7 @@ class House:
         self._feeds = 0
         self._task: asyncio.Task | None = None
         self.out = Watch(self)  # attese, foto dei passaggi, pacco, giro di chiusura
+        self.trends = Trends(self)  # come sta ultimamente, dai sensori: calcolato qui
         self.ha.listeners.append(self._on_state)
 
     def start(self) -> None:
@@ -768,6 +770,9 @@ class House:
                 await self._jobs()
                 if n == 1:
                     await self._cat_count()
+                    await self.r._guard(self.trends.backfill())
+                if n % 20 == 1:
+                    self.trends.sample()
                 if not self.s.proactive:
                     continue
                 if n % 2 == 0:
