@@ -61,10 +61,20 @@ async def lifespan(_: FastAPI):
         return True
 
     tools.paperclip.on_reply = paperclip_reply
+
+    async def visitor_speak(text: str, expects_reply: bool) -> None:  # lo squillo si annuncia anche di notte
+        if not any(s["state"] == "home" for e, s in ha.states.items() if e.startswith("person.")):
+            log.info("squillo non annunciato: nessuno in casa")
+            return
+        await bg._speak(text, expects_reply)
+
+    visitors = tools.visitors
+    visitors.publish, visitors.speak, visitors.describe = brain.bus.publish, visitor_speak, brain.describe_image
+    visitors.note = brain.session.notes.append
     await tools.paperclip.start()
     bg.start()
     ui_bridge.start()
-    state.update(memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(visitors=visitors, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -140,6 +150,23 @@ def _sse(event: str, data: dict) -> str:
 @app.get("/health")
 async def health() -> dict:
     return {"ok": True, "ha_connected": state["ha"].connected, "entities": len(state["ha"].states), "memory_ready": state["memory"].ready, "voice": state["voice"].enabled, "model": settings.model}
+
+
+@app.get("/v1/visitors/{visit}.jpg", dependencies=[Depends(auth)])
+async def visitor_picture(visit: int) -> FileResponse:
+    path = state["visitors"].picture(visit)
+    if not path:
+        raise HTTPException(404, "foto non trovata")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/v1/visitors/test", dependencies=[Depends(auth)])
+async def visitor_test(door: str = "Ingresso", speak: bool = False) -> dict:
+    """Prova: come se avessero suonato adesso (di base senza annuncio a voce). Non apre nulla."""
+    target = next((d for d in settings.doorbells if d["name"].lower() == door.lower()), None)
+    if not target:
+        raise HTTPException(404, "porta sconosciuta")
+    return await state["visitors"].ring(target, speak=speak)
 
 
 @app.post("/v1/converse", dependencies=[Depends(auth)])

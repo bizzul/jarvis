@@ -82,6 +82,23 @@ class Settings(BaseSettings):
     habits_days: int = 21
     tracked_domains: str = "light,switch,climate,cover,media_player,person,lock,vacuum,fan,scene,script"
 
+    # Campanelli: quali entità squillano, da quale telecamera prendere la foto, quale serratura si può
+    # aprire dopo lo squillo (vuoto = nessuna). In .env come JSON: JARVIS_DOORBELLS='[{...}]', '[]' per spegnere.
+    doorbells: list[dict] = [
+        {
+            "name": "Ingresso", "spoken": "alla porta d'ingresso",
+            "ring": ["event.casa_omar_doorbell_press", "binary_sensor.casa_omar_doorbell"],
+            "camera": "camera.casa_omar_entry_high_resolution_channel", "image": "image.casa_omar_thumbnail",
+            "lock": "lock.casa_omar",
+        },
+        {
+            "name": "Portone", "spoken": "al campanello di sotto",
+            "ring": ["event.g4_doorbell_pro_doorbell", "binary_sensor.g4_doorbell_pro_doorbell"],
+            "camera": "camera.g4_doorbell_pro_medium_resolution_channel", "image": "", "lock": "",
+        },
+    ]
+    visitor_describe: bool = True  # chi non è riconosciuto: la foto va a Claude per una descrizione a voce
+
     # Servizi che Jarvis non può mai chiamare da solo
     blocked_services: str = (
         "lock.unlock,lock.open,alarm_control_panel.alarm_disarm,"

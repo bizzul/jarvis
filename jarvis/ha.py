@@ -261,6 +261,14 @@ class HomeAssistant:
                 raise RuntimeError(f"HA {resp.status}: {(await resp.text())[:300]}")
             return (await resp.json()).get("service_response") or {}
 
+    async def fetch(self, path: str) -> bytes:
+        """Un file da Home Assistant: la foto di una telecamera, un'immagine."""
+        assert self._session
+        async with self._session.get(self.url + path, headers=self._headers) as resp:
+            if resp.status >= 400:
+                raise RuntimeError(f"HA {resp.status}")
+            return await resp.read()
+
     async def call_service(self, domain: str, service: str, data: dict, want_response: bool = False) -> Any:
         assert self._session
         url = f"{self.url}/api/services/{domain}/{service}"
