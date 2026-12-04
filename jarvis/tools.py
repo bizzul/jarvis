@@ -364,7 +364,7 @@ EXTRA_TOOLS = [
     _tool("air_status", "Umidità stanza per stanza e ventilazione.", {}, []),
     _tool("jarvis_costs", "Quanto costa Jarvis: stima della spesa per i modelli e caratteri di voce, per giorno e per modello.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),
     _tool("cat_photo", "Manda sul telefono l'ultima foto del gatto alla mangiatoia e dice cosa si vede.", {}, []),
-    _tool("car_charge_now", "Fa ripartire subito la ricarica dell'auto se Jarvis l'aveva messa in pausa per aspettare la tariffa bassa; per oggi non la sposta più.", {}, []),
+    _tool("car_charge_now", "Fa ripartire subito la ricarica dell'auto quando è stata messa in pausa per aspettare la tariffa bassa (lo fa un'automazione di Home Assistant, che poi per dodici ore non la ferma più).", {}, []),
     _tool(
         "guest_access",
         "Crea un accesso a tempo per un ospite: una pagina ridotta con solo le luci e la musica di una stanza, che scade da sé. "

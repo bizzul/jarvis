@@ -93,7 +93,7 @@ class More:
 
     async def _more_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:
         s = self.s
-        if not old or not new or old["state"] == new["state"]:
+        if not old or not new or old["state"] == new["state"] or s.rules_in_ha:
             return
         if entity_id in s.grill_probe_alarms and new["state"] in ON and old["state"] not in ON and old["state"] != "unavailable":
             if time.time() - self._grill.get("meat", 0) > 900:  # la sonda può averlo già detto
@@ -270,9 +270,10 @@ class More:
         return f"detto in {name}"
 
     async def more_tick(self) -> None:
-        await self._grill_tick()
-        await self._coffee_tick()
-        await self._air_tick()
+        if not self.s.rules_in_ha:
+            await self._grill_tick()
+            await self._coffee_tick()
+            await self._air_tick()
         await self._intents_tick()
 
 
@@ -308,7 +309,8 @@ class Extras(More):
                 await self.more_tick()
                 if n % 5 == 0:
                     await self._setback()
-                    await self._charge()
+                    if not self.s.rules_in_ha:
+                        await self._charge()
                     await self._cat()
                     await self._costs_tick()
             except Exception:  # noqa: BLE001
@@ -347,7 +349,7 @@ class Extras(More):
     async def _arriving(self, here: bool) -> None:
         if here:
             self.memory.set("away:since", "")
-        if self._arrived:
+        if self._arrived or self.s.rules_in_ha:
             return
         self._arrived = True
         done = []
@@ -418,7 +420,7 @@ class Extras(More):
 
     async def _cat(self) -> None:
         s, now = self.s, self.brain.now()
-        if self.r._state(s.cat_food_low_entity) == "on" and 8 <= now.hour < 22 and self.r._once("cat-food"):
+        if not s.rules_in_ha and self.r._state(s.cat_food_low_entity) == "on" and 8 <= now.hour < 22 and self.r._once("cat-food"):
             text = f"Le crocchette di {s.cat_name} stanno finendo: la mangiatoia va riempita."
             await self.h._hass_note("Jarvis: gatto", text)
             await self.h._say(text)
@@ -496,6 +498,8 @@ class Extras(More):
     def charge(self) -> str:
         if not self.s.charge_shift:
             return "spostamento della ricarica spento"
+        if self.s.rules_in_ha:
+            return "la pausa in tariffa alta la gestisce Home Assistant (automazioni jarvis_ricarica_*)"
         return "ricarica in pausa fino alla tariffa bassa" if self.memory.get("charge:paused") else "ricarica non in pausa"
 
     # ---------- Costi ----------

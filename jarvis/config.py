@@ -170,7 +170,11 @@ class Settings(BaseSettings):
     charge_min_percent: int = 50
     car_charge_switch: str = "switch.the_dark_side_of_the_road_charge"
     car_battery_entity: str = "sensor.the_dark_side_of_the_road_battery_level"
-    # Griglia (Traeger): avvisi su temperatura raggiunta, sonda, timer, pellet
+    # Regola di Omar (4.12.2026): quello che si può fare in Home Assistant vive lì (automazioni jarvis_*), così funziona anche
+    # a Jarvis spento. Con True, griglia, caffè, umidità, luce all'arrivo, ricarica e avvisi del gatto NON scattano da qui:
+    # le impostazioni qui sotto servono solo a Jarvis per leggere gli stati e rispondere.
+    rules_in_ha: bool = True
+    # Griglia (Traeger): temperatura raggiunta, sonda, timer, pellet
     grill_climate_entity: str = "climate.803428741896_climate"
     grill_state_entity: str = "sensor.803428741896_grill_state"
     grill_pellet_entity: str = "sensor.803428741896_pellet_level"

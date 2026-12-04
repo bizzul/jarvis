@@ -259,7 +259,7 @@ class House:
         if not 7 <= now.hour < 23 or (last := self._cat_last()) is None:
             return
         hours = (now.replace(tzinfo=None) - last).total_seconds() / 3600
-        if hours >= s.cat_meal_hours and self.r._once("cat-meal"):
+        if hours >= s.cat_meal_hours and not getattr(s, "rules_in_ha", False) and self.r._once("cat-meal"):
             text = f"{s.cat_name} non mangia da {hours:.0f} ore."
             await self._hass_note("Jarvis: gatto", text)
             await self._say(text + " Vale la pena dare un'occhiata.")
