@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     effort: str = "low"  # voce: latenza bassa. medium/high per ragionamenti più profondi
     bg_model: str = "claude-haiku-5-5"  # riassunti, estrazione ricordi, abitudini, proattività
     bg_effort: str = "medium"
+    portrait_model: str = ""  # chi riscrive ogni notte il ritratto di lui e i fili aperti; vuoto = lo stesso che conversa
     web_search: bool = True
     local_url: str = "http://192.168.2.137:8765"  # indirizzo di Jarvis in casa: Home Assistant viene qui a prendere l'audio da far suonare
     public_url: str = ""  # indirizzo https da fuori casa (tunnel): serve a chi si collega senza la pagina, es. l'orologio

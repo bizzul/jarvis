@@ -60,6 +60,9 @@ class Background:
         self._told: set[str] = set()  # motivi già segnalati (impegni, aperture, allarmi)
         self._alarms: dict[str, float] = {}
         brain.on_session_end = self.archive_session
+        from .friend import Friend
+
+        self.friend = brain.friend = tools.friend = Friend(self)  # il ritratto di lui e i fili aperti
         tools.on_speak = self._speak
         ha.listeners.append(self._on_state)
         ha.event_listeners.append(self._on_event)
@@ -259,6 +262,7 @@ class Background:
                     await self.learn_habits()
                 except Exception:  # noqa: BLE001
                     log.exception("apprendimento abitudini fallito")
+                await self.friend.nightly()
 
     # ---------- Proattività ----------
 

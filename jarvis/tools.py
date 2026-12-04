@@ -406,6 +406,21 @@ EXTRA_TOOLS = [
         {"text": {"type": "string", "description": "La cosa da fare all'infinito, breve: 'chiamare il dentista'."}},
         ["text"],
     ),
+    _tool(
+        "life_thread",
+        "I fili aperti della sua vita: cose personali rimaste in sospeso di cui un amico poi chiederebbe (un colloquio, una visita, "
+        "un dolore, una decisione, qualcuno a cui tiene). action 'add' quando te ne parla lui per la prima volta (in silenzio, senza "
+        "annunciarlo); 'update' quando gliene hai chiesto o ti ha dato una novità (note = la novità in poche parole); 'close' quando la "
+        "cosa è finita (note = com'è andata: resta tra i ricordi). Non per comandi alla casa né per promemoria pratici (per quelli c'è intent_note).",
+        {
+            "action": {"type": "string", "enum": ["add", "update", "close"]},
+            "thread_id": {"type": "integer", "description": "Il numero tra parentesi quadre del filo (per update e close)."},
+            "text": {"type": "string", "description": "Per add: di cosa si tratta, in una frase completa."},
+            "due": {"type": "string", "description": "Per add: quando succede, GG/MM, se c'è una data."},
+            "note": {"type": "string", "description": "Per update e close: la novità o com'è andata."},
+        },
+        ["action"],
+    ),
     _tool("intent_list", "Le cose da fare dette di passaggio e ancora aperte.", {}, []),
     _tool("intent_done", "Chiude una cosa da fare (fatta, o non serve più): usalo quando risponde alla tua domanda 'fatto?'.", {"intent_id": {"type": "integer"}}, ["intent_id"]),
     _tool(
@@ -454,6 +469,7 @@ class ToolBox:
         self.travel = Travel(ha, memory)
         self.live = None  # Live: video in diretta e voce al campanello (lo collega il server)
         self.house = None  # House: lo collega il server
+        self.friend = None  # Friend: ritratto e fili aperti (lo collega Background)
         self.reminders = None  # Reminders: lo collega il server
         self.extras = None  # Extras: lo collega il server
         self.guest_link = None  # crea l'accesso per un ospite: lo collega il server
@@ -563,6 +579,11 @@ class ToolBox:
 
     async def _intent_note(self, text: str) -> str:
         return self.extras.intent_note(text)
+
+    async def _life_thread(self, action: str, thread_id: int = 0, text: str = "", due: str = "", note: str = "") -> str:
+        if action == "add":
+            return self.friend.add(text, due)
+        return self.friend.update(thread_id, note, done=action == "close")
 
     async def _intent_list(self) -> str:
         return self.extras.intents() or "niente di aperto"

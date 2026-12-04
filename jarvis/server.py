@@ -955,6 +955,33 @@ async def memory_delete(memory_id: int) -> dict:
     return {"ok": True}
 
 
+@app.get("/v1/friend", dependencies=[Depends(auth)])
+async def friend_get() -> dict:
+    """Il ritratto che Jarvis ha di lui e i fili aperti: per la pagina Memoria."""
+    f = state["bg"].friend
+    text, at = f.portrait()
+    return {"portrait": text, "at": at, "threads": f.threads()}
+
+
+@app.put("/v1/friend/portrait", dependencies=[Depends(auth)])
+async def friend_portrait(body: MemoryIn) -> dict:
+    state["bg"].friend.set_portrait(body.text)
+    return {"ok": True}
+
+
+@app.post("/v1/friend/reflect", dependencies=[Depends(auth)])
+async def friend_reflect() -> dict:
+    """Riscrive adesso ritratto e fili (di solito succede ogni notte)."""
+    return await state["bg"].friend.reflect()
+
+
+@app.delete("/v1/friend/threads/{thread_id}", dependencies=[Depends(auth)])
+async def friend_thread_delete(thread_id: int) -> dict:
+    if not state["bg"].friend.remove(thread_id):
+        raise HTTPException(404, "filo non trovato")
+    return {"ok": True}
+
+
 @app.get("/settings", include_in_schema=False)
 async def settings_page() -> FileResponse:
     return FileResponse(Path(__file__).parent / "ui" / "settings.html")

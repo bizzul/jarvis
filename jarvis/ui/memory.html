@@ -41,6 +41,13 @@
   <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
   <h1>Cosa so di te</h1>
   <p class="lead">Tutto quello che Jarvis ha messo da parte: cose che gli hai detto, cose che ha dedotto, riassunti delle conversazioni. Puoi correggere una voce o cancellarla: quello che cancelli non lo ricorda più.</p>
+  <section id="friend" hidden>
+    <div class="item">
+      <div class="meta" style="margin-bottom:10px"><span class="pill">Il ritratto</span><span class="grow" id="pAt"></span><button class="quiet" id="pEdit">Correggi</button><button class="quiet" id="pNow">Riscrivi ora</button></div>
+      <p id="pText"></p>
+    </div>
+    <div id="threads"></div>
+  </section>
   <div class="tools">
     <input id="q" type="search" placeholder="Cerca…" aria-label="Cerca nei ricordi" autocomplete="off">
     <select id="kind" aria-label="Tipo"><option value="">Tutti i tipi</option></select>
@@ -107,8 +114,38 @@
     $('kind').value = kinds.includes(keep) ? keep : '';
     draw();
   }
+  // Il ritratto (riscritto ogni notte) e i fili aperti: le cose in sospeso di cui Jarvis ti chiederà
+  async function friend() {
+    let f;
+    try { f = await api('GET', '/v1/friend'); } catch { return; }
+    $('friend').hidden = false;
+    $('pText').textContent = f.portrait || 'Jarvis non ha ancora scritto il tuo ritratto: lo fa ogni notte, oppure adesso con «Riscrivi ora».';
+    $('pAt').textContent = f.at ? 'riscritto il ' + new Date(f.at * 1000).toLocaleDateString('it-CH', { day: 'numeric', month: 'short' }) : '';
+    $('pEdit').hidden = !f.portrait;
+    $('pEdit').onclick = () => {
+      const area = el('textarea', { value: f.portrait, style: 'min-height:260px' }); area.setAttribute('aria-label', 'Il ritratto');
+      const save = el('button', { className: 'quiet', textContent: 'Salva' }), cancel = el('button', { className: 'quiet', textContent: 'Annulla' });
+      const row = el('div', { className: 'meta', style: 'margin-top:10px' }, el('span', { className: 'grow' }), cancel, save);
+      $('pText').replaceChildren(area, row); area.focus();
+      cancel.onclick = friend;
+      save.onclick = async () => { save.disabled = true; try { await api('PUT', '/v1/friend/portrait', { text: area.value }); await friend(); } catch (e) { $('err').textContent = e.message; save.disabled = false; } };
+    };
+    $('pNow').onclick = async () => {
+      $('pNow').disabled = true; $('pNow').textContent = 'Ci penso…';
+      try { await api('POST', '/v1/friend/reflect'); } catch (e) { $('err').textContent = e.message; }
+      $('pNow').disabled = false; $('pNow').textContent = 'Riscrivi ora'; friend();
+    };
+    $('threads').replaceChildren(...f.threads.map((t) => {
+      const del = el('button', { className: 'quiet danger', textContent: 'Togli' });
+      del.onclick = async () => { try { await api('DELETE', '/v1/friend/threads/' + t.id); friend(); } catch (e) { $('err').textContent = e.message; } };
+      const day = (ts) => new Date(ts * 1000).toLocaleDateString('it-CH', { day: 'numeric', month: 'short' });
+      return el('div', { className: 'item' }, el('p', { textContent: t.text }),
+        el('div', { className: 'meta' }, el('span', { className: 'pill', textContent: 'In sospeso' }),
+          el('span', { className: 'grow', textContent: 'dal ' + day(t.since) + (t.due ? ' · per il ' + t.due : '') + (t.asked ? ' · te ne ho chiesto il ' + day(t.asked) : '') }), del));
+    }));
+  }
   $('q').oninput = draw; $('kind').onchange = draw;
-  load();
+  load(); friend();
 })();
 </script>
 </body>

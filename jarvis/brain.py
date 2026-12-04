@@ -160,13 +160,20 @@ class Brain:
         kind = {"said": "detto da lui", "observed": "osservato"}.get(m.get("source", ""), "riassunto automatico" if m["kind"] == "episode" else "dedotto")
         return f"{kind}, {day}"
 
-    def _session_intro(self) -> str:
+    def _session_intro(self, who: str = "") -> str:
+        friend, parts = getattr(self, "friend", None), []
+        guests = self.tools.ha.states.get(self.s.guests_entity, {}).get("state") == "on"
+        if "voce non riconosciuta" in who:  # potrebbe essere un ospite: di lui non si porta niente nella conversazione
+            return ""
         profile = self.memory.list("profile", 40)
+        if friend and friend.portrait()[0]:
+            parts += friend.context(alone=not guests)
+            since = friend.portrait()[1]
+            profile = [m for m in profile if m["updated"] > since][:15]  # il resto è già nel ritratto
         habits = self.memory.list("habit", 25)
         episodes = self.memory.list("episode", 3)
-        parts = []
         if profile:
-            parts.append("Cosa sai di lui:\n" + "\n".join(f"- ({self._origin(m)}) {m['text']}" for m in profile))
+            parts.append(("Cose su di lui più recenti del ritratto:\n" if parts else "Cosa sai di lui:\n") + "\n".join(f"- ({self._origin(m)}) {m['text']}" for m in profile))
         if habits:
             parts.append("Abitudini osservate (schemi ricavati dagli eventi di casa: cosa fa di solito, non cosa farà oggi):\n"
                          + "\n".join(f"- {m['text']}" for m in habits))
@@ -220,7 +227,7 @@ class Brain:
             lines.append(f"Modalità vacanza attiva ({self.s.vacation_entity}): la casa è vuota per giorni, gli avvisi vanno sul telefono.")
         if self.hush and (quiet := self.hush.context()):
             lines.append(quiet)
-        if new_session and (intro := self._session_intro()):
+        if new_session and (intro := self._session_intro(who)):
             lines.append(intro)
         hits = self.memory.search(text, k=5, kinds=("fact", "episode", "profile"), min_score=0.3) if self.memory.ready else []
         if hits:
@@ -359,16 +366,17 @@ class Brain:
                 raise RuntimeError(f"modello di casa: {resp.status} {(await resp.text())[:120]}")
             return str(((await resp.json()).get("message") or {}).get("content") or "").strip()
 
-    async def ask_json(self, prompt: str, schema: dict) -> dict:
+    async def ask_json(self, prompt: str, schema: dict, model: str = "") -> dict:
+        model = model or self.s.bg_model
         async with self.client.beta.messages.stream(
-            model=self.s.bg_model,
+            model=model,
             max_tokens=16000,
             messages=[{"role": "user", "content": prompt}],
             output_config={"effort": self.s.bg_effort, "format": {"type": "json_schema", "schema": schema}},
-            **_fallback(self.s.bg_model),
+            **_fallback(model),
         ) as stream:
             msg = await stream.get_final_message()
-        self._count(self.s.bg_model, msg.usage)
+        self._count(model, msg.usage)
         if msg.stop_reason != "end_turn":
             raise RuntimeError(f"risposta incompleta: {msg.stop_reason}")
         return json.loads(next(b.text for b in msg.content if b.type == "text"))
