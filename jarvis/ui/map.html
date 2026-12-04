@@ -59,8 +59,8 @@
   let token = '';
   try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
   const KIND = {
-    me: ['Tu', '#ffffff'], profile: ['Su di te', '#9db4ff'], fact: ['Fatti', '#7fd6c2'], episode: ['Conversazioni', '#8b93a7'],
-    habit: ['Abitudini', '#f2c879'], thread: ['In sospeso', '#ff9d8a'], moment: ['Momenti nostri', '#e3a6ff'],
+    me: ['Tu', '#ffffff'], profile: ['Su di te', '#ffd27a'], fact: ['Fatti', '#4fe0b8'], episode: ['Conversazioni', '#6f8fd0'],
+    habit: ['Abitudini', '#ff9a4d'], thread: ['In sospeso', '#ff6f8f'], moment: ['Momenti nostri', '#d08bff'],
   };
   const cv = $('c'), g = cv.getContext('2d');
   let W = 0, H = 0, D = 1, nodes = [], edges = [], byId = {}, hidden = new Set(), sel = null, hover = null, alpha = 1, query = '', idle = 0;
@@ -74,14 +74,15 @@
   const thr = () => +$('thr').value / 100;
   const shown = (n) => !hidden.has(n.kind);
   let liveCache = null;
-  const live = () => liveCache || (liveCache = edges.filter((e) => (e.w >= thr() || e.hub) && shown(e.a) && shown(e.b)));
-  const short = (t, n = 34) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
+  const live = () => liveCache || (liveCache = edges.filter((e) => (e.w >= thr() || e.hub || e.keep) && shown(e.a) && shown(e.b)));
+  const DATE = /^(il |nel |la sera del |\()?\d{1,2}([\/.]\d{1,2}([\/.]\d{2,4})?| [a-zà]+( \d{4})?)\)?,?( alle \d{1,2}[:.]\d{2})?,?\s*/i;
+  const short = (t, n = 34) => { t = t.replace(/^\[mese [^\]]+\]\s*/, '').replace(DATE, ''); t = t.charAt(0).toUpperCase() + t.slice(1); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
   const glow = {};
   function sprite(color) {  // una stella: cuore bianco, alone del suo colore
     if (glow[color]) return glow[color];
     const c = document.createElement('canvas'); c.width = c.height = 96;
     const x = c.getContext('2d'), gr = x.createRadialGradient(48, 48, 0, 48, 48, 48);
-    gr.addColorStop(0, '#fff'); gr.addColorStop(.1, '#fff'); gr.addColorStop(.22, color); gr.addColorStop(.5, color + '44'); gr.addColorStop(1, color + '00');
+    gr.addColorStop(0, '#fff'); gr.addColorStop(.05, '#fff'); gr.addColorStop(.14, color); gr.addColorStop(.3, color + 'aa'); gr.addColorStop(.6, color + '33'); gr.addColorStop(1, color + '00');
     x.fillStyle = gr; x.fillRect(0, 0, 96, 96);
     return (glow[color] = c);
   }
@@ -102,8 +103,11 @@
     byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
     edges = (data.edges || []).filter((e) => byId[e.a] && byId[e.b]).map((e) => ({ a: byId[e.a], b: byId[e.b], w: e.w }));
     for (const n of nodes) if (['profile', 'thread', 'moment'].includes(n.kind)) edges.push({ a: byId.me, b: n, w: .6, hub: true });  // ciò che riguarda te parte da te
+    const best = {};  // il legame più forte di ogni ricordo resta sempre: nessuna stella da sola
+    for (const e of edges) for (const n of [e.a, e.b]) if (!best[n.id] || e.w > best[n.id].w) best[n.id] = e;
+    for (const id in best) best[id].keep = true;
     const ws = edges.filter((e) => !e.hub).map((e) => e.w).sort((x, y) => x - y), pct = (q) => Math.round((ws[Math.floor((ws.length - 1) * q)] || .5) * 100);
-    Object.assign($('thr'), { min: pct(0), max: pct(.97), value: pct(.55) });  // la soglia si adatta a quanto sono vicini questi ricordi tra loro
+    Object.assign($('thr'), { min: pct(0), max: pct(.97), value: pct(.4) });  // la soglia si adatta a quanto sono vicini questi ricordi tra loro
     edges.forEach((e, i) => { e.bend = (((i * 2654435761) >>> 0) / 4294967296 - .5) * .34; e.ph = ((i * 40503) % 997) / 997; e.sp = .1 + ((i * 7919) % 100) / 700; });
     const kinds = [...new Set(nodes.map((n) => n.kind))].filter((k) => k !== 'me');
     $('chips').replaceChildren(...kinds.map((k) => {
@@ -180,7 +184,7 @@
       const match = query && n.text.toLowerCase().includes(query), dim = (focus && !near.has(n)) || (query && !match && !near.has(n));
       const depth = fade(n.sz), r = radius(n) * n.sk * (2.6 + .25 * Math.sin(t * 1.7 + n.tw)) * (n === sel || match ? 1.5 : 1), col = (KIND[n.kind] || ['', '#888'])[1];
       n.sr = Math.max(7, r * .45);
-      g.globalAlpha = (dim ? .12 : 1) * depth; g.drawImage(sprite(col), n.sx - r, n.sy - r, r * 2, r * 2);
+      g.globalAlpha = (dim ? .28 : 1) * depth; g.drawImage(sprite(col), n.sx - r, n.sy - r, r * 2, r * 2);
       if (!dim && (n.kind === 'me' || near.has(n) || match || n.deg >= 6 || n.sk > 1.5)) labels.push(n);
     }
     g.globalCompositeOperation = 'source-over'; g.textAlign = 'center'; g.textBaseline = 'top';
@@ -217,7 +221,7 @@
     if (center) glide(n);
   }
   function glide(n) {  // lo sguardo si sposta sulla stella scelta, con dolcezza
-    const from = { ...view }, to = { tx: n.x, ty: n.y, tz: n.z, dist: Math.min(view.dist, 520) }, t0 = performance.now();
+    const from = { ...view }, to = { tx: n.x, ty: n.y, tz: n.z, dist: Math.min(view.dist, 640) }, t0 = performance.now();
     const go = (t) => { const p = Math.min(1, (t - t0) / 600), s = 1 - (1 - p) ** 3; for (const k in to) view[k] = from[k] + (to[k] - from[k]) * s; if (p < 1) requestAnimationFrame(go); };
     requestAnimationFrame(go);
   }
