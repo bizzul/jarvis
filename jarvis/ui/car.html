@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#06080c">
+<title>Jarvis · Auto</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #8a94a5; --line: rgba(232,237,245,.16); --card: rgba(255,255,255,.05);
+    --ok: #5adcc8; --warn: #ffd28a; --bad: #ff8f8f; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 22px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(1280px, 100%); margin: 0 auto; padding: 22px 24px 32px; display: grid; gap: 18px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  header b { font-size: 15px; letter-spacing: .24em; text-transform: uppercase; }
+  #status { display: flex; gap: 10px; flex-wrap: wrap; font-size: 18px; color: var(--dim); }
+  #status span { border: 1px solid var(--line); border-radius: 99px; padding: 6px 16px; white-space: nowrap; }
+  #status .warn { color: var(--warn); } #status .ok { color: var(--ok); }
+  #reply { min-height: 3.2em; padding: 18px 22px; border: 1px solid var(--line); border-radius: 18px; background: var(--card);
+    font-size: 28px; line-height: 1.3; text-wrap: pretty; }
+  #reply.dim { color: var(--dim); } #reply.bad { color: var(--bad); }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 760px) { .grid { grid-template-columns: repeat(2, 1fr); } html, body { font-size: 19px; } #reply { font-size: 22px; } }
+  button { font: inherit; color: var(--ink); cursor: pointer; border-radius: 20px; border: 1px solid var(--line); background: var(--card);
+    min-height: 132px; padding: 16px; display: grid; gap: 8px; place-items: center; align-content: center; text-align: center; font-weight: 600; }
+  button small { font-weight: 400; font-size: 16px; color: var(--dim); }
+  button svg { width: 38px; height: 38px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  button:active { background: rgba(255,255,255,.14); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.main { background: var(--ink); color: var(--bg); border: 0; }
+  button.main small { color: rgba(6,8,12,.65); }
+  form { display: flex; gap: 12px; }
+  input { flex: 1; min-width: 0; font: inherit; color: var(--ink); height: 68px; border-radius: 18px; border: 1px solid var(--line);
+    background: var(--card); padding: 0 20px; }
+  form button { min-height: 68px; width: 140px; padding: 0; }
+  a { color: var(--dim); text-decoration: none; font-size: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Jarvis</b><div id="status" aria-live="polite"></div><a href="/">Pagina completa</a></header>
+
+  <div id="reply" class="dim" aria-live="polite">Tocca un bottone, oppure scrivi o detta qui sotto.</div>
+
+  <div class="grid">
+    <button class="main" data-ask="Sto arrivando a casa in macchina. Accendi la luce dell'ingresso se fuori è buio, e dimmi in due frasi cosa c'è da sapere a casa: chi ha suonato, pacchi, cose rimaste accese o aperte.">
+      <svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.500v-5h4v5"/></svg>Sto arrivando<small>prepara l'ingresso e mi aggiorna</small></button>
+    <button data-ask="Com'è la situazione a casa adesso? Due frasi: temperature, cose accese o aperte, il gatto.">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.500l3 2"/></svg>Com'è a casa?<small>stato in due frasi</small></button>
+    <button data-ask="Cosa ho in programma nelle prossime ore, e quanto ci metto ad arrivare al prossimo impegno? Due frasi.">
+      <svg viewBox="0 0 24 24"><rect x="4" y="5.500" width="16" height="14" rx="2.500"/><path d="M4 10h16M8.500 3.500v4M15.500 3.500v4"/></svg>Cosa ho oggi?<small>impegni e tempi di viaggio</small></button>
+    <button data-do="garage_close" id="garage">
+      <svg viewBox="0 0 24 24"><path d="M3 10.500 12 5l9 5.500V19H3z"/><path d="M7 19v-6h10v6M7 16h10"/></svg>Chiudi garage<small id="garage-s">&nbsp;</small></button>
+    <button data-do="lights_off">
+      <svg viewBox="0 0 24 24"><path d="M9 17.500h6M10 20.500h4"/><path d="M7.500 13.500a6 6 0 1 1 9 0c-.8.8-1.200 1.500-1.300 2.500H8.800c-.1-1-.5-1.700-1.300-2.500z"/><path d="M4 4l16 16"/></svg>Spegni tutte le luci<small id="lights-s">&nbsp;</small></button>
+    <button data-do="entry_light">
+      <svg viewBox="0 0 24 24"><path d="M9 17.500h6M10 20.500h4"/><path d="M7.500 13.500a6 6 0 1 1 9 0c-.8.8-1.200 1.500-1.300 2.500H8.800c-.1-1-.5-1.700-1.300-2.500z"/></svg>Luce ingresso<small id="entry-s">&nbsp;</small></button>
+  </div>
+
+  <form id="f">
+    <input id="q" autocomplete="off" enterkeyhint="send" aria-label="Scrivi a Jarvis" placeholder="Chiedi a Jarvis…">
+    <button class="main" type="submit">Invia</button>
+  </form>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const reply = $('reply');
+  const show = (text, cls = '') => { reply.textContent = text; reply.className = cls; };
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(res.status === 401 ? 'Questo schermo non è ancora collegato: apri «Pagina completa» e segui il codice.' : typeof data.detail === 'string' ? data.detail : 'Non riuscito (' + res.status + ')');
+    return data;
+  }
+
+  async function status() {
+    let d;
+    try { d = await api('GET', '/v1/car'); } catch (e) { if (reply.className === 'dim') show(e.message, 'bad'); return; }
+    const open = d.garage === 'open' || d.garage === 'opening';
+    const pills = [];
+    if (d.indoor != null) pills.push(['', 'Casa ' + Math.round(d.indoor * 10) / 10 + '°']);
+    if (d.outdoor && !isNaN(d.outdoor)) pills.push(['', 'Fuori ' + Math.round(d.outdoor) + '°']);
+    pills.push([open ? 'warn' : 'ok', open ? 'Garage aperto' : 'Garage chiuso']);
+    pills.push([d.lights ? 'warn' : 'ok', d.lights ? d.lights + (d.lights === 1 ? ' luce accesa' : ' luci accese') : 'Luci spente']);
+    $('status').replaceChildren(...pills.map(([c, t]) => Object.assign(document.createElement('span'), { className: c, textContent: t })));
+    $('garage-s').textContent = open ? 'ora è aperto' : 'ora è chiuso';
+    $('garage').disabled = !open;
+    $('lights-s').textContent = d.lights ? d.lights + ' accese' : 'tutte spente';
+    $('entry-s').textContent = d.entry === 'on' ? 'ora è accesa' : 'ora è spenta';
+  }
+
+  let busy = false;
+  async function run(fn, wait) {
+    if (busy) return;
+    busy = true; show(wait, 'dim');
+    try { show((await fn()).reply || 'Fatto.'); } catch (e) { show(e.message, 'bad'); }
+    busy = false;
+    setTimeout(status, 1500);
+  }
+
+  document.querySelectorAll('button[data-ask]').forEach((b) => b.addEventListener('click', () => run(() => api('POST', '/v1/ask', { text: b.dataset.ask }), 'Un momento…')));
+  document.querySelectorAll('button[data-do]').forEach((b) => b.addEventListener('click', () => run(() => api('POST', '/v1/car/do', { action: b.dataset.do }), 'Faccio…')));
+  $('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('q').value.trim();
+    if (!text) return;
+    $('q').value = ''; $('q').blur();
+    run(() => api('POST', '/v1/ask', { text }), 'Un momento…');
+  });
+
+  status();
+  setInterval(status, 20000);
+})();
+</script>
+</body>
+</html>

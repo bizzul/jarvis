@@ -480,6 +480,59 @@ async def ui() -> FileResponse:
     return FileResponse(_UI_PAGE, headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/car", include_in_schema=False)
+async def car_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "car.html")
+
+
+def _house_lights() -> list[str]:
+    """Le luci di casa accese adesso: senza LED di stato, esterno e garage, e senza i gruppi."""
+    skip = [p.strip() for p in settings.whisper_ignore_lights.split(",") if p.strip()]
+    return [
+        eid for eid, st in state["ha"].states.items()
+        if eid.startswith("light.") and st.get("state") == "on" and "entity_id" not in st.get("attributes", {})
+        and "linus_dashboard" not in eid and not any(p in eid for p in skip)
+    ]
+
+
+@app.get("/v1/car", dependencies=[Depends(auth)])
+async def car_status() -> dict:
+    """Quello che serve sapere dalla macchina, in una riga: niente voce, niente modello."""
+    states, s = state["ha"].states, settings
+    one = lambda e: states.get(e, {})  # noqa: E731
+    return {
+        "garage": one(s.car_garage_entity).get("state", ""),
+        "entry": one(s.car_entry_light).get("state", ""),
+        "lights": len(_house_lights()),
+        "indoor": one(s.car_indoor_temp_entity).get("attributes", {}).get("current_temperature"),
+        "outdoor": one(s.outdoor_temp_entity).get("state", ""),
+        "home": state["routines"].home(),
+    }
+
+
+class CarDo(BaseModel):
+    action: str
+
+
+@app.post("/v1/car/do", dependencies=[Depends(auth)])
+async def car_do(body: CarDo) -> dict:
+    """I bottoni diretti della pagina dell'auto. Aprire non c'è: da qui il basculante si chiude soltanto."""
+    ha, s = state["ha"], settings
+    if body.action == "garage_close":
+        await ha.call_service("cover", "close_cover", {"entity_id": s.car_garage_entity})
+        return {"reply": "Chiudo il garage."}
+    if body.action == "lights_off":
+        lit = _house_lights()
+        if lit:
+            await ha.call_service("light", "turn_off", {"entity_id": lit})
+        return {"reply": f"Spente {len(lit)} luci." if lit else "Era già tutto spento."}
+    if body.action == "entry_light":
+        on = ha.states.get(s.car_entry_light, {}).get("state") == "on"
+        await ha.call_service("light", "turn_off" if on else "turn_on", {"entity_id": s.car_entry_light})
+        return {"reply": "Luce dell'ingresso spenta." if on else "Luce dell'ingresso accesa."}
+    raise HTTPException(400, "azione sconosciuta")
+
+
 @app.get("/settings", include_in_schema=False)
 async def settings_page() -> FileResponse:
     return FileResponse(Path(__file__).parent / "ui" / "settings.html")
