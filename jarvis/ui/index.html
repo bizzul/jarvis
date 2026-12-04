@@ -146,6 +146,7 @@
   @keyframes live-out { from { opacity: 1; transform: none; filter: none; } to { opacity: 0; transform: scale(.06); filter: blur(24px) brightness(2.4) saturate(1.6); } }
   @keyframes live-dot { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { #live figure, #live.bye figure { animation: looks-fade .4s ease both; } #live.bye figure { animation-direction: reverse; } #live figcaption i { animation: none; } }
+  #guest { z-index: 8; }  /* sopra il video in diretta: chi ha suonato resta di lato */
   #guest b { display: block; font-size: 1.25em; font-weight: 600; }
   #guest b:empty { display: none; }
   #guest span { opacity: .72; }
@@ -1536,7 +1537,7 @@
   }
   async function camLive(d) {
     const key = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const mine = d.local || DEMO || (d.for && d.for === CLIENT), wall = KIOSK && (!d.room || !ROOM || key(d.room) === key(ROOM));
+    const mine = d.local || DEMO || d.all || (d.for && d.for === CLIENT), wall = KIOSK && (!d.room || !ROOM || key(d.room) === key(ROOM));
     if (!mine && !(d.for ? false : wall) && !liveBox) return;  // per chi ha chiesto, per il display della stanza, e per chi ha già un video aperto (cambia telecamera)
     if (!d.camera || liveBox?.id === d.id) return;
     closeLive(); closeLooks(); closeGuest(true);
@@ -1657,7 +1658,7 @@
       el.lastChild.append(document.createElement('b'), document.createElement('span'));
       guestCaption(el, d);
       const o = guest = { id: d.id, el, url, timer: setTimeout(() => { if (guest === o) closeGuest(); }, Math.max(3, +d.seconds || 40) * 1000) };
-      el.onclick = () => { if (guest !== o) return; const g = o.d || d; closeGuest(); if (g.live) camLive({ local: true, id: 'v' + g.id, camera: g.live, name: g.door || g.live, talk: !!g.talk, seconds: 180 }); };  // tocco sulla foto di chi ha suonato: si apre il video
+      el.onclick = () => { if (guest !== o) return; const g = o.d || d; closeGuest(); if (g.live && !liveBox) camLive({ local: true, id: 'v' + g.id, camera: g.live, name: g.door || g.live, talk: !!g.talk, seconds: 180 }); };  // tocco sulla foto di chi ha suonato: si apre il video
       document.body.append(el);
     } catch { if (guestLoading === load) guestLoading = null; if (url?.startsWith('blob:')) URL.revokeObjectURL(url); }
   }

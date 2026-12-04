@@ -86,6 +86,7 @@ async def lifespan(_: FastAPI):
     tools.reminders = Reminders(routines, tools)
     extras = tools.extras = house.extras = Extras(house)
     live = tools.live = Live(settings, ha, brain.bus, voice, tools.video)
+    tools.visitors.live = live
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
