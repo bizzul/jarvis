@@ -1557,7 +1557,7 @@
       if (!spoke) floor = Math.min(0.06, floor * 0.9 + rms * 0.1);  // rumore di fondo
       if (rms > Math.max(0.025, floor * 2.5)) { spoke = spoke || now; quietSince = 0; frames++; if (voiced(buf, ear.context.sampleRate)) sung++; }
       else if (spoke && !quietSince) quietSince = now;
-      const done = spoke ? (quietSince && now - quietSince > 1100) || now - t0 > 45000 : now - t0 > 7000;
+      const done = spoke ? (quietSince && now - quietSince > 850) || now - t0 > 45000 : now - t0 > 7000;
       if (done) mr.stop();
     }, 60);
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -1649,7 +1649,7 @@
         if (now - armed > 3000) arm();
         return;
       }
-      if (!((quietSince && now - quietSince > 1100) || now - spoke > 45000)) return;
+      if (!((quietSince && now - quietSince > 850) || now - spoke > 45000)) return;
       if (frames < 4) return arm();  // un colpo, una porta: non era una frase
       const whisper = frames >= 6 && sung / frames < 0.18;
       busyStt = true; setState('thinking');
