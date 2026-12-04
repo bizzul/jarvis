@@ -46,6 +46,34 @@
   #said .w { display: inline-block; opacity: 0; filter: blur(5px); transform: translateY(.3em);
     transition: opacity .75s ease, filter .75s ease, transform .9s cubic-bezier(.2,.7,.2,1); }
   #said .w.on { opacity: 1; filter: blur(0); transform: none; }
+  /* musica in casa: un mini player in basso a destra, con copertina, titolo e avanzamento */
+  #player { position: fixed; right: max(22px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); box-sizing: border-box;
+    width: min(250px, calc(50vw - 290px)); display: grid; grid-template-columns: 44px 1fr; gap: 0 11px; align-items: center; padding: 8px 12px 10px 8px;
+    border-radius: 14px; border: 1px solid var(--line); background: rgba(14,17,24,.72); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    pointer-events: none; opacity: 0; transform: translateY(14px) scale(.97); transition: opacity .6s ease, transform .7s cubic-bezier(.2,.8,.25,1); }
+  #player.on { opacity: 1; transform: none; }
+  #player.paused.on { opacity: .55; }
+  #player .art { position: relative; width: 44px; height: 44px; border-radius: 8px; background: rgba(200,160,255,.14) center/cover no-repeat; color: rgb(200,160,255); display: grid; place-items: center; }
+  #player .art svg { width: 20px; height: 20px; }
+  #player .art.has svg { display: none; }
+  #player .txt { min-width: 0; }
+  #player b, #player span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #player b { font-size: 13.5px; font-weight: 500; }
+  #player span { font-size: 11.5px; color: var(--dim); margin-top: 1px; }
+  #player .prog { grid-column: 1 / -1; height: 2px; margin-top: 8px; border-radius: 1px; background: rgba(255,255,255,.12); overflow: hidden; }
+  #player .prog i { display: block; height: 100%; background: rgb(200,160,255); transform-origin: 0 50%; transform: scaleX(0); transition: transform .5s linear; }
+  #player .prog.none { visibility: hidden; margin-top: 0; height: 0; }
+  #player .art em { position: absolute; left: 50%; top: -4px; font-style: normal; font-size: 13px; opacity: 0; }
+  #player.on:not(.paused) .art em { animation: player-note 3.6s ease-out infinite; }
+  #player .art em:nth-of-type(2) { animation-delay: 1.2s !important; left: 15%; font-size: 11px; }
+  #player .art em:nth-of-type(3) { animation-delay: 2.4s !important; left: 80%; }
+  @keyframes player-note { 0% { opacity: 0; transform: translate(-50%, 4px) rotate(-8deg); } 18% { opacity: .9; } 100% { opacity: 0; transform: translate(calc(-50% + 9px), -34px) rotate(14deg); } }
+  .kiosk #player { width: min(250px, 30vw); }
+  @media (max-width: 1040px) {  /* poco spazio accanto alla barra: il player sale sopra, e le frasi con lui */
+    body:not(.kiosk) #player { right: 16px; bottom: calc(max(22px, env(safe-area-inset-bottom)) + 56px); width: min(250px, calc(100vw - 32px)); }
+    body.music:not(.kiosk) .captions { bottom: 166px; }
+  }
+  @media (prefers-reduced-motion: reduce) { #player { transition: opacity .4s ease; transform: none; } #player .art em { animation: none !important; } #player .prog i { transition: none; } }
   /* chi suona al campanello: una polaroid appoggiata di lato, che si sviluppa e dopo un po' se ne va */
   #guest { position: fixed; right: max(26px, env(safe-area-inset-right)); top: 44%; margin: 0; box-sizing: border-box;
     width: min(26vw, 44vh); padding: calc(min(26vw, 44vh) * .05) calc(min(26vw, 44vh) * .05) 0; background: #f6f3ea; color: #2a2a30; border-radius: 3px; cursor: pointer;
@@ -117,6 +145,7 @@
 <div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
 <div id="timers"></div>
 <div id="clock" aria-label="Ora e data"><span></span><small></small></div>
+<div id="player" aria-live="off"><div class="art"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><em>♪</em><em>♫</em><em>♪</em></div><div class="txt"><b></b><span></span></div><div class="prog"><i></i></div></div>
 <div class="captions" aria-live="polite"><p id="heard" class="soft"></p><p id="said" class="soft"></p></div>
 <form class="bar" id="bar">
   <button class="ic" type="button" id="mic" title="Parla (spazio)" aria-label="Parla">
@@ -684,9 +713,10 @@
   cv.addEventListener('pointerleave', () => { ptr.at = Math.min(ptr.at, performance.now() - 800); });
   // Occhi: a riposo, ogni tanto, lo sciame apre due occhi che si guardano attorno e sbattono le palpebre.
   let eyes = null, eyesOn = false, nextEyes = performance.now() + 9000, lid = 1, gazeX = 0, gazeY = 0, gazeVX = 0, gazeVY = 0;
+  let music = false, groove = 0, grooveV = 0;  // musica in casa: gli occhi si aprono più spesso e dondolano a tempo
   function openEyes(ms) {
     const now = performance.now();
-    eyes = { end: now + (ms || 6500 + R() * 3500), blink: now + 1300, look: 0, tx: 0, ty: 0 };
+    eyes = { end: now + (ms || (music ? 14000 + R() * 8000 : 6500 + R() * 3500)), blink: now + 1300, look: 0, tx: 0, ty: 0 };
     changed = now;
   }
   function shoot() {
@@ -712,10 +742,12 @@
       return [cx + q[0] * S + p.off * 1.6, cy + q[1] * S + bob + Math.sin(t * 0.9 + p.ph) * 1.6];
     }
     if (eyesOn && lip) {  // un occhio per parte: contorno a mandorla e pupilla che segue lo sguardo; `lid` li chiude
-      const k = p.i >> 1, ex = cx + (p.i & 1 ? 1 : -1) * M * 0.13;
-      if (k < 60) { const u = k / 60 * TAU; return [ex + Math.cos(u) * M * 0.085 + p.off, cy + Math.sin(u) * M * 0.05 * lid + p.off * 0.6]; }
+      const side = p.i & 1 ? 1 : -1, beat = t * 6.4;  // ~due battiti al secondo: un dondolio, non un metronomo
+      const k = p.i >> 1, ex = cx + side * M * 0.13 + Math.sin(beat / 2) * M * 0.014 * groove;
+      const ey = cy - Math.abs(Math.sin(beat / 2)) * M * 0.016 * groove + side * Math.sin(beat / 4) * M * 0.008 * groove;
+      if (k < 60) { const u = k / 60 * TAU; return [ex + Math.cos(u) * M * 0.085 + p.off, ey + Math.sin(u) * M * 0.05 * lid + p.off * 0.6]; }
       const j = k - 60, r = M * 0.024 * Math.sqrt((j + 0.5) / (LIPS / 2 - 60)), a = j * 2.4;
-      return [ex + gazeX * M * 0.042 + Math.cos(a) * r, cy + (gazeY * M * 0.02 + Math.sin(a) * r) * lid];
+      return [ex + gazeX * M * 0.042 + Math.cos(a) * r, ey + (gazeY * M * 0.02 + Math.sin(a) * r) * lid];
     }
     const ix = cx + p.hx * W * 0.47 + Math.sin(t * 0.21 + p.ph) * drift;
     const iy = H / 2 + p.hy * H * 0.45 + Math.cos(t * 0.17 + p.ph * 1.3) * drift;
@@ -807,7 +839,8 @@
       gz = tclock;
     }
     // occhi a riposo
-    if (eyes && (state !== 'idle' || gesture || now > eyes.end)) { eyes = null; changed = now; nextEyes = now + 14000 + R() * 22000; }
+    if (eyes && (state !== 'idle' || gesture || now > eyes.end)) { eyes = null; changed = now; nextEyes = now + (music ? 5000 + R() * 6000 : 14000 + R() * 22000); }
+    [groove, grooveV] = glide(groove, grooveV, music && eyes ? 1 : 0, 0.8, dt);
     if (!eyes && !calm && !gz && state === 'idle' && now - since > 6000 && now > nextEyes) openEyes();
     eyesOn = !!eyes && !gz;
     if (eyes) {
@@ -953,6 +986,7 @@
       try {
         const r = await fetch('/v1/events', { headers: auth(), signal: stop.signal });
         if (r.status === 401) return gate();
+        mediaNow();  // a ogni collegamento: cosa sta suonando adesso
         for await (const [event, data] of sse(r)) {
           try {  // un evento che va storto non deve far cadere il flusso
             if (event === 'satellite') { satellite(data.state); continue; }
@@ -961,6 +995,7 @@
             else if (event === 'delta') feed(data.text);
             else if (event === 'ui') ui(data);
             else if (event === 'visitor') visitor(data);
+            else if (event === 'media') media(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
             else if (event === 'say') { mine = false; setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
           } catch (err) { console.warn('evento', event, err); }
@@ -969,6 +1004,55 @@
       stop.abort();  // chiude davvero il flusso vecchio: il browser ne tiene aperti pochi per volta
       await new Promise((ok) => setTimeout(ok, 3000));
     }
+  }
+
+  // ---------- Musica in casa ----------
+  // Evento «media» (e /v1/media/now all'apertura): cosa suona, dove e a che punto. Solo da guardare.
+  let tune = null, tuneTimer = 0, tuneArt = '', tuneBlob = '', tuneHide = 0;
+  function tuneTick() {
+    const d = tune;
+    if (!d || !(d.duration > 0)) return;
+    const pos = d.state === 'playing' ? (d.position || 0) + Date.now() / 1000 - (d.updated || Date.now() / 1000) : d.position || 0;
+    $('player').querySelector('.prog i').style.transform = 'scaleX(' + Math.max(0, Math.min(1, pos / d.duration)).toFixed(4) + ')';
+  }
+  async function tuneCover(art) {
+    if (art === tuneArt) return;
+    tuneArt = art;
+    const box = $('player').querySelector('.art'), old = tuneBlob;
+    let url = '';
+    try {
+      if (/^https:\/\//.test(art) || (DEMO && art)) url = art;
+      else if (art) { const r = await fetch(art, { headers: auth() }); if (r.ok) url = tuneBlob = URL.createObjectURL(await r.blob()); }
+      if (url) { const img = new Image(); img.src = url; await img.decode(); }
+    } catch { url = ''; }
+    if (art !== tuneArt) { if (url.startsWith('blob:') && url !== old) URL.revokeObjectURL(url); return; }  // nel frattempo è cambiato brano
+    box.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : '';
+    box.classList.toggle('has', !!url);
+    if (!url.startsWith('blob:')) tuneBlob = '';
+    if (old && old !== tuneBlob) URL.revokeObjectURL(old);
+  }
+  function media(d) {
+    const el = $('player'), show = d && (d.state === 'playing' || d.state === 'paused') && (d.title || d.artist);
+    clearInterval(tuneTimer); clearTimeout(tuneHide);
+    const was = music;
+    music = !!show && d.state === 'playing';
+    if (music && !was) nextEyes = Math.min(nextEyes, performance.now() + 1500);  // parte la musica: gli occhi si aprono presto
+    document.body.classList.toggle('music', !!show);
+    el.classList.toggle('on', !!show);
+    if (!show) { tune = null; return; }
+    tune = d;
+    el.classList.toggle('paused', d.state !== 'playing');
+    el.querySelector('b').textContent = d.title || d.artist;
+    el.querySelector('span').textContent = [d.title ? d.artist : '', d.where].filter(Boolean).join(' · ');
+    el.querySelector('.prog').classList.toggle('none', !(d.duration > 0));
+    el.setAttribute('aria-label', 'In riproduzione: ' + [d.title, d.artist, d.where].filter(Boolean).join(', '));
+    tuneCover(d.art || '');
+    tuneTick();
+    if (music) tuneTimer = setInterval(tuneTick, 500);
+    else tuneHide = setTimeout(() => media(null), 120000);  // in pausa da un pezzo: se ne va
+  }
+  async function mediaNow() {
+    try { const r = await fetch('/v1/media/now', { headers: auth() }); if (r.ok) media(await r.json()); } catch {}
   }
 
   // ---------- Chi suona al campanello ----------
@@ -1240,6 +1324,7 @@
     finish(false);
   }
   if (DEMO) {
+    if (params.has('media')) setTimeout(() => media({ state: 'playing', title: 'Con il nastro rosa', artist: 'Lucio Battisti', album: 'Una giornata uggiosa', where: 'Soggiorno', duration: 215, position: 62, updated: Date.now() / 1000, art: '' }), 1200);
     if (params.has('visitor')) setTimeout(() => visitor({ id: 1, image: 'demo', name: params.get('visitor'), door: 'Ingresso', at: Date.now() / 1000, seconds: +params.get('seconds') || 40 }), 1500);
     if (params.get('demo') === 'auto') (async () => {
       for (;;) {
@@ -1252,7 +1337,7 @@
       }
     })();
   } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
-  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor };
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor, media, get groove() { return groove; }, get eyesOn() { return eyesOn; } };
 })();
 </script>
 <script src="/cast-keepalive.js" defer></script>
