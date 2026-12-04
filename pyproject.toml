@@ -16,6 +16,7 @@ dependencies = [
     "mcp>=2.3",
     "opencv-python-headless>=4.10",
     "yt-dlp>=2025.1",
+    "segno>=1.6",
 ]
 
 [build-system]

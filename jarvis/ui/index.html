@@ -158,6 +158,10 @@
   .gate h1 { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; margin: 0; font-weight: 600; }
   .gate p { margin: 0; color: var(--dim); font-size: 14px; }
   .gate input { height: 46px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--ink); font: inherit; }
+  .gate img { width: min(240px, 60vw); aspect-ratio: 1; margin: 2px auto; border-radius: 12px; background: #fff; display: block; }
+  .gate .code { font-size: 26px; letter-spacing: .3em; text-align: center; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .gate .or { text-align: center; font-size: 12px; }
+  .gate button.ghost { background: none; border: 1px solid var(--line); color: var(--ink); font-weight: 400; }
   .gate button { height: 46px; border-radius: 10px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
 </style>
 </head>
@@ -184,9 +188,24 @@
 <div class="gate" id="gate">
   <form id="gateForm">
     <h1>Jarvis</h1>
-    <p>Inserisci il token del server (JARVIS_API_TOKEN). Resta salvato solo in questo browser.</p>
+    <div id="pairBox" hidden>
+      <p>Inquadra il codice con il telefono su cui Jarvis è già aperto e conferma lì: questo dispositivo entra da solo e resta memorizzato.</p>
+      <img id="pairQr" alt="Codice QR per entrare">
+      <p class="code" id="pairCode"></p>
+      <p class="or">oppure scrivi il token</p>
+    </div>
+    <p id="gateHint">Inserisci il token del server (JARVIS_API_TOKEN). Resta salvato solo in questo browser.</p>
     <input id="token" type="password" autocomplete="off" aria-label="Token" required>
     <button>Entra</button>
+  </form>
+</div>
+<div class="gate" id="pairAsk">
+  <form id="pairForm">
+    <h1>Jarvis</h1>
+    <p id="pairText"></p>
+    <p class="code" id="pairAskCode"></p>
+    <button id="pairYes">Fai entrare</button>
+    <button type="button" class="ghost" id="pairNo">Annulla</button>
   </form>
 </div>
 <script>
@@ -954,7 +973,57 @@
     }
   }
   const auth = () => ({ Authorization: 'Bearer ' + token });
-  function gate() { $('gate').classList.add('on'); $('token').focus(); }
+  // Entrare senza scrivere il token: il dispositivo nuovo mostra un QR, chi è già dentro lo inquadra e
+  // conferma, e qui arriva un token tutto suo che resta salvato nel browser.
+  const PAIR = (params.get('pair') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');  // questa pagina è stata aperta dal QR di un altro
+  const spell = (c) => c.slice(0, 3) + ' ' + c.slice(3);
+  let pairing = 0;
+  async function pairOffer() {
+    if (pairing || PAIR) return;
+    const my = ++pairing;
+    try {
+      while (my === pairing && $('gate').classList.contains('on')) {
+        const r = await fetch('/v1/pair/start', { method: 'POST' });
+        if (!r.ok) break;
+        const req = await r.json(), end = Date.now() + (req.expires_in - 20) * 1000;
+        $('pairQr').src = req.qr; $('pairCode').textContent = spell(req.code); $('pairBox').hidden = false; $('gateHint').hidden = true; $('token').required = false;
+        while (my === pairing && Date.now() < end && $('gate').classList.contains('on')) {
+          await new Promise((ok) => setTimeout(ok, 2500));
+          let st = {};
+          try { st = await (await fetch('/v1/pair/poll?secret=' + encodeURIComponent(req.secret))).json(); } catch { continue; }
+          if (st.status === 'approved') { pairing = 0; return enter(st.token); }
+          if (st.status === 'expired') break;
+        }
+      }
+    } catch {}
+    if (my === pairing) pairing = 0;
+  }
+  function enter(t) { token = t; store.set('jarvis_token', token); $('gate').classList.remove('on'); follow(); loadVoice(); pairConfirm(); }
+  function gate() { $('gate').classList.add('on'); pairOffer(); if (!('ontouchstart' in window)) $('token').focus(); }
+  let pairAsked = false;
+  async function pairConfirm() {  // aperta dal QR: chiede se far entrare l'altro dispositivo
+    if (!PAIR || pairAsked || DEMO) return;
+    let info;
+    try {
+      const r = await fetch('/v1/pair/info?code=' + PAIR, { headers: auth() });
+      if (r.status === 401) return;  // prima serve entrare qui: si richiede dopo
+      pairAsked = true; history.replaceState(null, '', location.pathname);
+      info = r.ok ? await r.json() : null;
+    } catch { return; }
+    const box = $('pairAsk'), close = () => box.classList.remove('on');
+    $('pairAskCode').textContent = spell(PAIR);
+    $('pairNo').onclick = close;
+    if (!info) { $('pairText').textContent = 'Questo codice è scaduto. Sul dispositivo nuovo ne compare uno aggiornato: inquadralo di nuovo.'; $('pairYes').hidden = true; $('pairNo').textContent = 'Chiudi'; }
+    else $('pairText').textContent = 'Vuoi far entrare questo dispositivo (' + info.name + ')? Conferma solo se sul suo schermo vedi lo stesso codice.';
+    $('pairForm').onsubmit = async (e) => {
+      e.preventDefault();
+      let ok = false;
+      try { ok = (await fetch('/v1/pair/approve', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ code: PAIR }) })).ok; } catch {}
+      $('pairText').textContent = ok ? 'Fatto: il dispositivo è entrato e resta memorizzato.' : 'Non è andata: il codice è scaduto. Inquadra quello nuovo.';
+      $('pairYes').hidden = true; $('pairNo').textContent = 'Chiudi';
+    };
+    box.classList.add('on');
+  }
 
   let turn = 0, asking = null, mine = false;  // mine: la risposta in corso è a una domanda fatta da questa pagina
   function interrupt() {  // toglie la parola a Jarvis: ferma la voce e la risposta che sta arrivando
@@ -1009,6 +1078,7 @@
         const r = await fetch('/v1/events' + (KIOSK && ROOM ? '?kiosk=1&room=' + encodeURIComponent(ROOM) : ''), { headers: auth(), signal: stop.signal });
         if (r.status === 401) return gate();
         mediaNow();  // a ogni collegamento: cosa sta suonando adesso
+        pairConfirm();
         for await (const [event, data] of sse(r)) {
           try {  // un evento che va storto non deve far cadere il flusso
             if (event === 'satellite') { satellite(data.state); continue; }
@@ -1391,7 +1461,7 @@
   if (!SR && !canRecord) $('mic').hidden = true;
   $('bar').onsubmit = (e) => { e.preventDefault(); talk = false; const v = $('text').value; $('text').value = ''; send(v); };
   addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); listen(); } });
-  $('gateForm').onsubmit = (e) => { e.preventDefault(); token = $('token').value.trim(); store.set('jarvis_token', token); $('gate').classList.remove('on'); follow(); loadVoice(); };
+  $('gateForm').onsubmit = (e) => { e.preventDefault(); const t = $('token').value.trim(); if (t) { pairing = 0; enter(t); } };
 
   // ---------- Avvio ----------
   const DEMO_LINES = ['Buonasera Omar. In casa è tutto tranquillo: ventun gradi in soggiorno e le luci del corridoio sono ancora accese. Vuoi che le spenga?',

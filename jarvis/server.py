@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import io
 import json
 import re
 import logging
@@ -21,6 +22,7 @@ from .ha import HomeAssistant
 from .hush import Hush
 from .media import Video
 from .memory import Memory
+from .pairing import Pairing
 from .routines import Routines
 from .tools import ToolBox
 from .tts import FILLERS, Voice, strip_tags, strip_tags_stream
@@ -111,6 +113,7 @@ def _public_token() -> str:
 
 
 PUBLIC_TOKEN = _public_token()
+pairing = Pairing(settings.data_dir)  # dispositivi abbinati col QR: ognuno ha il suo token
 
 
 def auth(request: Request, authorization: str = Header(default="")) -> None:
@@ -119,7 +122,62 @@ def auth(request: Request, authorization: str = Header(default="")) -> None:
     outside = "cf-connecting-ip" in request.headers or "cf-ray" in request.headers
     token = settings.api_token or (PUBLIC_TOKEN if outside else "")
     if token and not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
-        raise HTTPException(401, "token non valido")
+        if not pairing.valid(authorization.removeprefix("Bearer ").strip()):
+            raise HTTPException(401, "token non valido")
+
+
+class PairIn(BaseModel):
+    code: str
+
+
+@app.post("/v1/pair/start")
+async def pair_start(request: Request) -> dict:
+    """Un dispositivo senza token chiede di entrare: riceve un codice e il QR da mostrare."""
+    req = pairing.start(request.headers.get("user-agent", ""))
+    if not req:
+        raise HTTPException(429, "troppe richieste in attesa, riprova tra qualche minuto")
+    outside = "cf-connecting-ip" in request.headers or "cf-ray" in request.headers
+    scheme = "https" if outside else request.headers.get("x-forwarded-proto", request.url.scheme)
+    url = f"{scheme}://{request.headers.get('host', request.url.netloc)}/?pair={req['code']}"
+    import segno  # import pigro: serve solo qui
+
+    out = io.BytesIO()
+    segno.make(url, error="m").save(out, kind="svg", scale=8, border=2, dark="#0b0d12", light="#ffffff", xmldecl=False)
+    return {**req, "url": url, "qr": "data:image/svg+xml;base64," + base64.b64encode(out.getvalue()).decode()}
+
+
+@app.get("/v1/pair/poll")
+async def pair_poll(secret: str) -> dict:
+    return pairing.poll(secret)
+
+
+@app.get("/v1/pair/info", dependencies=[Depends(auth)])
+async def pair_info(code: str) -> dict:
+    info = pairing.info(code)
+    if not info:
+        raise HTTPException(404, "codice scaduto o inesistente")
+    return info
+
+
+@app.post("/v1/pair/approve", dependencies=[Depends(auth)])
+async def pair_approve(body: PairIn) -> dict:
+    name = pairing.approve(body.code)
+    if not name:
+        raise HTTPException(404, "codice scaduto o inesistente")
+    log.info("abbinato un dispositivo: %s", name)
+    return {"ok": True, "name": name}
+
+
+@app.get("/v1/pair/devices", dependencies=[Depends(auth)])
+async def pair_devices() -> list[dict]:
+    return pairing.list()
+
+
+@app.delete("/v1/pair/devices/{device_id}", dependencies=[Depends(auth)])
+async def pair_revoke(device_id: str) -> dict:
+    if not pairing.revoke(device_id):
+        raise HTTPException(404, "dispositivo non trovato")
+    return {"ok": True}
 
 
 class ConverseIn(BaseModel):
