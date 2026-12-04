@@ -292,7 +292,7 @@ HOUSE_TOOLS = [
         "arrivato il pacco?', 'cosa fa il gatto?'). camera vuoto = tutte quelle esterne. Usalo solo quando lo chiede lui. "
         "Per porte e garage aperti o chiusi usa prima i sensori (home_overview).",
         {
-            "camera": {"type": "string", "description": "ingresso, portone, pacchi, esterno torretta, esterno bullet, esterno cupola, mangiatoia del gatto; vuoto = esterne."},
+            "camera": {"type": "string", "description": "ingresso, portone, pacchi, esterno torretta, esterno bullet, sala (telecamera interna del soggiorno), mangiatoia del gatto; vuoto = esterne."},
             "question": {"type": "string", "description": "Cosa vuole sapere."},
         },
         ["question"],

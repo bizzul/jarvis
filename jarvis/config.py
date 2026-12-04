@@ -220,7 +220,7 @@ class Settings(BaseSettings):
         "pacchi": "camera.g4_doorbell_pro_package_camera",
         "esterno torretta": "camera.g6_turret_high_resolution_channel",
         "esterno bullet": "camera.g6_pro_bullet_high_resolution_channel",
-        "esterno cupola": "camera.g5_dome_ultra_medium_resolution_channel",
+        "sala": "camera.g5_dome_ultra_medium_resolution_channel",  # è DENTRO casa: mai tra le esterne
         "mangiatoia del gatto": "camera.living_room_yumshare_solo_2",
     }
     # Sonno: ogni mattina si segnano i dati della notte, la domenica alle 10 il riepilogo della settimana.
@@ -245,7 +245,6 @@ class Settings(BaseSettings):
     outdoor_cameras: list[dict] = [
         {"name": "G6 Turret", "event": "event.g6_turret_smart_detection", "camera": "camera.g6_turret_high_resolution_channel"},
         {"name": "G6 Pro Bullet", "event": "event.g6_pro_bullet_smart_detection", "camera": "camera.g6_pro_bullet_high_resolution_channel"},
-        {"name": "G5 Dome Ultra", "event": "event.g5_dome_ultra_smart_detection", "camera": "camera.g5_dome_ultra_medium_resolution_channel"},
         {"name": "Campanello di sotto", "event": "event.g4_doorbell_pro_smart_detection", "camera": "camera.g4_doorbell_pro_medium_resolution_channel"},
     ]
 
