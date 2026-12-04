@@ -179,7 +179,15 @@ class Brain:
             if known:
                 self.memory.set("speaker_enrolled", "1")
                 who = s.get("attributes", {}).get("person") or s["state"]
+                self.__dict__.setdefault("_heard", {})[room.lower()] = (who, time.time())
                 return f"Chi parla (riconosciuto dalla voce): {who}"
+            # Le frasi corte, o dette mentre suona qualcosa (un video, la musica), spesso non bastano al riconoscimento:
+            # se pochi minuti fa qui parlava una voce nota, è la stessa conversazione.
+            who, at = self.__dict__.get("_heard", {}).get(room.lower(), ("", 0))
+            if who and time.time() - at < 300:
+                return (f"Chi parla: {who}, riconosciuto dalla voce {int(time.time() - at)} secondi fa in questa stanza; in quest'ultima frase il "
+                        "riconoscimento non è riuscito (frase corta o rumore), ma è la stessa conversazione: trattalo come lui e non dirgli che "
+                        "non riconosci la voce. Solo per aprire una serratura chiedi prima conferma.")
             if self.memory.get("speaker_enrolled"):
                 return "Chi parla: voce non riconosciuta, potrebbe essere un ospite (non dare per scontato che sia il padrone di casa)"
         return ""
