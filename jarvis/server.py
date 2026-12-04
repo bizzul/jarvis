@@ -176,6 +176,30 @@ async def pair_approve(body: PairIn) -> dict:
     return {"ok": True, "name": name}
 
 
+class KeyIn(BaseModel):
+    name: str = "Apple Watch"
+
+
+@app.post("/v1/pair/key", dependencies=[Depends(auth)])
+async def pair_key(body: KeyIn) -> dict:
+    """Crea una chiave d'accesso da incollare in un comando rapido (orologio, telefono). Mostrata una volta sola."""
+    return {"token": pairing.mint(body.name), "url": settings.public_url.rstrip("/")}
+
+
+class AskIn(BaseModel):
+    text: str
+
+
+@app.post("/v1/ask", dependencies=[Depends(auth)])
+async def ask(body: AskIn) -> dict:
+    """Domanda e risposta in un colpo solo, senza voce in casa: per i comandi rapidi di orologio e telefono."""
+    text = body.text.strip()[:1000]
+    if not text:
+        raise HTTPException(400, "manca il testo")
+    out = "".join([d async for d in state["brain"].converse(f"(detto dall'orologio o dal telefono, fuori dagli schermi di casa: rispondi in una o due frasi) {text}", "")])
+    return {"reply": strip_tags(out).strip()}
+
+
 @app.get("/v1/pair/devices", dependencies=[Depends(auth)])
 async def pair_devices(authorization: str = Header(default="")) -> list[dict]:
     return pairing.list(authorization.removeprefix("Bearer ").strip())

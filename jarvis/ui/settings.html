@@ -79,6 +79,23 @@
   <h1 style="margin-top:38px">Dispositivi abbinati</h1>
   <p class="lead">Chi è entrato inquadrando il codice QR (auto, tablet, altri browser). Ognuno ha un accesso suo: togliendolo, quel dispositivo dovrà rifare il QR.</p>
   <div id="devices"></div>
+
+  <h1 style="margin-top:38px">Orologio e comandi rapidi</h1>
+  <p class="lead">Per parlare con Jarvis dall'Apple Watch si usa un comando rapido di Apple: detti la frase, Jarvis risponde sull'orologio. Qui crei la chiave d'accesso da incollarci dentro: si vede una volta sola, poi compare tra i dispositivi qui sopra e si può togliere.</p>
+  <div class="card">
+    <div class="row"><button class="primary" id="keyGo">Crea una chiave</button><span id="keyErr" role="alert"></span></div>
+    <div id="keyBox" hidden style="margin-top:14px">
+      <input id="keyOut" readonly style="width:100%;font-family:ui-monospace,monospace" aria-label="Chiave">
+      <div class="row" style="margin-top:10px"><button id="keyCopy">Copia</button></div>
+      <ol style="margin:14px 0 0;padding-left:20px;line-height:1.6">
+        <li>Sull'iPhone apri <b>Comandi rapidi</b> e crea un comando chiamato <b>Jarvis</b>.</li>
+        <li>Azione <b>Detta testo</b> (lingua italiano).</li>
+        <li>Azione <b>Ottieni contenuti di URL</b>: indirizzo <code id="keyUrl"></code>, metodo POST, intestazione <code>Authorization</code> = <code>Bearer </code> seguito dalla chiave, corpo JSON con il campo <code>text</code> = il testo dettato.</li>
+        <li>Azione <b>Ottieni valore del dizionario</b> per la chiave <code>reply</code>, poi <b>Mostra risultato</b> (o <b>Leggi testo</b>).</li>
+        <li>Nei dettagli del comando attiva <b>Mostra su Apple Watch</b>. Poi: «Ehi Siri, Jarvis».</li>
+      </ol>
+    </div>
+  </div>
 </main>
 <script>
 (() => {
@@ -177,6 +194,16 @@
     } catch (err) { $('err').textContent = err.message; }
     $('go').disabled = false;
   };
+
+  // ---------- Chiave per i comandi rapidi ----------
+  $('keyGo').onclick = async () => {
+    $('keyErr').textContent = '';
+    try {
+      const r = await api('POST', '/v1/pair/key', { name: 'Apple Watch' });
+      $('keyOut').value = r.token; $('keyUrl').textContent = (r.url || location.origin) + '/v1/ask'; $('keyBox').hidden = false; devices();
+    } catch (err) { $('keyErr').textContent = err.message; }
+  };
+  $('keyCopy').onclick = async () => { try { await navigator.clipboard.writeText($('keyOut').value); $('keyCopy').textContent = 'Copiata'; } catch { $('keyOut').select(); } };
 
   // ---------- Dispositivi abbinati col QR ----------
   const day = (ts) => ts ? new Date(ts * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : '';

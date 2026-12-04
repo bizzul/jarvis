@@ -94,6 +94,13 @@ class Pairing:
             self._save()
         return p["name"]
 
+    def mint(self, name: str) -> str:
+        """Una chiave per chi non può inquadrare il QR (un comando rapido sull'orologio). Si vede una volta sola."""
+        token = "dev_" + secrets.token_urlsafe(32)
+        self.devices[_hash(token)] = {"name": name.strip()[:40] or "Comando rapido", "created": int(time.time()), "seen": 0}
+        self._save()
+        return token
+
     # ---------- Accesso ----------
 
     def valid(self, token: str) -> bool:

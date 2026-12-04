@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     bg_model: str = "claude-haiku-5-5"  # riassunti, estrazione ricordi, abitudini, proattività
     bg_effort: str = "medium"
     web_search: bool = True
+    public_url: str = ""  # indirizzo https da fuori casa (tunnel): serve a chi si collega senza la pagina, es. l'orologio
 
     # Voce (ElevenLabs). Senza chiave l'interfaccia usa la voce del browser.
     elevenlabs_api_key: str = Field(default="", validation_alias="ELEVENLABS_API_KEY")
