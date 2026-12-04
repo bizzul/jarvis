@@ -160,7 +160,7 @@ class Settings(BaseSettings):
     # Arrivo e uscita: dentro questo raggio "sta arrivando"; dopo queste ore di casa vuota il riscaldamento scende di poco (0 = mai)
     arrival_km: float = 6.0
     away_setback_hours: float = 3.0
-    away_setback_degrees: float = 1.5
+    away_setback_degrees: float = 0.0  # Omar non vuole che il riscaldamento venga toccato (4.12.2026)
     thermostats: list[str] = [
         "climate.hmip_wth_1_003922699412c4", "climate.hmip_wth_1_003922699412df", "climate.hmip_wth_1_00392269941373",
         "climate.hmip_wth_1_00392269941b18", "climate.thermostat_bedroom", "climate.thermostat_studio",
