@@ -213,6 +213,12 @@ class Settings(BaseSettings):
     visitor_describe: bool = True  # chi non è riconosciuto: la foto va a Claude per una descrizione a voce
 
     # Servizi che Jarvis non può mai chiamare da solo
+    # Le serrature che Jarvis può aprire quando Omar lo chiede (deciso da lui il 4.12.2026), anche senza uno squillo.
+    # Solo queste e solo con door_open: per tutto il resto (comandi generici, azioni programmate, routine) aprire resta bloccato.
+    openable_locks: dict[str, str] = {
+        "Ingresso": "lock.casa_omar",  # UniFi Access
+        "Patio": "lock.atrio_smart_lock_ultra_patio_door",  # Nuki
+    }
     blocked_services: str = (
         "lock.unlock,lock.open,alarm_control_panel.alarm_disarm,"
         "homeassistant.restart,homeassistant.stop,hassio.host_shutdown,hassio.host_reboot"

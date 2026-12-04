@@ -5,7 +5,7 @@ confronta con le persone già conosciute. Jarvis lo dice dallo speaker e la foto
 Chi non è riconosciuto resta "da nominare": quando Omar dice chi era, quel viso diventa il primo
 esempio della persona, e ogni visita riconosciuta con sicurezza ne aggiunge un altro.
 
-La porta: solo le serrature elencate qui si possono aprire, e solo per poco dopo uno squillo.
+La porta: dopo uno squillo si apre quella del campanello; senza squillo solo le serrature di Settings.openable_locks, a richiesta.
 """
 
 import asyncio
@@ -277,14 +277,22 @@ class Visitors:
 
     async def open_door(self, door: str = "") -> str:
         target = self._door(door)
-        if not target or not target.get("lock"):
-            return "questa porta non ha una serratura che posso aprire"
-        since = time.time() - self._rang.get(target["name"], 0)
-        if since > OPEN_WINDOW:
-            return f"posso aprire solo entro {OPEN_WINDOW} secondi da uno squillo: {self.s.user_name} deve aprire di persona"
-        log.warning("apro %s (%s) a %d secondi dallo squillo", target["name"], target["lock"], since)
-        await self.ha.call_service("lock", "unlock", {"entity_id": target["lock"]})
-        return f"porta {target['name']} aperta"
+        since = time.time() - self._rang.get(target["name"], 0) if target else 1e9
+        if target and target.get("lock") and since <= OPEN_WINDOW:
+            log.warning("apro %s (%s) a %d secondi dallo squillo", target["name"], target["lock"], since)
+            await self.ha.call_service("lock", "unlock", {"entity_id": target["lock"]})
+            return f"porta {target['name']} aperta"
+        # nessuno squillo recente: solo le serrature che Omar ha deciso di poter aprire a richiesta, e solo se nominate
+        want = door.strip().lower()
+        name = next((n for n in self.s.openable_locks if want and (want in n.lower() or n.lower() in want)), None)
+        if not name:
+            return "senza uno squillo devo sapere quale porta: posso aprire " + ", ".join(self.s.openable_locks) + ". Chiedi quale."
+        lock = self.s.openable_locks[name]
+        if self.ha.states.get(lock, {}).get("state") in (None, "unavailable", "unknown"):
+            return f"la serratura {name} non risponde"
+        log.warning("apro %s (%s) a richiesta", name, lock)
+        await self.ha.call_service("lock", "unlock", {"entity_id": lock})
+        return f"porta {name} aperta"
 
 
 def image_block(jpeg: bytes) -> dict:
