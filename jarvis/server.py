@@ -244,7 +244,7 @@ async def visitor_picture(visit: int) -> FileResponse:
 @app.get("/v1/weather", dependencies=[Depends(auth)])
 async def weather() -> dict:
     """Temperatura fuori (Netatmo) e che tempo fa, per l'angolo dell'orologio sugli schermi."""
-    states, s = state["ha"].states, state["settings"]
+    states, s = state["ha"].states, settings
     try:
         temp = float(states.get(s.outdoor_temp_entity, {}).get("state"))
     except (TypeError, ValueError):
