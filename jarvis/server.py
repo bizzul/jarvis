@@ -283,6 +283,14 @@ async def health() -> dict:
     return {"ok": True, "ha_connected": state["ha"].connected, "entities": len(state["ha"].states), "memory_ready": state["memory"].ready, "voice": state["voice"].enabled, "model": settings.model}
 
 
+@app.get("/v1/looks/{look}.jpg", dependencies=[Depends(auth)])
+async def look_picture(look: int) -> Response:
+    photo = getattr(state["house"], "looks", {}).get(look)
+    if not photo:
+        raise HTTPException(404, "foto non trovata")
+    return Response(photo, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/v1/visitors/{visit}.jpg", dependencies=[Depends(auth)])
 async def visitor_picture(visit: int) -> FileResponse:
     path = state["visitors"].picture(visit)

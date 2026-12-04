@@ -201,6 +201,13 @@ class House:
             try:
                 photo = await self.ha.fetch(f"/api/camera_proxy/{entity_id}")
                 photo = await asyncio.to_thread(self.tools.visitors.faces.small, photo)
+                if len(chosen) == 1:  # una telecamera sola: la foto compare anche sugli schermi di Jarvis, come quella del campanello
+                    looks = self.__dict__.setdefault("looks", {})
+                    look_id = int(time.time() * 1000)
+                    looks[look_id] = photo
+                    for old in list(looks)[:-4]:
+                        looks.pop(old, None)
+                    self.brain.bus.publish({"type": "visitor", "look": True, "id": look_id, "image": f"/v1/looks/{look_id}.jpg", "name": name.capitalize(), "door": "telecamera", "at": int(time.time()), "seconds": 25})
                 if name in self.s.indoor_cameras:  # dentro casa: solo il modello di casa, mai fuori
                     try:
                         return f"{name}: " + await self.brain.describe_local(photo, ask.replace("@@", name))

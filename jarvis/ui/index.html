@@ -1447,7 +1447,7 @@
     const at = d.at ? new Date(d.at * 1000) : new Date();
     el.querySelector('b').textContent = d.name || '';
     el.querySelector('span').textContent = [d.door, String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0')].filter(Boolean).join(' · ');
-    el.setAttribute('aria-label', [d.name || 'Qualcuno', 'ha suonato', d.door ? 'a ' + d.door : ''].join(' ').trim());
+    el.setAttribute('aria-label', d.look ? 'Telecamera: ' + (d.name || '') : [d.name || 'Qualcuno', 'ha suonato', d.door ? 'a ' + d.door : ''].join(' ').trim());
   }
   function closeGuest(fast) {
     const o = guest;
