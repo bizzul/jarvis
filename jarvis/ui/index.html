@@ -71,6 +71,7 @@
   button.ic:hover { background: rgba(255,255,255,.1); }
   button.ic:focus-visible, .gate button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   button.ic[aria-pressed="false"] { color: var(--dim); }
+  #mic[aria-pressed="true"] { color: #0b0d12; background: rgb(90, 220, 200); border-color: transparent; }  /* conversazione aperta */
   button.ic svg { width: 18px; height: 18px; }
   .gate { position: fixed; inset: 0; display: none; place-items: center; background: rgba(6,8,12,.86); padding: 24px; }
   .gate.on { display: grid; }
@@ -127,12 +128,15 @@
   // ---------- Stato ----------
   const LABEL = { idle: 'in attesa', listening: 'ti ascolto', thinking: 'sto pensando', speaking: 'sto parlando' };
   const TINT = { idle: [150, 170, 200], listening: [90, 220, 200], thinking: [172, 148, 255], speaking: [255, 228, 196] };
-  let state = 'idle', changed = 0, since = 0;
+  const FADE_MS = (+params.get('fade') || 20) * 1000;
+  let state = 'idle', changed = 0, since = 0, fadeTimer = 0;
   function setState(s) {
     if (s === state) return;
     state = s; changed = since = performance.now(); setText($('status'), LABEL[s]);
     if (s === 'thinking' || s === 'speaking') { gesture = null; queue = []; }  // la figura lascia il posto alla voce
     if (s === 'listening') rings.push({ r: M * 0.08, t: 0 });  // un'onda quando apre l'orecchio
+    clearTimeout(fadeTimer);  // in kiosk le frasi non restano lì per sempre: dopo un po' di quiete se ne vanno
+    if (KIOSK && s === 'idle') fadeTimer = setTimeout(() => { if (state === 'idle') { setText($('heard'), ''); sayNote(''); } }, FADE_MS);
   }
 
   // ---------- Testi in dissolvenza ----------
@@ -741,7 +745,7 @@
       if (speech.done && speech.pos >= len - 0.5 && !ttsBusy) {
         const again = speech.cont || talk;
         setState('idle'); react();
-        if (again) listen();
+        if (again && !live) listen();  // a conversazione aperta il microfono è già lì
       }
     }
     // tono della voce
@@ -868,26 +872,38 @@
   const auth = () => ({ Authorization: 'Bearer ' + token });
   function gate() { $('gate').classList.add('on'); $('token').focus(); }
 
+  let turn = 0, asking = null, mine = false;  // mine: la risposta in corso è a una domanda fatta da questa pagina
+  function interrupt() {  // toglie la parola a Jarvis: ferma la voce e la risposta che sta arrivando
+    turn++; asking?.abort(); asking = null;
+    window.speechSynthesis?.cancel(); stopAudio();
+    pending = ''; queued = 0; speech.done = true; speech.tts = false; speech.cont = false;
+  }
   async function send(text, whisper) {  // whisper: true/false se il microfono l'ha misurato
     text = text.trim();
     if (!text) return;
+    interrupt();
+    const my = turn, ctl = asking = new AbortController();
+    mine = true;
     setText($('heard'), text);
     setState('thinking'); resetSpeech(true);
     if (DEMO) return demoReply();
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 900); }
     try {
       const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
-        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper }) });
+        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper }), signal: ctl.signal });
+      if (my !== turn) return;
       if (r.status === 401) { setState('idle'); return gate(); }
       if (!r.ok) throw new Error(r.status);
       let cont = false;
       for await (const [event, data] of sse(r)) {
+        if (my !== turn) return;  // interrotto: quello che arriva ancora non conta
         if (event === 'delta') feed(data.text);
         else if (event === 'ui') ui(data);
         else if (event === 'done') cont = data.continue_conversation;
       }
-      finish(cont);
+      if (my === turn) finish(cont);
     } catch {
+      if (my !== turn) return;
       speech.tts = false; feed('Non riesco a raggiungere il server.'); finish(false);
     }
   }
@@ -912,11 +928,11 @@
           try {  // un evento che va storto non deve far cadere il flusso
             if (event === 'satellite') { satellite(data.state); continue; }
             if (data.client === CLIENT) continue;
-            if (event === 'user') { setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
+            if (event === 'user') { mine = false; setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
             else if (event === 'delta') feed(data.text);
             else if (event === 'ui') ui(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
-            else if (event === 'say') { setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
+            else if (event === 'say') { mine = false; setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
           } catch (err) { console.warn('evento', event, err); }
         }
       } catch {}
@@ -1011,9 +1027,101 @@
     };
     rec = mr; mr.start(250);
   }
+  // Conversazione aperta: il microfono resta acceso e l'orecchio ascolta sempre. Quando parli registra,
+  // quando taci manda la frase; se parli mentre Jarvis risponde gli togli la parola. Un tocco la chiude,
+  // e si chiude da sola dopo qualche minuto di silenzio o quando la pagina va in secondo piano.
+  let live = null;
+  const LIVE_IDLE_MS = 5 * 60000;
+  async function converse() {
+    let stream;
+    const L = live = { stop() { this.closed = true; } };
+    audioMode('play-and-record');
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (err) { live = null; audioMode('playback'); return micError(err); }
+    let ear = null, src = null, earCtx = null;
+    const wire = (ctx) => { const a = ctx.createAnalyser(); a.fftSize = 2048; const s = ctx.createMediaStreamSource(stream); s.connect(a); ear = a; src = s; };
+    try { wire(audio()); }
+    catch {
+      try { const rate = stream.getAudioTracks()[0]?.getSettings?.().sampleRate; earCtx = new (window.AudioContext || window.webkitAudioContext)(rate ? { sampleRate: rate } : undefined); wire(earCtx); }
+      catch { earCtx?.close(); ear = null; }
+    }
+    if (L.closed || !ear) {  // chiusa nel frattempo, oppure niente orecchio: si torna a una frase per volta
+      stream.getTracks().forEach((t) => t.stop()); live = null; audioMode('playback');
+      return L.closed ? undefined : record();
+    }
+    const buf = new Uint8Array(2048);
+    let mr = null, chunks = [], armed = 0, spoke = 0, quietSince = 0, floor = 0.02, frames = 0, sung = 0, loud = 0, deaf = 0, busyStt = false, lastVoice = performance.now();
+    const arm = () => {  // registratore nuovo: tiene solo gli ultimi secondi, così la frase parte dall'inizio
+      const c = chunks = [], old = mr;
+      if (old) { old.ondataavailable = old.onstop = null; try { old.stop(); } catch {} }
+      spoke = quietSince = frames = sung = 0; armed = performance.now();
+      try { mr = new MediaRecorder(stream); mr.ondataavailable = (e) => e.data.size && c.push(e.data); mr.start(250); }
+      catch (err) { mr = null; L.stop(); micError(err); }
+    };
+    const cut = () => new Promise((ok) => {  // chiude la registrazione e la consegna
+      const m = mr, c = chunks; mr = null;
+      m.onstop = () => ok(new Blob(c, { type: m.mimeType || 'audio/webm' }));
+      try { m.stop(); } catch { ok(null); }
+    });
+    L.barge = () => { interrupt(); mine = false; setState('listening'); setText($('heard'), ''); sayNote(''); lastVoice = performance.now(); };
+    L.stop = () => {
+      if (L.closed) return;
+      L.closed = true; clearInterval(timer);
+      if (mr) { mr.ondataavailable = mr.onstop = null; try { mr.stop(); } catch {} }
+      src?.disconnect(); earCtx?.close(); stream.getTracks().forEach((t) => t.stop());
+      live = null; talk = false; mic = 0; audioMode('playback'); $('mic').removeAttribute('aria-pressed');
+      if (state === 'listening') setState('idle');
+    };
+    $('mic').setAttribute('aria-pressed', 'true');
+    setState('listening'); setText($('heard'), ''); sayNote(''); arm();
+    const timer = setInterval(async () => {
+      if (busyStt || !mr) return;
+      const now = performance.now();
+      if (state === 'idle') { setState('listening'); deaf = now + 350; lastVoice = now; arm(); }  // Jarvis ha finito: tocca di nuovo a te
+      ear.getByteTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += (v - 128) ** 2;
+      const rms = Math.sqrt(sum / buf.length) / 128;
+      const theirs = state === 'speaking' || state === 'thinking';  // Jarvis ha la parola
+      mic = theirs ? 0 : rms;
+      if (now < deaf) return;
+      if (theirs && !spoke) {
+        // Per togliergli la parola serve una voce vera e decisa per un terzo di secondo: l'eco della sua voce non basta.
+        if (mine && rms > Math.max(0.07, floor * 4) && voiced(buf, ear.context.sampleRate)) loud++; else loud = Math.max(0, loud - 1);
+        if (loud >= 5) { L.barge(); spoke = now - 300; frames = sung = loud; loud = 0; }
+        else if (!loud && now - armed > 3000) arm();
+        return;
+      }
+      loud = 0;
+      if (!spoke) floor = Math.min(0.06, floor * 0.9 + rms * 0.1);  // rumore di fondo
+      if (rms > Math.max(0.025, floor * 2.5)) { spoke = spoke || now; quietSince = 0; frames++; lastVoice = now; if (voiced(buf, ear.context.sampleRate)) sung++; }
+      else if (spoke && !quietSince) quietSince = now;
+      if (!spoke) {
+        if (now - lastVoice > LIVE_IDLE_MS) return L.stop();
+        if (now - armed > 3000) arm();
+        return;
+      }
+      if (!((quietSince && now - quietSince > 1100) || now - spoke > 45000)) return;
+      if (frames < 4) return arm();  // un colpo, una porta: non era una frase
+      const whisper = frames >= 6 && sung / frames < 0.18;
+      busyStt = true; setState('thinking');
+      try {
+        const blob = await cut();
+        if (L.closed) return;
+        const r = await fetch('/v1/stt', { method: 'POST', headers: { 'Content-Type': blob.type, ...auth() }, body: blob });
+        if (!r.ok) throw new Error(r.status);
+        const { text } = await r.json();
+        if (L.closed) return;
+        if (text) send(text, whisper); else setState('listening');
+      } catch { if (!L.closed) { setState('listening'); sayNote('Non sono riuscito a capire l\'audio.'); } }
+      finally { busyStt = false; if (!L.closed) arm(); }
+    }, 60);
+  }
+  addEventListener('visibilitychange', () => { if (document.hidden) live?.stop(); });
   function listen() {
+    if (live) return state === 'speaking' || state === 'thinking' ? live.barge?.() : live.stop();  // mentre parla: taci e ascoltami; altrimenti: chiudi
     if (rec) return rec.stop();
     window.speechSynthesis?.cancel(); stopAudio(); audio();
+    if (serverVoice && canRecord && !KIOSK) return converse();
     if (serverVoice && canRecord) return record();
     if (!window.isSecureContext) return sayNote('Su questo indirizzo il browser non concede il microfono: serve l\'indirizzo https di Jarvis.');
     if (!SR) return $('text').focus();
@@ -1062,7 +1170,7 @@
       }
     })();
   } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
-  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; } };
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; } };
 })();
 </script>
 <script src="/cast-keepalive.js" defer></script>
