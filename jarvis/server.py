@@ -960,7 +960,7 @@ async def friend_get() -> dict:
     """Il ritratto che Jarvis ha di lui e i fili aperti: per la pagina Memoria."""
     f = state["bg"].friend
     text, at = f.portrait()
-    return {"portrait": text, "at": at, "threads": f.threads()}
+    return {"portrait": text, "at": at, "threads": f.threads(), "moments": f.moments()}
 
 
 @app.put("/v1/friend/portrait", dependencies=[Depends(auth)])
@@ -973,6 +973,20 @@ async def friend_portrait(body: MemoryIn) -> dict:
 async def friend_reflect() -> dict:
     """Riscrive adesso ritratto e fili (di solito succede ogni notte)."""
     return await state["bg"].friend.reflect()
+
+
+@app.post("/v1/friend/tidy", dependencies=[Depends(auth)])
+async def friend_tidy() -> dict:
+    """Rimette in ordine i ricordi adesso (di solito succede ogni notte)."""
+    f = state["bg"].friend
+    return {**await f.tidy(), "faded": await f.fade()}
+
+
+@app.delete("/v1/friend/moments/{moment_id}", dependencies=[Depends(auth)])
+async def friend_moment_delete(moment_id: int) -> dict:
+    if not state["bg"].friend.remove_moment(moment_id):
+        raise HTTPException(404, "momento non trovato")
+    return {"ok": True}
 
 
 @app.delete("/v1/friend/threads/{thread_id}", dependencies=[Depends(auth)])

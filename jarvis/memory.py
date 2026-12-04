@@ -129,6 +129,19 @@ class Memory:
             self._db.commit()
             return cur.rowcount > 0
 
+    def retire(self, ids: list[int]) -> int:
+        """Mette da parte dei ricordi (tipo «old»): non entrano più nelle conversazioni, ma restano un po' nella pagina Memoria."""
+        with self._lock:
+            n = sum(self._db.execute("UPDATE memories SET kind='old', updated=? WHERE id=? AND kind!='old'", (time.time(), int(i))).rowcount for i in ids)
+            self._db.execute("DELETE FROM memories WHERE kind='old' AND updated<?", (time.time() - 60 * 86400,))
+            self._db.commit()
+        return n
+
+    def first_ts(self) -> float:
+        with self._lock:
+            row = self._db.execute("SELECT MIN(created) FROM memories").fetchone()
+        return float(row[0] or time.time())
+
     def replace_kind(self, kind: str, texts: list[str]) -> None:
         with self._lock:
             self._db.execute("DELETE FROM memories WHERE kind=?", (kind,))

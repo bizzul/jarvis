@@ -421,6 +421,14 @@ EXTRA_TOOLS = [
         },
         ["action"],
     ),
+    _tool(
+        "shared_moment",
+        "Tiene un momento della vostra storia: qualcosa che tra amici si ricorderebbe (una risata, una prima volta, una cosa costruita o "
+        "andata storta insieme, una serata particolare), o una battuta o un modo di dire che può tornare (joke true). Una frase al passato, "
+        "dal tuo punto di vista. In silenzio, senza annunciarlo; poche volte, solo quando vale davvero. Non per fatti su di lui (remember) né per cose in sospeso (life_thread).",
+        {"text": {"type": "string"}, "joke": {"type": "boolean", "description": "true = battuta o modo di dire ricorrente."}},
+        ["text"],
+    ),
     _tool("intent_list", "Le cose da fare dette di passaggio e ancora aperte.", {}, []),
     _tool("intent_done", "Chiude una cosa da fare (fatta, o non serve più): usalo quando risponde alla tua domanda 'fatto?'.", {"intent_id": {"type": "integer"}}, ["intent_id"]),
     _tool(
@@ -585,6 +593,9 @@ class ToolBox:
             return self.friend.add(text, due)
         return self.friend.update(thread_id, note, done=action == "close")
 
+    async def _shared_moment(self, text: str, joke: bool = False) -> str:
+        return self.friend.add_moment(text, joke)
+
     async def _intent_list(self) -> str:
         return self.extras.intents() or "niente di aperto"
 
@@ -718,7 +729,7 @@ class ToolBox:
         return f"salvato (id {await asyncio.to_thread(self.memory.add, text, kind, 'said' if said else 'inferred')})"
 
     async def _recall(self, query: str) -> str:
-        hits = await asyncio.to_thread(self.memory.search, query, 8, None, 0.25)
+        hits = await asyncio.to_thread(self.memory.search, query, 8, ("profile", "fact", "habit", "episode"), 0.25)  # non quelli messi da parte
         origin = {"said": "detto da lui", "observed": "abitudine osservata"}
         return "\n".join(
             f"[{m['id']}] ({'riassunto automatico' if m['kind'] == 'episode' else origin.get(m.get('source', ''), 'dedotto, non confermato')}, "

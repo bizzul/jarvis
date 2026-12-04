@@ -40,13 +40,14 @@
 <main>
   <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
   <h1>Cosa so di te</h1>
-  <p class="lead">Tutto quello che Jarvis ha messo da parte: cose che gli hai detto, cose che ha dedotto, riassunti delle conversazioni. Puoi correggere una voce o cancellarla: quello che cancelli non lo ricorda più.</p>
+  <p class="lead">Tutto quello che Jarvis ha messo da parte: cose che gli hai detto, cose che ha dedotto, riassunti delle conversazioni. Puoi correggere una voce o cancellarla: quello che cancelli non lo ricorda più. Ogni notte fonde i doppioni e toglie ciò che è superato: quelle voci restano due mesi tra i «Messi da parte», poi spariscono.</p>
   <section id="friend" hidden>
     <div class="item">
       <div class="meta" style="margin-bottom:10px"><span class="pill">Il ritratto</span><span class="grow" id="pAt"></span><button class="quiet" id="pEdit">Correggi</button><button class="quiet" id="pNow">Riscrivi ora</button></div>
       <p id="pText"></p>
     </div>
     <div id="threads"></div>
+    <div id="moments"></div>
   </section>
   <div class="tools">
     <input id="q" type="search" placeholder="Cerca…" aria-label="Cerca nei ricordi" autocomplete="off">
@@ -61,7 +62,7 @@
   const $ = (id) => document.getElementById(id);
   let token = '';
   try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
-  const KIND = { profile: 'Su di te', fact: 'Fatti', habit: 'Abitudini', summary: 'Conversazioni', episode: 'Conversazioni' };
+  const KIND = { profile: 'Su di te', fact: 'Fatti', habit: 'Abitudini', summary: 'Conversazioni', episode: 'Conversazioni', old: 'Messi da parte' };
   const SOURCE = { said: 'detto da te', inferred: 'dedotto', '': 'dedotto' };
   let all = [];
 
@@ -142,6 +143,13 @@
       return el('div', { className: 'item' }, el('p', { textContent: t.text }),
         el('div', { className: 'meta' }, el('span', { className: 'pill', textContent: 'In sospeso' }),
           el('span', { className: 'grow', textContent: 'dal ' + day(t.since) + (t.due ? ' · per il ' + t.due : '') + (t.asked ? ' · te ne ho chiesto il ' + day(t.asked) : '') }), del));
+    }));
+    $('moments').replaceChildren(...(f.moments || []).slice().reverse().map((m) => {
+      const del = el('button', { className: 'quiet danger', textContent: 'Togli' });
+      del.onclick = async () => { try { await api('DELETE', '/v1/friend/moments/' + m.id); friend(); } catch (e) { $('err').textContent = e.message; } };
+      return el('div', { className: 'item' }, el('p', { textContent: m.text }),
+        el('div', { className: 'meta' }, el('span', { className: 'pill', textContent: m.joke ? 'Battuta nostra' : 'Momento nostro' }),
+          el('span', { className: 'grow', textContent: new Date(m.at * 1000).toLocaleDateString('it-CH', { day: 'numeric', month: 'short', year: 'numeric' }) }), del));
     }));
   }
   $('q').oninput = draw; $('kind').onchange = draw;
