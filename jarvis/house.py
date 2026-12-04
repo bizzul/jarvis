@@ -98,7 +98,7 @@ class House:
                 self._doors[entity_id] = time.time()
             else:
                 self._doors.pop(entity_id, None)
-        elif entity_id == self.s.oven_state_entity:
+        elif entity_id == self.s.oven_state_entity and not self.s.rules_in_ha:  # con le regole in Home Assistant lo annuncia jarvis_forno
             if old["state"] == "preheat" and new["state"] == "cooking":
                 await self._say("Il forno è a temperatura.")
             elif old["state"] == "cooking" and new["state"] in ("ready", "cooling", "finished"):
@@ -157,7 +157,7 @@ class House:
         dark = self.r._state("sun.sun") == "below_horizon"
         asleep = self.r.home() and self.r._state(self.s.bed_presence_entity) == "on"
         empty = dark and (not self.r.home() or self.r._state(self.s.vacation_entity) == "on")
-        if not self.s.night_guard or not (asleep or empty) or time.time() - self._guarded < 600:
+        if self.s.rules_in_ha or not self.s.night_guard or not (asleep or empty) or time.time() - self._guarded < 600:
             return
         self._guarded = time.time()
         off = [e for e in self.s.night_lights if self.r._state(e) == "off"] if dark else []
@@ -381,7 +381,8 @@ class House:
             if time.time() - since > self.s.fridge_minutes * 60:
                 self._doors.pop(entity_id)
                 self._sign("door", f"{self.s.fridge_doors[entity_id]} aperto", 5)
-                await self._say(f"{self.s.fridge_doors[entity_id]} è aperto da {self.s.fridge_minutes} minuti.")
+                if not self.s.rules_in_ha:  # la voce la fa jarvis_frigo_aperto
+                    await self._say(f"{self.s.fridge_doors[entity_id]} è aperto da {self.s.fridge_minutes} minuti.")
 
     # ---------- Elettrodomestici e tariffa ----------
 
@@ -405,8 +406,9 @@ class House:
         short = name.split(" ", 1)[-1].split("'")[-1].capitalize()  # "La lavatrice" -> "Lavatrice"
         if finished:
             self._sign(app.get("icon", "washer"), f"{short} finita", 30)
-            await self._say(f"{name} ha finito.")
-        elif started and (wait := self._to_low()) is not None and 10 <= wait <= self.s.tariff_wait_minutes and self.r._once(f"tariff:{name}"):
+            if not self.s.rules_in_ha:  # la voce la fanno le automazioni «Alert … finish»
+                await self._say(f"{name} ha finito.")
+        elif not self.s.rules_in_ha and started and (wait := self._to_low()) is not None and 10 <= wait <= self.s.tariff_wait_minutes and self.r._once(f"tariff:{name}"):
             when = self.brain.now() + timedelta(minutes=wait)
             await self._say(f"{name} è partita in tariffa alta: alle {when:%H:%M} inizia la bassa. Se non hai fretta conviene rimandarla.")
 

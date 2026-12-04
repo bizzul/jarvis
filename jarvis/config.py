@@ -167,6 +167,7 @@ class Settings(BaseSettings):
     ]
     # Ricarica dell'auto: in tariffa alta aspetta la bassa, se la batteria basta già per gli impegni in calendario
     charge_shift: bool = True
+    charge_km_entity: str = "input_number.jarvis_auto_km_necessari"  # qui Jarvis scrive i km per gli impegni in calendario
     charge_min_percent: int = 50
     car_charge_switch: str = "switch.the_dark_side_of_the_road_charge"
     car_battery_entity: str = "sensor.the_dark_side_of_the_road_battery_level"

@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS diary (id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind
 CREATE INDEX IF NOT EXISTS diary_ts ON diary(ts);
 CREATE TABLE IF NOT EXISTS intents (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created REAL NOT NULL, asked INTEGER NOT NULL DEFAULT 0, last REAL NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0);
 """
-QUIET_SERVICES = ("notify.", "persistent_notification.", "tts.", "assist_satellite.", "conversation.", "calendar.", "weather.", "waze_travel_time.", "todo.get_items")
+QUIET_SERVICES = ("notify.", "persistent_notification.", "tts.", "assist_satellite.", "conversation.", "calendar.", "weather.", "waze_travel_time.", "todo.get_items", "input_number.set_value")
 ON = ("on", "1", "true")
 
 
@@ -307,6 +307,8 @@ class Extras(More):
             try:
                 await self._moment_propose()
                 await self.more_tick()
+                if n % 30 == 1:
+                    await self._charge_km()
                 if n % 5 == 0:
                     await self._setback()
                     if not self.s.rules_in_ha:
@@ -487,11 +489,24 @@ class Extras(More):
         self.log("auto", f"Ricarica in pausa: {level:.0f}%, {km:.0f} km, per domani ne bastano {need:.0f}")
         await self.h._hass_note("Jarvis: auto", f"L'auto ha {level:.0f}% ({km:.0f} km) e per domani ne bastano {need:.0f}: la ricarica riparte con la tariffa bassa, tra {to_low // 60} ore e {to_low % 60} minuti. Se la vuoi subito, dimmelo.")
 
+    async def _charge_km(self) -> None:
+        """I km che servono per gli impegni in calendario, scritti in Home Assistant: la pausa della ricarica la decide
+        l'automazione di là, che li confronta con l'autonomia. Se Jarvis è spento il valore invecchia e vale solo il 50%."""
+        s = self.s
+        if not s.charge_shift or not s.charge_km_entity or s.charge_km_entity not in self.ha.states:
+            return
+        if self.memory.get("charge:now") == f"{self.brain.now():%Y-%m-%d}":
+            need = 3000.0  # oggi ha chiesto di caricare subito: nessuna autonomia basta, quindi nessuna pausa
+        else:
+            need = round(sum(2 * ev["km"] for ev in await self.r.upcoming(hours=20)) * 1.3 + 30)
+        await self.ha.call_service("input_number", "set_value", {"entity_id": s.charge_km_entity, "value": min(need, 3000)})
+
     async def charge_now(self) -> str:
         if not self.s.car_charge_switch:
             return "non ho un comando per la ricarica dell'auto"
         self.memory.set("charge:now", f"{self.brain.now():%Y-%m-%d}")
         self.memory.set("charge:paused", "")
+        await self._charge_km()
         await self._charge_switch(True)
         return "ricarica avviata: per oggi non la metto più in pausa"
 
@@ -499,7 +514,8 @@ class Extras(More):
         if not self.s.charge_shift:
             return "spostamento della ricarica spento"
         if self.s.rules_in_ha:
-            return "la pausa in tariffa alta la gestisce Home Assistant (automazioni jarvis_ricarica_*)"
+            km = self.r._number(self.s.charge_km_entity)
+            return "la pausa in tariffa alta la gestisce Home Assistant (automazioni jarvis_ricarica_*)" + (f"; per gli impegni in calendario servono {km:.0f} km" if km is not None and km < 3000 else "")
         return "ricarica in pausa fino alla tariffa bassa" if self.memory.get("charge:paused") else "ricarica non in pausa"
 
     # ---------- Costi ----------
