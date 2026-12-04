@@ -24,6 +24,7 @@ from .hush import Hush
 from .media import Video
 from .memory import Memory
 from .pairing import Pairing
+from .reminders import Reminders
 from .routines import Routines
 from .tools import ToolBox
 from .tts import FILLERS, Voice, strip_tags, strip_tags_stream
@@ -78,6 +79,7 @@ async def lifespan(_: FastAPI):
     routines = bg.routines = Routines(bg, tools.travel)
     house = tools.house = House(routines, tools)
     routines.extra = house.morning
+    tools.reminders = Reminders(routines, tools)
     visitors = tools.visitors
     visitors.publish, visitors.speak, visitors.describe = brain.bus.publish, visitor_speak, brain.describe_image
     visitors.note = brain.session.notes.append
@@ -202,6 +204,7 @@ class ConverseIn(BaseModel):
     client: str = ""  # id dell'interfaccia che ha fatto la richiesta (vuoto = speaker di casa)
     audio_tags: bool | None = None  # il client sa pronunciare le indicazioni [tra quadre]
     whisper: bool | None = None  # la persona ha sussurrato (lo misura l'interfaccia dal microfono)
+    image: str = ""  # una foto allegata dall'app, JPEG in base64
 
 
 class TtsIn(BaseModel):
@@ -313,7 +316,15 @@ async def converse(body: ConverseIn) -> StreamingResponse:
         tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
         if video := state["brain"].tools.video:
             video.origin, video.room = body.client or "", body.room or ""  # lista e video: alla pagina che ha chiesto, o al display di quella stanza
-        stream = state["brain"].converse(body.text, body.room)
+        image = None
+        if body.image:
+            try:
+                image = base64.b64decode(body.image.split(",")[-1], validate=True)
+            except ValueError:
+                image = None
+            if image is not None and (len(image) > 4_000_000 or not image.startswith(b"\xff\xd8")):
+                image = None  # troppo grande o non è un JPEG: si risponde senza la foto
+        stream = state["brain"].converse(body.text, body.room, image)
         try:
             async for delta in stream if tags else strip_tags_stream(stream):
                 full += delta

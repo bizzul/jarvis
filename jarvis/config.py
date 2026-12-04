@@ -126,6 +126,7 @@ class Settings(BaseSettings):
     tariff_entity: str = "sensor.tariffa_dinamica_amb"  # "alta" o "bassa"
     tariff_prices: dict[str, str] = {"alta": "input_number.tariffa_amb_alta", "bassa": "input_number.tariffa_amb_bassa"}
     litter_entity: str = "sensor.litter_robot_4_waste_drawer"
+    evening_hour: int = 21  # riassunto della sera (a voce se sei in casa, sul telefono se no); -1 = spento
     weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
     # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
     postman_watch: bool = True

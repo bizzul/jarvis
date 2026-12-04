@@ -202,6 +202,9 @@ class House:
         if watts is None:
             return
         self._power.append(watts)
+        day, price = f"kwh:{now:%Y-%m-%d}", self.r._number(self.s.tariff_prices.get(self.r._state(self.s.tariff_entity), "")) or 0
+        kwh, chf = (float(x) for x in (self.memory.get(day) or "0/0").split("/"))  # il conto di oggi, un campione ogni 5 minuti
+        self.memory.set(day, f"{kwh + watts / 12000:.3f}/{chf + watts / 12000 * price:.3f}")
         if now.hour == self._power_hour or len(self._power) < 10:
             self._power_hour = now.hour if self._power_hour < 0 else self._power_hour
             return
@@ -255,6 +258,33 @@ class House:
             return
         await self._hass_note("Jarvis: riepilogo della settimana", "Da sistemare:\n- " + "\n- ".join(todo))
         await self._say(f"Riepilogo della settimana: {len(todo)} cose da sistemare, a partire da {todo[0]}. Le trovi tutte nelle notifiche di Home Assistant.")
+
+    def today(self) -> list[str]:
+        """I fatti della giornata, per il riassunto della sera."""
+        now = self.brain.now()
+        facts = ["Fuori casa oggi: " + self.outside(max(1, now.hour - 6)).replace("\n", " / ")]
+        if (spent := self.memory.get(f"kwh:{now:%Y-%m-%d}")):
+            kwh, chf = (float(x) for x in spent.split("/"))
+            facts.append(f"Consumo di oggi fin qui: {kwh:.1f} kWh, circa {chf:.2f} CHF.")
+        left = self.r.left_on()
+        facts.append("Ancora acceso o aperto: " + (", ".join(left[:8]) if left else "niente") + ".")
+        if self.tools.reminders and (rem := self.tools.reminders.listing()) != "nessun promemoria aperto":
+            facts.append("Promemoria aperti: " + rem.replace("\n", " / "))
+        return facts
+
+    async def _evening(self) -> None:
+        if self.brain.now().hour != self.s.evening_hour or not self.r._once("evening"):
+            return
+        facts = self.today()
+        if not self.r.home():
+            await self.r._notify("Jarvis: riassunto della sera", "\n".join(facts))
+            return
+        await self.bg.proactive_tick(
+            f"riassunto della sera per {self.s.user_name}. Fatti di oggi: {' '.join(facts)} Per domani guarda l'agenda nel contesto. "
+            "Dillo con speak in tre o quattro frasi: solo ciò che conta davvero (salta ciò che è normale o vuoto, le luci accese "
+            "di sera sono normali), e chiudi con il primo impegno di domani, se c'è. Devi parlare.",
+            priority=True,
+        )
 
     async def morning(self) -> list[str]:
         """Fatti in più per il buongiorno: compleanni vicini, cosa si mangia, posta."""
@@ -356,5 +386,6 @@ class House:
                     await self._energy()
                     await self._car()
                     await self._weekly()
+                    await self._evening()
             except Exception:  # noqa: BLE001
                 log.exception("controllo di casa fallito")

@@ -19,6 +19,9 @@ from .travel import Travel
 
 log = logging.getLogger("jarvis.routines")
 
+# A ogni notifica sul telefono si può rispondere scrivendo: la riga torna a Jarvis (reminders.py).
+REPLY = {"action": "JARVIS_REPLY", "title": "Rispondi a Jarvis", "behavior": "textInput", "textInputButtonTitle": "Invia", "textInputPlaceholder": "Scrivi a Jarvis…"}
+
 
 class Routines:
     def __init__(self, bg, travel: Travel) -> None:
@@ -61,11 +64,12 @@ class Routines:
         self.memory.set(f"told:{key}", "1")
         return True
 
-    async def _notify(self, title: str, message: str) -> None:
+    async def _notify(self, title: str, message: str, actions: list[dict] | None = None, tag: str = "") -> None:
         if not self.s.notify_service:
             return
+        extra = {"actions": [*(actions or []), REPLY], **({"tag": tag} if tag else {})}
         try:
-            await self.ha.call_service("notify", self.s.notify_service, {"title": title, "message": message})
+            await self.ha.call_service("notify", self.s.notify_service, {"title": title, "message": message, "data": extra})
         except Exception as err:  # noqa: BLE001
             log.warning("notifica non inviata: %s", err)
 

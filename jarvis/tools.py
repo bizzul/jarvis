@@ -260,9 +260,29 @@ HOUSE_TOOLS = [
     _tool("energy_now", "Quanto sta consumando la casa adesso, rispetto al solito a quest'ora, e quali apparecchi consumano di più.", {}, []),
     _tool("home_maintenance", "Cosa c'è da sistemare in casa: lettiera, batterie scariche, dispositivi che non rispondono da giorni.", {}, []),
 ]
+REMINDER_TOOLS = [
+    _tool(
+        "reminder_add",
+        "Promemoria legato a un posto, che arriva come notifica sul telefono: quando torna a casa (arrive_home, detto "
+        "anche dagli speaker), quando esce di casa (leave_home), o quando passa vicino a un negozio o a un indirizzo "
+        "(near_place). Per near_place metti in places i nomi precisi dei negozi o delle catene dove si trova la cosa "
+        "(es. 'OBI', 'Jumbo', 'Coop Bau+Hobby', 'Migros'): le sedi vicino a casa le trovo io. Se dice che gli manca "
+        "qualcosa o allega la foto di un oggetto senza dire dove comprarlo, riconosci l'oggetto, cerca con web_search "
+        "quali negozi della zona lo vendono, digli in breve dove e crea il promemoria con quei negozi. Per un orario "
+        "preciso usa schedule_add.",
+        {
+            "text": {"type": "string", "description": "Cosa ricordare, frase breve e completa: 'comprare tasselli da 8 mm'."},
+            "when": {"type": "string", "enum": ["arrive_home", "leave_home", "near_place"]},
+            "places": {"type": "array", "items": {"type": "string"}, "description": "Solo per near_place: negozi, catene o indirizzi (massimo 6)."},
+        },
+        ["text", "when"],
+    ),
+    _tool("reminder_list", "I promemoria legati a un posto ancora aperti.", {}, []),
+    _tool("reminder_done", "Chiude un promemoria (fatto o non serve più).", {"reminder_id": {"type": "integer"}}, ["reminder_id"]),
+]
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, SPEAK)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, SPEAK)}
 
 
 class ToolBox:
@@ -274,6 +294,7 @@ class ToolBox:
         self.visitors = Visitors(settings, ha)
         self.travel = Travel(ha, memory)
         self.house = None  # House: lo collega il server
+        self.reminders = None  # Reminders: lo collega il server
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
@@ -313,6 +334,15 @@ class ToolBox:
 
     async def _schedule_add(self, at: str, say: str = "", domain: str = "", service: str = "", entity_id: list[str] | None = None, data: dict | None = None) -> str:
         return self.house.schedule(at, say, domain, service, entity_id, data)
+
+    async def _reminder_add(self, text: str, when: str, places: list[str] | None = None) -> str:
+        return await self.reminders.add(text, when, places)
+
+    async def _reminder_list(self) -> str:
+        return self.reminders.listing()
+
+    async def _reminder_done(self, reminder_id: int) -> str:
+        return self.reminders.finish(reminder_id)
 
     async def _schedule_list(self) -> str:
         return self.house.scheduled()

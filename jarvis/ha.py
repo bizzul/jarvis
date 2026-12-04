@@ -16,7 +16,7 @@ EventListener = Callable[[str, dict], Awaitable[None]]
 
 # Eventi di Home Assistant che Jarvis ascolta oltre ai cambi di stato.
 # jarvis_said: un'automazione ha fatto dire qualcosa a Jarvis da uno speaker ({"message": ..., "satellites": [...]}).
-EVENTS = ("jarvis_said",)
+EVENTS = ("jarvis_said", "mobile_app_notification_action")
 DEAD = ("unavailable", "unknown")
 REGISTRY_EVENTS = ("area_registry_updated", "device_registry_updated", "entity_registry_updated")
 

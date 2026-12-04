@@ -14,7 +14,7 @@ import anthropic
 from .config import Settings
 from .events import Bus
 from .memory import Memory
-from .tools import CONVERSATION_TOOLS, MAIL_TOOLS, HOUSE_TOOLS, PAPERCLIP_TOOLS, VISITOR_TOOLS, ToolBox
+from .tools import CONVERSATION_TOOLS, MAIL_TOOLS, HOUSE_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
 from .visitors import image_block
 
 log = logging.getLogger("jarvis.brain")
@@ -161,8 +161,31 @@ class Brain:
                          "che avevi fatto tu non sono impegni suoi):\n" + "\n".join(f"- {m['text']}" for m in reversed(episodes)))
         return "\n\n".join(parts)
 
+    def _speaker(self, room: str) -> str:
+        """Chi sta parlando, se il display di quella stanza riconosce le voci (ShellyElevate)."""
+        ha = self.tools.ha
+        for eid, s in ha.states.items():
+            if not (eid.startswith("sensor.") and eid.endswith("_last_speaker")) or (room and (ha.entity_area.get(eid) or "").lower() != room.lower()):
+                continue
+            try:
+                fresh = time.time() - datetime.fromisoformat(s.get("last_updated", "")).timestamp() < 30
+            except ValueError:
+                fresh = False
+            if not fresh:
+                continue
+            known = s.get("state") not in ("", "unknown", "unavailable", None)
+            if known:
+                self.memory.set("speaker_enrolled", "1")
+                who = s.get("attributes", {}).get("person") or s["state"]
+                return f"Chi parla (riconosciuto dalla voce): {who}"
+            if self.memory.get("speaker_enrolled"):
+                return "Chi parla: voce non riconosciuta, potrebbe essere un ospite (non dare per scontato che sia il padrone di casa)"
+        return ""
+
     def _context(self, text: str, room: str, new_session: bool) -> str:
         lines = [f"Ora: {self.now():%A %d %B %Y, %H:%M}", f"Stanza: {room or 'sconosciuta'}"]
+        if (who := self._speaker(room)):
+            lines.append(who)
         if self.hush and (quiet := self.hush.context()):
             lines.append(quiet)
         if new_session and (intro := self._session_intro()):
@@ -177,7 +200,7 @@ class Brain:
 
     # ---------- Conversazione ----------
 
-    async def converse(self, text: str, room: str = "") -> AsyncIterator[str]:
+    async def converse(self, text: str, room: str = "", image: bytes | None = None) -> AsyncIterator[str]:
         """Un turno di conversazione vocale. Produce il testo man mano che arriva."""
         sess = self.session
         async with sess.lock:
@@ -187,8 +210,9 @@ class Brain:
                 old, sess.messages = sess.messages, []
                 if self.on_session_end:
                     asyncio.create_task(self.on_session_end(old))
-            sess.messages.append({"role": "user", "content": self._context(text, room, new_session)})
-            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
+            ctx = self._context(text, room, new_session)
+            sess.messages.append({"role": "user", "content": [image_block(image), {"type": "text", "text": ctx}] if image else ctx})
+            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(REMINDER_TOOLS if self.tools.reminders else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
             try:
                 async for delta in self.run(sess.messages, tools, self.s.model, self.s.effort):
                     yield delta
@@ -303,6 +327,10 @@ def transcript(messages: list) -> str:
                 lines.append(f"{'Utente' if m['role'] == 'user' else 'Jarvis'}: {text}")
             continue
         for b in content:
+            if isinstance(b, dict):  # turno dell'utente con una foto allegata
+                if m["role"] == "user" and b.get("type") == "text" and (text := b["text"].split("</contesto>")[-1].strip()):
+                    lines.append(f"Utente (con una foto allegata): {text}")
+                continue
             if getattr(b, "type", None) == "text" and b.text.strip():
                 lines.append(f"Jarvis: {b.text.strip()}")
     return "\n".join(lines)

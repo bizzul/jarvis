@@ -154,6 +154,7 @@
   button.ic:hover { background: rgba(255,255,255,.1); }
   button.ic:focus-visible, .gate button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   button.ic[aria-pressed="false"] { color: var(--dim); }
+  #photo[aria-pressed="true"] { color: #0b0d12; background: rgb(255, 200, 90); border-color: transparent; }  /* foto pronta: parte col prossimo messaggio */
   #mic[aria-pressed="true"] { color: #0b0d12; background: rgb(90, 220, 200); border-color: transparent; }  /* conversazione aperta */
   button.ic svg { width: 18px; height: 18px; }
   .gate { position: fixed; inset: 0; display: none; place-items: center; background: rgba(6,8,12,.86); padding: 24px; }
@@ -182,6 +183,10 @@
   <button class="ic" type="button" id="mic" title="Parla (spazio)" aria-label="Parla">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
   </button>
+  <button class="ic" type="button" id="photo" title="Allega una foto" aria-label="Allega una foto" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg>
+  </button>
+  <input id="file" type="file" accept="image/*" hidden>
   <input id="text" placeholder="Scrivi a Jarvis…" autocomplete="off" aria-label="Messaggio">
   <button class="ic" type="button" id="voice" title="Voce" aria-label="Voce" aria-pressed="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
@@ -1122,9 +1127,25 @@
     window.speechSynthesis?.cancel(); stopAudio();
     pending = ''; queued = 0; speech.done = true; speech.tts = false; speech.cont = false;
   }
+  // Foto allegata: rimpicciolita qui, parte col prossimo messaggio (scritto o detto).
+  let photo = '';
+  function photoSet(b64) { photo = b64; $('photo').setAttribute('aria-pressed', !!b64); $('text').placeholder = b64 ? 'Foto pronta: cosa ti serve?' : 'Scrivi a Jarvis…'; }
+  $('photo').onclick = () => (photo ? photoSet('') : $('file').click());
+  $('file').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try {
+      const bmp = await createImageBitmap(f), k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      photoSet(c.toDataURL('image/jpeg', 0.82).split(',')[1]); $('text').focus();
+    } catch { photoSet(''); }
+  };
   async function send(text, whisper) {  // whisper: true/false se il microfono l'ha misurato
     text = text.trim();
+    if (!text && photo) text = 'Guarda questa foto.';
     if (!text) return;
+    const image = photo || undefined; photoSet('');
     interrupt();
     const my = turn, ctl = asking = new AbortController();
     mine = true;
@@ -1134,7 +1155,7 @@
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
     try {
       const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
-        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper }), signal: ctl.signal });
+        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper, image }), signal: ctl.signal });
       if (my !== turn) return;
       if (r.status === 401) { setState('idle'); return gate(); }
       if (!r.ok) throw new Error(r.status);
