@@ -44,6 +44,18 @@ WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3
 
 # Stabile byte per byte: è il prefisso in cache. Tutto ciò che cambia (ora, stanza, ricordi)
 # entra nei messaggi utente, mai qui.
+# Quanto parla Jarvis: si sceglie nelle impostazioni. 3 è il suo modo di sempre, senza indicazioni in più.
+VERBOSITY = {
+    "1": ("Essenziale", "il minimo indispensabile. Dopo un'azione basta 'Fatto' o due parole; a una domanda rispondi con il dato e basta, "
+          "in una frase. Niente premesse, spiegazioni, riepiloghi, consigli o proposte che non ha chiesto, e niente domande finali se non "
+          "sono indispensabili. Ti allunghi solo se chiede lui di spiegare, o se tacere una cosa sarebbe un rischio."),
+    "2": ("Breve", "breve. Una frase per le conferme, una o due per le risposte. Niente premesse né riepiloghi; un consiglio o un'aggiunta "
+          "solo quando gli serve davvero. Ti allunghi quando chiede lui di spiegare o sta ragionando con te su qualcosa."),
+    "3": ("Normale", ""),
+    "4": ("Loquace", "con calma e con più dettaglio: spiega il perché delle cose, aggiungi contesto e proposte utili, commenta. "
+          "Le conferme di un'azione restano comunque corte."),
+}
+
 SYSTEM = """Sei Jarvis, l'assistente di casa di {user}. Vivi nella sua casa: lo senti dagli speaker, \
 vedi e controlli la casa tramite Home Assistant e hai una memoria a lungo termine che cresce nel tempo.
 
@@ -196,6 +208,8 @@ class Brain:
 
     def _context(self, text: str, room: str, new_session: bool) -> str:
         lines = [f"Ora: {self.now():%A %d %B %Y, %H:%M}", f"Stanza: {room or 'sconosciuta'}"]
+        if (talk := VERBOSITY.get(self.memory.get("verbosity") or "3", ("", ""))[1]):
+            lines.append("Quanto parlare (l'ha scelto lui nelle impostazioni, vale più delle indicazioni generali): " + talk)
         if (who := self._speaker(room)):
             lines.append(who)
         modes = self.tools.ha.states

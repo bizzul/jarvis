@@ -48,12 +48,29 @@
   .steps li { margin-bottom: 6px; }
   .empty { color: var(--dim); text-align: center; padding: 26px 0; }
   #err { color: var(--bad); font-size: 14px; min-height: 20px; }
+  .talk { display: grid; gap: 4px; }
+  .talk label { display: grid; grid-template-columns: 22px 1fr; gap: 2px 10px; align-items: center; padding: 10px 8px; border-radius: 10px; cursor: pointer; color: var(--ink); font-size: 15px; }
+  .talk label:has(input:checked) { background: rgba(255,255,255,.06); }
+  .talk input { height: 18px; width: 18px; margin: 0; padding: 0; accent-color: var(--ok); }
+  .talk small { grid-column: 2; color: var(--dim); font-size: 13px; }
 </style>
 </head>
 <body>
 <main>
   <header><b>Jarvis</b><a href="/">← Torna a Jarvis</a></header>
-  <h1>Servizi collegati</h1>
+  <h1>Quanto parla</h1>
+  <p class="lead">Quanto si dilunga Jarvis quando risponde. Vale da subito, a voce e per iscritto; se gli chiedi tu di spiegare, lo fa comunque.</p>
+  <div class="card">
+    <div class="talk" id="talk" role="radiogroup" aria-label="Quanto parla Jarvis">
+      <label><input type="radio" name="talk" value="1"><b>Essenziale</b><small>«Fatto.» e il dato richiesto, nient'altro.</small></label>
+      <label><input type="radio" name="talk" value="2"><b>Breve</b><small>Una o due frasi, senza premesse né consigli in più.</small></label>
+      <label><input type="radio" name="talk" value="3"><b>Normale</b><small>Come ha sempre fatto: breve per le conferme, più spazio quando ragionate.</small></label>
+      <label><input type="radio" name="talk" value="4"><b>Loquace</b><small>Spiega, aggiunge contesto e proposte.</small></label>
+    </div>
+    <span id="talkErr" class="bad" role="alert"></span>
+  </div>
+
+  <h1 style="margin-top:38px">Servizi collegati</h1>
   <p class="lead">Collega server MCP: i loro strumenti diventano cose che Jarvis sa fare. Puoi spegnere i singoli strumenti che non vuoi.</p>
 
   <div id="list"></div>
@@ -130,6 +147,25 @@
   <p class="lead">Quanto costa Jarvis: stima della spesa per i modelli negli ultimi 14 giorni, contata dai gettoni. La voce si paga a parte, a caratteri, con l'abbonamento ElevenLabs.</p>
   <div class="card" id="costs" aria-live="polite">Carico…</div>
 </main>
+<script>
+(async () => {  // quanto parla Jarvis
+  const group = document.getElementById('talk'), err = document.getElementById('talkErr');
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const head = token ? { Authorization: 'Bearer ' + token } : {};
+  let now = 3;
+  const mark = (v) => { now = v; group.querySelectorAll('input').forEach((i) => { i.checked = +i.value === v; }); };
+  try { const r = await fetch('/v1/prefs', { headers: head }); if (r.ok) mark((await r.json()).verbosity); } catch {}
+  group.addEventListener('change', async (e) => {
+    const v = +e.target.value, was = now; err.textContent = '';
+    try {
+      const r = await fetch('/v1/prefs', { method: 'PUT', headers: { ...head, 'Content-Type': 'application/json' }, body: JSON.stringify({ verbosity: v }) });
+      if (!r.ok) throw new Error(r.status);
+      now = v;
+    } catch { mark(was); err.textContent = 'Non sono riuscito a salvare la scelta.'; }
+  });
+})();
+</script>
 <script>
 (async () => {
   const box = document.getElementById('costs');

@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .background import Background
-from .brain import Brain
+from .brain import VERBOSITY, Brain
 from .config import Settings
 from .extras import Extras
 from .guests import GuestKeys
@@ -830,6 +830,24 @@ async def automation_set(automation_id: str, body: AutomationIn) -> dict:
     if not await state["extras"].automation_set(automation_id, body.on):
         raise HTTPException(404, "automazione non trovata")
     return {"ok": True}
+
+
+class PrefsIn(BaseModel):
+    verbosity: int
+
+
+@app.get("/v1/prefs", dependencies=[Depends(auth)])
+async def prefs() -> dict:
+    """Le scelte fatte nelle impostazioni: quanto parla Jarvis."""
+    return {"verbosity": int(state["memory"].get("verbosity") or 3), "levels": [{"value": int(k), "name": v[0]} for k, v in VERBOSITY.items()]}
+
+
+@app.put("/v1/prefs", dependencies=[Depends(auth)])
+async def prefs_set(body: PrefsIn) -> dict:
+    if str(body.verbosity) not in VERBOSITY:
+        raise HTTPException(400, "valore non valido")
+    state["memory"].set("verbosity", str(body.verbosity))
+    return {"verbosity": body.verbosity}
 
 
 @app.get("/v1/costs", dependencies=[Depends(auth)])
