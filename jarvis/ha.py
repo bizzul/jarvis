@@ -118,8 +118,8 @@ class HomeAssistant:
                                 log.exception("listener di evento fallito")
 
     def _load(self, r: dict[int, Any]) -> None:
-        self._load_areas(r)
         self.states = {s["entity_id"]: s for s in r[4]}
+        self._load_areas(r)
 
     def _load_areas(self, r: dict[int, Any]) -> None:
         areas = {a["area_id"]: a["name"] for a in r[1]}
@@ -129,6 +129,15 @@ class HomeAssistant:
             area_id = e.get("area_id") or dev_area.get(e.get("device_id"))
             if area_id in areas:
                 self.entity_area[e["entity_id"]] = areas[area_id]
+        # Chi non ha una stanza in HA (per esempio le entità scritte a mano nei file, che non possono
+        # averla) la prende dal nome: cover.garage_1 sta in Garage. Vince il nome di stanza più lungo.
+        prefixes = sorted(((name.lower().replace(" ", "_"), name) for name in areas.values()), key=lambda x: -len(x[0]))
+        for eid in self.states:
+            if eid not in self.entity_area:
+                obj = eid.split(".", 1)[1]
+                room = next((name for pre, name in prefixes if obj == pre or obj.startswith(pre + "_")), None)
+                if room:
+                    self.entity_area[eid] = room
 
     async def _on_event(self, data: dict) -> None:
         entity_id, old, new = data["entity_id"], data.get("old_state"), data.get("new_state")
