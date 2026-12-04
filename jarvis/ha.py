@@ -18,6 +18,7 @@ EventListener = Callable[[str, dict], Awaitable[None]]
 # jarvis_said: un'automazione ha fatto dire qualcosa a Jarvis da uno speaker ({"message": ..., "satellites": [...]}).
 EVENTS = ("jarvis_said",)
 DEAD = ("unavailable", "unknown")
+REGISTRY_EVENTS = ("area_registry_updated", "device_registry_updated", "entity_registry_updated")
 
 
 class HomeAssistant:
@@ -80,7 +81,12 @@ class HomeAssistant:
             for n, event_type in enumerate(EVENTS):
                 await ws.send_json({"id": 6 + n, "type": "subscribe_events", "event_type": event_type})
 
+            for n, event_type in enumerate(REGISTRY_EVENTS):
+                await ws.send_json({"id": 50 + n, "type": "subscribe_events", "event_type": event_type})
+
             results: dict[int, Any] = {}
+            fresh: dict[int, Any] = {}  # registri richiesti di nuovo dopo una modifica in HA (id 101-103, 201-203...)
+            base = 0
             async for msg in ws:
                 if msg.type != aiohttp.WSMsgType.TEXT:
                     break
@@ -91,10 +97,19 @@ class HomeAssistant:
                         self._load(results)
                         self.connected = True
                         log.info("HA connesso: %d entità", len(self.states))
+                elif data.get("type") == "result" and base and base < data.get("id", 0) <= base + 3:
+                    fresh[data["id"] - base] = data.get("result") or []
+                    if len(fresh) == 3:
+                        self._load_areas(fresh)
+                        log.info("stanze aggiornate: %d entità con stanza", len(self.entity_area))
                 elif data.get("type") == "event":
                     event = data["event"]
                     if event.get("event_type", "state_changed") == "state_changed":
                         await self._on_event(event["data"])
+                    elif event.get("event_type") in REGISTRY_EVENTS:
+                        base, fresh = base + 100, {}  # una stanza o un dispositivo è cambiato: si rileggono
+                        for mid in (1, 2, 3):
+                            await ws.send_json({"id": base + mid, "type": cmds[mid]})
                     else:
                         for listener in self.event_listeners:
                             try:
@@ -103,6 +118,10 @@ class HomeAssistant:
                                 log.exception("listener di evento fallito")
 
     def _load(self, r: dict[int, Any]) -> None:
+        self._load_areas(r)
+        self.states = {s["entity_id"]: s for s in r[4]}
+
+    def _load_areas(self, r: dict[int, Any]) -> None:
         areas = {a["area_id"]: a["name"] for a in r[1]}
         dev_area = {d["id"]: d.get("area_id") for d in r[2]}
         self.entity_area = {}
@@ -110,7 +129,6 @@ class HomeAssistant:
             area_id = e.get("area_id") or dev_area.get(e.get("device_id"))
             if area_id in areas:
                 self.entity_area[e["entity_id"]] = areas[area_id]
-        self.states = {s["entity_id"]: s for s in r[4]}
 
     async def _on_event(self, data: dict) -> None:
         entity_id, old, new = data["entity_id"], data.get("old_state"), data.get("new_state")
