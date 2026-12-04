@@ -161,31 +161,44 @@ class House:
 
     # ---------- Consumi ----------
 
-    def consumers(self, limit: int = 6) -> list[str]:
-        rows = []
-        for eid, s in self.ha.states.items():
-            a = s.get("attributes", {})
-            if not eid.startswith("sensor.") or a.get("device_class") != "power" or "phase" in eid or eid == self.s.main_power_entity or "linus" in eid:
-                continue
-            try:
-                watts = float(s["state"]) * (1000 if a.get("unit_of_measurement") == "kW" else 1)
-            except ValueError:
-                continue
-            if watts >= 20:
-                rows.append((watts, a.get("friendly_name") or eid))
-        return [f"{name} {w:.0f} W" for w, name in sorted(rows, reverse=True)[:limit]]
+    def _watts(self, entity_id: str) -> float | None:
+        s = self.ha.states.get(entity_id) or {}
+        try:
+            return float(s["state"]) * (1000 if s.get("attributes", {}).get("unit_of_measurement") == "kW" else 1)
+        except (KeyError, ValueError):
+            return None
+
+    def total(self) -> float | None:
+        """Consumo di tutta la casa: il quadro più ciò che sta a monte (la colonnina dell'auto)."""
+        main = self._watts(self.s.main_power_entity)
+        if main is None:
+            return None
+        return main + sum(max(self._watts(e) or 0, 0) for e in self.s.extra_power_entities.values())
+
+    def consumers(self) -> list[str]:
+        """Ripartizione, senza doppioni: apparecchi misurati, auto, e il resto del quadro."""
+        main = self._watts(self.s.main_power_entity) or 0
+        parts = {name: max(self._watts(e) or 0, 0) for name, e in self.s.power_parts.items()}
+        rows = list(parts.items()) + [(name, max(self._watts(e) or 0, 0)) for name, e in self.s.extra_power_entities.items()]
+        rows.append(("resto della casa", max(main - sum(parts.values()), 0)))
+        return [f"{name} {w:.0f} W" for name, w in sorted(rows, key=lambda r: -r[1]) if w >= 20]
 
     def energy(self) -> str:
-        now, watts = self.brain.now(), self.r._number(self.s.main_power_entity)
+        now, watts = self.brain.now(), self.total()
         usual = self.memory.get(f"power:{int(now.weekday() >= 5)}:{now.hour}")
-        return (
+        out = (
             (f"Consumo di casa adesso: {watts:.0f} W." if watts is not None else "Contatore non disponibile.")
             + (f" A quest'ora di solito: {float(usual.split('/')[0]):.0f} W (media su {usual.split('/')[1]} giorni)." if usual else " Non ho ancora una media per quest'ora.")
-            + "\nChi consuma di più adesso (alcune voci misurano lo stesso apparecchio): " + ("; ".join(self.consumers()) or "nessun dato")
+            + "\nRipartizione: " + ("; ".join(self.consumers()) or "nessun dato")
         )
+        phase = self.r._state(self.s.tariff_entity)
+        price = self.r._number(self.s.tariff_prices.get(phase, ""))
+        if price is not None and watts is not None:
+            out += f"\nTariffa {phase}: {price:.3f} CHF al kWh, cioè circa {watts / 1000 * price:.2f} CHF all'ora a questo ritmo."
+        return out
 
     async def _energy(self) -> None:
-        now, watts = self.brain.now(), self.r._number(self.s.main_power_entity)
+        now, watts = self.brain.now(), self.total()
         if watts is None:
             return
         self._power.append(watts)

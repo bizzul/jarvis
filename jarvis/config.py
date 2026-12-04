@@ -111,7 +111,18 @@ class Settings(BaseSettings):
     }
     fridge_minutes: int = 3
     oven_state_entity: str = "sensor.oven_job_state"
+    # Consumi, calcolati come nella scheda Energia di Casa Hub: totale = contatore del quadro + colonnina
+    # dell'auto (che sta a monte del quadro); il "resto" è il quadro meno gli apparecchi misurati.
     main_power_entity: str = "sensor.shellypro3em_mainpower_total_active_power"
+    extra_power_entities: dict[str, str] = {"Tesla in carica": "sensor.wall_connector_power"}
+    power_parts: dict[str, str] = {
+        "Pompa di calore": "sensor.central_hvac_power",
+        "Climatizzatore": "sensor.air_conditioner_power",
+        "Frigorifero": "sensor.family_hub_power",
+        "Forno": "sensor.oven_power",
+    }
+    tariff_entity: str = "sensor.tariffa_dinamica_amb"  # "alta" o "bassa"
+    tariff_prices: dict[str, str] = {"alta": "input_number.tariffa_amb_alta", "bassa": "input_number.tariffa_amb_bassa"}
     litter_entity: str = "sensor.litter_robot_4_waste_drawer"
     weekly_day: int = 5  # riepilogo manutenzione: 0 = lunedì ... 5 = sabato, alle 10
     # Telecamere esterne: a ogni persona o veicolo, di giorno, una foto va a Claude per capire se è il postino.
