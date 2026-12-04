@@ -569,7 +569,8 @@ class Extras(More):
     async def _used(self, entity: str, days: int) -> float | None:
         """I kWh passati da un contatore negli ultimi giorni: somma degli aumenti, così regge l'azzeramento di inizio mese."""
         start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        rows = json.loads(await self.ha.fetch(f"/api/history/period/{start}?filter_entity_id={entity}&minimal_response&no_attributes"))
+        end = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # senza la fine Home Assistant dà un giorno solo
+        rows = json.loads(await self.ha.fetch(f"/api/history/period/{start}?end_time={end}&filter_entity_id={entity}&minimal_response&no_attributes"))
         total, last = 0.0, None
         for row in rows[0] if rows else []:
             try:
