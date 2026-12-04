@@ -17,6 +17,7 @@ EventListener = Callable[[str, dict], Awaitable[None]]
 # Eventi di Home Assistant che Jarvis ascolta oltre ai cambi di stato.
 # jarvis_said: un'automazione ha fatto dire qualcosa a Jarvis da uno speaker ({"message": ..., "satellites": [...]}).
 EVENTS = ("jarvis_said",)
+DEAD = ("unavailable", "unknown")
 
 
 class HomeAssistant:
@@ -139,21 +140,84 @@ class HomeAssistant:
             line += f" | {str(extra)[:700]}"
         return line
 
-    def search(self, query: str = "", domain: str = "", area: str = "", limit: int = 30) -> list[str]:
+    def search(self, query: str = "", domain: str = "", area: str = "", state: str = "", limit: int = 60) -> list[str]:
+        """Righe 'entity_id | nome | stanza | stato'. Le entità spente dalla rete (unavailable) restano
+        fuori se non le si chiede con state; quelle con una stanza vengono prima."""
         tokens = query.lower().split()
-        out = []
+        found = []
         for eid, s in self.states.items():
             if domain and not eid.startswith(domain + "."):
+                continue
+            value = str(s.get("state", ""))
+            if state and value.lower() != state.lower():
+                continue
+            if not state and value in DEAD:
                 continue
             ent_area = self.entity_area.get(eid, "")
             if area and area.lower() not in ent_area.lower():
                 continue
             hay = f"{eid} {s.get('attributes', {}).get('friendly_name', '')} {ent_area}".lower()
             if all(t in hay for t in tokens):
-                out.append(self.describe(eid))
-                if len(out) >= limit:
-                    break
+                found.append(eid)
+        found.sort(key=lambda e: (e not in self.entity_area, self.entity_area.get(e, ""), e))
+        out = [self.describe(e) for e in found[:limit]]
+        if len(found) > limit:
+            out.append(f"[altre {len(found) - limit} entità non mostrate: restringi con domain, area o state]")
         return out
+
+    def overview(self) -> str:
+        """Com'è la casa adesso, stanza per stanza: solo ciò che è acceso, aperto o in funzione."""
+        rooms: dict[str, dict[str, list[str]]] = {}
+        home: list[str] = []
+        temps: dict[str, list[float]] = {}
+
+        def put(eid: str, kind: str, text: str) -> None:
+            rooms.setdefault(self.entity_area.get(eid) or "Senza stanza", {}).setdefault(kind, []).append(text)
+
+        for eid, s in self.states.items():
+            dom, value, attrs = eid.split(".")[0], str(s.get("state", "")), s.get("attributes", {})
+            if value in DEAD or "linus_dashboard" in eid:  # i riepiloghi della dashboard ripetono le entità vere
+                continue
+            name = attrs.get("friendly_name") or eid
+            if dom == "person":
+                home.append(f"{name}: {'a casa' if value == 'home' else 'fuori' if value == 'not_home' else value}")
+            elif dom == "weather":
+                home.append(f"Meteo: {value}, {attrs.get('temperature', '?')}°")
+            elif dom == "alarm_control_panel":
+                home.append(f"Allarme {name}: {value}")
+            elif dom == "light" and value == "on" and "entity_id" not in attrs:  # i gruppi ripetono le luci
+                put(eid, "Luci accese", name)
+            elif dom == "cover" and value in ("open", "opening", "closing"):
+                pos = attrs.get("current_position")
+                put(eid, "Aperte", f"{name}{f' {pos}%' if pos not in (None, 100) else ''}")
+            elif dom == "binary_sensor" and value == "on" and attrs.get("device_class") in ("door", "window", "garage_door", "opening"):
+                put(eid, "Aperte", name)
+            elif dom == "lock" and value == "unlocked":
+                put(eid, "Aperte", f"{name} (serratura)")
+            elif dom == "climate":
+                now, target = attrs.get("current_temperature"), attrs.get("temperature")
+                if now is not None:
+                    put(eid, "Clima", f"{name} {now}°" + (f" (imposta {target}°, {value})" if target is not None and value != "off" else f" ({value})"))
+            elif dom == "media_player" and value in ("playing", "buffering"):
+                put(eid, "In riproduzione", f"{name}: {attrs.get('media_title') or attrs.get('app_name') or 'audio'}")
+            elif dom == "vacuum" and value not in ("docked", "idle"):
+                put(eid, "In funzione", f"{name}: {value}")
+            elif dom == "sensor" and attrs.get("device_class") == "temperature" and eid in self.entity_area and attrs.get("unit_of_measurement") == "°C":
+                try:
+                    v = float(value)
+                except ValueError:
+                    continue
+                if 10 <= v <= 32:  # fuori da qui è la temperatura di un apparecchio, non della stanza
+                    temps.setdefault(self.entity_area[eid], []).append(v)
+        for room, values in temps.items():
+            if "Clima" not in rooms.get(room, {}):
+                values.sort()
+                rooms.setdefault(room, {})["Temperatura"] = [f"{values[len(values) // 2]:.1f}° (sensore)"]
+        lines = home[:]
+        for room in sorted(rooms, key=lambda r: (r == "Senza stanza", r)):
+            parts = [f"{kind}: {', '.join(items[:12])}{f' e altre {len(items) - 12}' if len(items) > 12 else ''}" for kind, items in rooms[room].items()]
+            lines.append(f"{room} — " + "; ".join(parts))
+        return "\n".join(lines) or "nessun dato dalla casa"
 
     # ---------- Azioni ----------
 

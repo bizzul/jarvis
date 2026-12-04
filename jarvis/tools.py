@@ -34,7 +34,16 @@ HOME_SEARCH = _tool(
         "query": {"type": "string", "description": "Parole chiave, es. 'luce cucina' o 'temperatura'. Vuoto = tutte."},
         "domain": {"type": "string", "description": "Filtro dominio opzionale: light, climate, cover, sensor, media_player..."},
         "area": {"type": "string", "description": "Filtro stanza opzionale."},
+        "state": {"type": "string", "description": "Filtro stato opzionale, es. 'on' per ciò che è acceso, 'unavailable' per ciò che non risponde."},
     },
+    [],
+)
+HOME_OVERVIEW = _tool(
+    "home_overview",
+    "Com'è la casa adesso, stanza per stanza: chi c'è, luci accese, porte/finestre/tapparelle aperte, "
+    "temperature e clima, cosa sta suonando. Usalo per domande generali ('com'è a casa?', 'è tutto spento?', "
+    "'cosa è acceso?') invece di cercare entità una a una. Ciò che non compare è spento o chiuso.",
+    {},
     [],
 )
 HOME_GET = _tool(
@@ -146,7 +155,7 @@ PAPERCLIP_TOOLS = [
     ),
 ]
 
-CONVERSATION_TOOLS = [HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
+CONVERSATION_TOOLS = [HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 _SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, SPEAK)}
 
@@ -196,8 +205,11 @@ class ToolBox:
     async def _mail_read(self, message_id: str) -> str:
         return await asyncio.to_thread(self.mail.read, message_id)
 
-    async def _home_search(self, query: str = "", domain: str = "", area: str = "") -> str:
-        rows = self.ha.search(query, domain, area)
+    async def _home_overview(self) -> str:
+        return self.ha.overview()
+
+    async def _home_search(self, query: str = "", domain: str = "", area: str = "", state: str = "") -> str:
+        rows = self.ha.search(query, domain, area, state)
         return "\n".join(rows) or "nessuna entità trovata"
 
     async def _home_get(self, entity_ids: list[str]) -> str:
