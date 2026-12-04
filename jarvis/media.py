@@ -8,6 +8,8 @@
       {"type": "video", "for": "...", "play": {"id", "title", "channel"}}
       {"type": "video", "for": "...", "stop": true}
   `for` è la pagina che l'ha chiesto; vuoto (richiesta fatta a voce da uno speaker) = i display a parete.
+  In quel caso `room` dice in quale stanza: il display di quella stanza, se ce n'è uno collegato; se non
+  c'è (`room` vuoto) lo mostrano tutti.
 """
 
 import asyncio
@@ -176,6 +178,20 @@ class Video:
         self.bus = bus
         self.results: list[dict] = []
         self.origin = ""  # pagina che ha fatto la richiesta in corso; vuoto = speaker di casa
+        self.room = ""  # stanza da cui arriva la richiesta in corso
+        self.displays: dict[str, int] = {}  # stanza (normalizzata) -> display a parete collegati adesso
+
+    def display(self, room: str, delta: int) -> None:
+        """Un display a parete si è collegato (+1) o scollegato (-1)."""
+        key = _norm(room)
+        if key:
+            self.displays[key] = max(0, self.displays.get(key, 0) + delta)
+
+    def _to(self) -> dict:
+        """A chi va l'evento: la pagina che ha chiesto, oppure il display della stanza di chi ha parlato."""
+        if self.origin:
+            return {"for": self.origin}
+        return {"for": "", "room": self.room if self.displays.get(_norm(self.room)) else ""}
 
     @staticmethod
     def _search(query: str, limit: int) -> list[dict]:
@@ -206,7 +222,7 @@ class Video:
                 return f"la ricerca su YouTube non è riuscita: {err or type(err).__name__}"
             if not self.results:
                 return "nessun video trovato"
-            self.bus.publish({"type": "video", "for": self.origin, "query": query.strip(), "results": self.results})
+            self.bus.publish({"type": "video", **self._to(), "query": query.strip(), "results": self.results})
             rows = [f"{i}. {r['title']} | {r['channel']} | " + ("in diretta" if r["live"] else f"{r['duration'] // 60} min" if r["duration"] else "durata ignota")
                     for i, r in enumerate(self.results, 1)]
             return "La lista è sullo schermo, numerata. Risultati:\n" + "\n".join(rows)
@@ -214,9 +230,9 @@ class Video:
             if not 1 <= index <= len(self.results):
                 return "numero non valido: fai prima una ricerca, poi scegli un numero della lista" if not self.results else f"scegli un numero da 1 a {len(self.results)}"
             r = self.results[index - 1]
-            self.bus.publish({"type": "video", "for": self.origin, "play": {"id": r["id"], "title": r["title"], "channel": r["channel"]}})
+            self.bus.publish({"type": "video", **self._to(), "play": {"id": r["id"], "title": r["title"], "channel": r["channel"]}})
             return f"video avviato sullo schermo: {r['title']}"
         if action == "stop":
-            self.bus.publish({"type": "video", "for": self.origin, "stop": True})
+            self.bus.publish({"type": "video", **self._to(), "stop": True})
             return "video chiuso"
         return f"azione sconosciuta: {action}"

@@ -1006,7 +1006,7 @@
     for (;;) {
       const stop = new AbortController();
       try {
-        const r = await fetch('/v1/events', { headers: auth(), signal: stop.signal });
+        const r = await fetch('/v1/events' + (KIOSK && ROOM ? '?kiosk=1&room=' + encodeURIComponent(ROOM) : ''), { headers: auth(), signal: stop.signal });
         if (r.status === 401) return gate();
         mediaNow();  // a ogni collegamento: cosa sta suonando adesso
         for await (const [event, data] of sse(r)) {
@@ -1078,7 +1078,8 @@
     box.prepend(f); box.append(p);
   }
   function video(d) {
-    if (d.for ? d.for !== CLIENT : !(KIOSK || DEMO)) return;  // non è per questa pagina
+    const key = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (d.for ? d.for !== CLIENT : !(DEMO || (KIOSK && (!d.room || !ROOM || key(d.room) === key(ROOM))))) return;  // non è per questa pagina
     if (d.stop) return tubeClose();
     if (d.play?.id) return tubePlay(d.play);
     if (Array.isArray(d.results) && d.results.length) tubeList(d.query || '', d.results);

@@ -212,7 +212,7 @@ async def converse(body: ConverseIn) -> StreamingResponse:
         state["hush"].hear(body.text, body.whisper)
         tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
         if video := state["brain"].tools.video:
-            video.origin = body.client or ""  # lista e video vanno sulla pagina che ha chiesto
+            video.origin, video.room = body.client or "", body.room or ""  # lista e video: alla pagina che ha chiesto, o al display di quella stanza
         stream = state["brain"].converse(body.text, body.room)
         try:
             async for delta in stream if tags else strip_tags_stream(stream):
@@ -227,12 +227,15 @@ async def converse(body: ConverseIn) -> StreamingResponse:
 
 
 @app.get("/v1/events", dependencies=[Depends(auth)])
-async def events() -> StreamingResponse:
-    """Flusso live per l'interfaccia: user / delta / done / say / ui."""
+async def events(kiosk: bool = False, room: str = "") -> StreamingResponse:
+    """Flusso live per l'interfaccia: user / delta / done / say / ui. Un display a parete dice in che stanza è."""
     bus = state["brain"].bus
+    video = state["brain"].tools.video if kiosk and room else None
 
     async def gen():
         q = bus.subscribe()
+        if video:
+            video.display(room, +1)
         try:
             yield ": connesso\n\n"
             # timer in corso, meteo e sottovoce, per chi si collega adesso
@@ -245,6 +248,8 @@ async def events() -> StreamingResponse:
                     yield ": ping\n\n"
         finally:
             bus.unsubscribe(q)
+            if video:
+                video.display(room, -1)
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
