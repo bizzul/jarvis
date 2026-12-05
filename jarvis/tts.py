@@ -5,7 +5,9 @@ import base64
 import hashlib
 import json
 import logging
+import random
 import re
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -23,7 +25,65 @@ FILLERS = [
     "Un attimo.",
     "[inhales] Sì…",
     "Guardo subito.",
+    # da qui in poi: quando l'attesa continua (un'azione lenta, più passaggi)
+    "Aspetta…",
+    "[thoughtful] Hmm, ancora un secondo.",
+    "Ci sono quasi.",
+    "[exhales] Ci sta mettendo un po'…",
+    "Ancora un attimo.",
 ]
+FILLERS_EARLY = 4  # i primi: per il primo silenzio
+
+# Dagli speaker di casa la voce la monta Home Assistant, frase per frase: lì il silenzio si riempie con parole
+# infilate nel testo della risposta. Una sola chiusura di frase per ognuna, in fondo.
+WAITS_FIRST = ["[thoughtful] Mmh…", "Un attimo…", "Aspetta…", "[thoughtful] Hmm…"]
+WAITS_MORE = {
+    "tool": ["Ci sta mettendo un po', aspetta…", "Ancora un attimo, sta rispondendo…", "Aspetta, ci sono quasi…", "[exhales] Ancora un secondo…"],
+    "model": ["Ancora un secondo, ci sto pensando…", "[thoughtful] Hmm, fammi vedere bene…", "Ci sono quasi…", "Aspetta, un attimo ancora…"],
+}
+
+
+async def fill_silences(deltas: AsyncIterator[str], phase, tags: bool = True, first: float = 4.0, most: int = 5) -> AsyncIterator[tuple[str, bool]]:
+    """Il testo della risposta, con un «aspetta…» ogni volta che il silenzio si allunga: (testo, è un riempitivo).
+    `phase()` dice cosa si sta aspettando ("tool" o "model"). Il riempitivo arriva già con gli spazi che servono
+    a Home Assistant per farlo sentire subito (inizia a parlare dopo 60 caratteri, e le frasi valgono da 24 in su)."""
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def pump() -> None:
+        try:
+            async for delta in deltas:
+                await queue.put(delta)
+        except Exception as err:  # noqa: BLE001 - torna a chi legge
+            await queue.put(err)
+        finally:
+            await queue.put(None)
+
+    task = asyncio.create_task(pump())
+    spoken_until, n, tail, last = time.monotonic(), 0, "", ""
+    try:
+        while True:
+            # si aspetta che abbia finito di dire quello che c'è già (circa 14 caratteri al secondo), più una pausa che cresce
+            wait = max(spoken_until - time.monotonic(), 0) + (first if n == 0 else 4 + 2 * n)
+            try:
+                delta = await asyncio.wait_for(queue.get(), wait if n < most else None)
+            except asyncio.TimeoutError:
+                pool = [w for w in (WAITS_FIRST if n == 0 else WAITS_MORE.get(phase(), WAITS_MORE["model"])) if w != last]
+                last = random.choice(pool)
+                n += 1
+                lead = "" if not tail.strip() else " " if tail.rstrip()[-1] in ".!?…:;" else ". "
+                spoken_until = time.monotonic() + len(strip_tags(last)) / 14 + 0.5
+                yield lead + (last if tags else strip_tags(last)).rjust(26) + " " * 40, True
+                tail = " "
+                continue
+            if delta is None:
+                return
+            if isinstance(delta, Exception):
+                raise delta
+            spoken_until = max(spoken_until, time.monotonic()) + len(delta) / 14
+            tail = (tail + delta)[-8:]
+            yield delta, False
+    finally:
+        task.cancel()
 
 _TAG = re.compile(r"\[[^\[\]\n]{1,30}\]\s?")
 

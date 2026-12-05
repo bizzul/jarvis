@@ -262,7 +262,30 @@ YOUTUBE = _tool(
     },
     ["action"],
 )
+CHECK_REPORT = _tool(
+    "check_report",
+    "Chiude un controllo fatto più tardi: la frase da dirgli, oppure tra quanto riguardare.",
+    {"say": {"type": "string", "description": "Cosa dirgli ad alta voce adesso (vuoto se è presto per saperlo)."},
+     "again_minutes": {"type": "number", "description": "Se è presto: tra quanti minuti riguardare. 0 se hai l'esito."}},
+    [],
+)
 HOUSE_TOOLS = [
+    _tool(
+        "check_later",
+        "Ricontrolla una cosa tra qualche minuto e poi gliela dici tu da solo, a voce (o sul telefono se è uscito). È l'unico modo che hai "
+        "per mantenere un «ricontrollo e ti faccio sapere»: tra un messaggio e l'altro tu non ci sei, quindi senza questo strumento la promessa "
+        "cade. Usalo di tua iniziativa quando un comando ha bisogno di tempo per avere effetto (un valore che il dispositivo recepisce dopo, una "
+        "temperatura che deve salire, una porta o una tenda che deve arrivare in fondo, un aggiornamento) e quando lui chiede «dimmi quando…», "
+        "«fammi sapere se…», «controlla tra poco». Chi farà il controllo non ricorderà questa conversazione: in what scrivi tutto ciò che serve.",
+        {
+            "what": {"type": "string", "description": "L'appunto completo: cosa hai appena fatto, cosa guardare, quale valore ti aspetti di trovare e cosa "
+                     "vuol dire se non c'è («Ho portato il massimo della curva da 43 a 45 con input_number.x; il sensore sensor.y deve passare da 43 a 45; "
+                     "se resta a 43 il valore non arriva alla pompa»)."},
+            "minutes": {"type": "number", "description": "Tra quanti minuti controllare (predefinito 3). Se sarà presto, il controllo si ripete da solo fino a tre volte."},
+            "entity_id": {"type": "array", "items": {"type": "string"}, "description": "Le entità da guardare, se le conosci: il loro stato arriva già pronto a chi controlla."},
+        },
+        ["what"],
+    ),
     _tool(
         "schedule_add",
         "Programma qualcosa per più tardi: una frase da dire dagli speaker, un servizio di Home Assistant da "
@@ -470,7 +493,8 @@ EXTRA_TOOLS = [
 ]
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK)}
+CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
 
 
 class ToolBox:
@@ -483,6 +507,7 @@ class ToolBox:
         self.travel = Travel(ha, memory)
         self.live = None  # Live: video in diretta e voce al campanello (lo collega il server)
         self.house = None  # House: lo collega il server
+        self.report: tuple[str, float] | None = None  # l'esito dell'ultimo controllo fatto più tardi
         self.friend = None  # Friend: ritratto e fili aperti (lo collega Background)
         self.reminders = None  # Reminders: lo collega il server
         self.extras = None  # Extras: lo collega il server
@@ -526,6 +551,13 @@ class ToolBox:
 
     async def _schedule_add(self, at: str, say: str = "", domain: str = "", service: str = "", entity_id: list[str] | None = None, data: dict | None = None) -> str:
         return self.house.schedule(at, say, domain, service, entity_id, data)
+
+    async def _check_later(self, what: str, minutes: float = 3, entity_id: list[str] | None = None) -> str:
+        return self.house.follow_up(what, minutes, entity_id)
+
+    async def _check_report(self, say: str = "", again_minutes: float = 0) -> str:
+        self.report = (say, min(max(float(again_minutes or 0), 0), 240))
+        return "ok"
 
     async def _reminder_add(self, text: str, when: str, places: list[str] | None = None) -> str:
         return await self.reminders.add(text, when, places)

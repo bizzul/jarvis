@@ -15,7 +15,9 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .tools import CHECK_TOOLS
 from .trends import Trends
+from .tts import strip_tags
 from .watch import Watch
 
 log = logging.getLogger("jarvis.house")
@@ -45,7 +47,13 @@ class House:
         self.s, self.ha, self.memory, self.brain, self.bg = routines.s, routines.ha, routines.memory, routines.brain, routines.bg
         self._db = sqlite3.connect(Path(self.s.data_dir) / "house.db", check_same_thread=False)
         self._db.executescript(SCHEMA)
+        for col in ("ask TEXT NOT NULL DEFAULT ''", "tries INTEGER NOT NULL DEFAULT 0"):  # controlli da rifare più tardi
+            try:
+                self._db.execute(f"ALTER TABLE jobs ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass
         self._lock = threading.Lock()
+        self._checking = asyncio.Lock()  # un controllo alla volta
         self._doors: dict[str, float] = {}  # sportelli del frigo aperti: da quando
         self._power: deque = deque(maxlen=12)  # ultima ora, un campione ogni 5 minuti
         self._power_hour = -1
@@ -761,11 +769,13 @@ class House:
 
     def scheduled(self) -> str:
         with self._lock:
-            rows = self._db.execute("SELECT id, at, say, action FROM jobs WHERE done=0 ORDER BY at").fetchall()
+            rows = self._db.execute("SELECT id, at, say, action, ask FROM jobs WHERE done=0 ORDER BY at").fetchall()
         out = []
-        for jid, at, say, action in rows:
+        for jid, at, say, action, ask in rows:
             a = json.loads(action) if action else {}
             what = f"{a['domain']}.{a['service']} {a['data'].get('entity_id', '')}" if a else ""
+            if ask:
+                what, say = "controllo da rifare", json.loads(ask)["what"][:160]
             out.append(f"{jid} | {datetime.fromtimestamp(at):%d/%m %H:%M} | {what} | {say}")
         return "\n".join(out) or "nulla in programma"
 
@@ -775,12 +785,71 @@ class House:
             self._db.commit()
         return "annullato" if n else "non trovo questa programmazione"
 
+    # ---------- «Ricontrollo e ti faccio sapere» ----------
+
+    def follow_up(self, what: str, minutes: float = 3, entity_id: list[str] | None = None, tries: int = 0, asked: float = 0) -> str:
+        """Un controllo da rifare tra poco: lo esegue `_follow`, che poi glielo dice a voce."""
+        if not what.strip():
+            return "serve scrivere cosa controllare"
+        minutes = min(max(float(minutes or 3), 1), 24 * 60)
+        ask = json.dumps({"what": what.strip()[:1500], "entities": [e for e in (entity_id or []) if isinstance(e, str)][:12], "asked": asked or time.time()}, ensure_ascii=False)
+        with self._lock:
+            cur = self._db.execute("INSERT INTO jobs(at, ask, tries) VALUES (?,?,?)", (time.time() + minutes * 60, ask, tries))
+            self._db.commit()
+        return (f"controllo programmato (numero {cur.lastrowid}) tra {minutes:g} minuti: lo farai da solo e gli dirai l'esito a voce, "
+                "o sul telefono se nel frattempo è uscito. Adesso digli solo, in poche parole, che ricontrolli tu e glielo fai sapere.")
+
+    async def _follow(self, jid: int, ask: str, tries: int) -> None:
+        a = json.loads(ask)
+        async with self._checking:
+            now, last = self.brain.now(), tries >= 3
+            states = "\n".join(self.ha.describe(e) for e in a["entities"] if e in self.ha.states)
+            prompt = (
+                f"<contesto>\nOra: {now:%A %d %B %Y, %H:%M}\n"
+                + (f"Come sono adesso le cose che volevi guardare:\n{states}\n" if states else "")
+                + f"</contesto>\n\nQuesto non è un messaggio di {self.s.user_name}. {max(round((time.time() - a['asked']) / 60), 1)} minuti fa, parlando con lui, "
+                "gli hai promesso di ricontrollare una cosa e di fargli sapere. Questo è l'appunto che ti eri lasciato:\n"
+                f"«{a['what']}»\n\n"
+                "Verifica adesso con gli strumenti, che qui sono di sola lettura, e chiudi sempre chiamando check_report. Se l'esito c'è, metti in say "
+                f"quello che gli dirai ad alta voce: una o due frasi naturali, come chi riprende il discorso («{self.s.user_name}, la pompa ha preso il nuovo "
+                "valore…»), con il dato che conta e, se qualcosa non è andato, cosa proponi di fare. Se è ancora presto per saperlo, non dire niente e "
+                "metti in again_minutes tra quanti minuti riguardare. Da qui non puoi cambiare nulla in casa: se serve un intervento, diglielo."
+                + (" Questo è l'ultimo controllo: di' com'è la situazione adesso, anche se non è cambiata." if last else "")
+            )
+            self.tools.report = None
+            out = "".join([d async for d in self.brain.run([{"role": "user", "content": prompt}], CHECK_TOOLS, self.s.model, self.s.effort, max_turns=6)])
+            say, again = self.tools.report or (out, 0)
+            self.tools.report = None
+        log.info("controllo %d (giro %d): %s", jid, tries + 1, f"riguardo tra {again:g} minuti" if again and not last else say.strip()[:200])
+        if again and not last:
+            self.follow_up(a["what"], again, a["entities"], tries + 1, a["asked"])
+            return
+        if (say := strip_tags(say).strip()):
+            await self._tell(say)
+
+    async def _tell(self, text: str) -> None:
+        """Una cosa che ha chiesto di sapere: a voce se è in casa e non è notte, altrimenti sul telefono."""
+        for _ in range(30):  # se sta parlando con Jarvis proprio adesso, aspetta che finisca
+            if not self.brain.session.lock.locked():
+                break
+            await asyncio.sleep(2)
+        hour, q0, q1 = self.brain.now().hour, self.s.quiet_start_hour, self.s.quiet_end_hour
+        night = (q0 > q1 and (hour >= q0 or hour < q1)) or (q0 <= q1 and q0 <= hour < q1)
+        if self.r.home() and not night:
+            await self.bg._speak(text, False)
+        else:
+            self.brain.session.notes.append(text)
+            await self.r._notify("Jarvis", text)
+
     async def _jobs(self) -> None:
         with self._lock:
-            due = self._db.execute("SELECT id, say, action FROM jobs WHERE done=0 AND at<=?", (time.time(),)).fetchall()
+            due = self._db.execute("SELECT id, say, action, ask, tries FROM jobs WHERE done=0 AND at<=?", (time.time(),)).fetchall()
             self._db.executemany("UPDATE jobs SET done=1 WHERE id=?", [(j[0],) for j in due])
             self._db.commit()
-        for jid, say, action in due:
+        for jid, say, action, ask, tries in due:
+            if ask:
+                asyncio.create_task(self.r._guard(self._follow(jid, ask, tries)))
+                continue
             if action:
                 a = json.loads(action)
                 log.info("azione programmata %d: %s.%s %s", jid, a["domain"], a["service"], a["data"])

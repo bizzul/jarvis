@@ -32,7 +32,7 @@ from .pairing import Pairing
 from .reminders import Reminders
 from .routines import Routines
 from .tools import ToolBox
-from .tts import FILLERS, Voice, strip_tags, strip_tags_stream
+from .tts import FILLERS, FILLERS_EARLY, Voice, fill_silences, strip_tags, strip_tags_stream
 from .ui_events import UiBridge
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -530,8 +530,13 @@ async def converse(body: ConverseIn) -> StreamingResponse:
                 image = None  # troppo grande o non è un JPEG: si risponde senza la foto
         state["brain"].typed = bool(body.client)  # arriva da una pagina di Jarvis, non da uno speaker: niente riconoscimento della voce
         stream = state["brain"].converse(body.text, body.room, image)
+        stream = stream if tags else strip_tags_stream(stream)
         try:
-            async for delta in stream if tags else strip_tags_stream(stream):
+            # dagli speaker i silenzi lunghi si riempiono qui («aspetta…»); le pagine lo fanno da sole con i suoni già pronti
+            async for delta, wait in fill_silences(stream, lambda: state["brain"].session.phase, tags) if not body.client and state["voice"].enabled else _plain(stream):
+                if wait:  # non fa parte della risposta: si sente e basta
+                    yield _sse("delta", {"text": delta})
+                    continue
                 full += delta
                 bus.publish({"type": "delta", "text": delta, "client": body.client})
                 yield _sse("delta", {"text": delta})
@@ -541,6 +546,11 @@ async def converse(body: ConverseIn) -> StreamingResponse:
             _chat_add(body.text, strip_tags(full), "pagina" if body.client else "voce")
 
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+async def _plain(stream):
+    async for delta in stream:
+        yield delta, False
 
 
 @app.get("/v1/events", dependencies=[Depends(auth)])
@@ -616,7 +626,7 @@ async def stt(request: Request) -> dict:
 
 @app.get("/v1/tts/fillers", dependencies=[Depends(auth)])
 async def fillers() -> dict:
-    return {"count": len(FILLERS) if state["voice"].enabled else 0}
+    return {"count": len(FILLERS) if state["voice"].enabled else 0, "early": FILLERS_EARLY}
 
 
 @app.get("/v1/tts/filler/{index}", dependencies=[Depends(auth)])

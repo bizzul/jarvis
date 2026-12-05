@@ -485,7 +485,7 @@
   }
 
   // ---------- Voce del server ----------
-  let serverVoice = false, actx = null, analyser = null, wave = null, out = null, quiet = false, gen = 0, playing = null, chain = Promise.resolve(), busy = 0, fillers = [], fillerTimer = 0;
+  let serverVoice = false, actx = null, analyser = null, wave = null, out = null, quiet = false, gen = 0, playing = null, chain = Promise.resolve(), busy = 0, fillers = [], fillersEarly = 4, fillerTimer = 0, hums = 0, lastHum = null;
   // iPhone: quando il microfono è aperto l'audio passa in modalità "chiamata" (volume basso, capsula
   // dell'orecchio) e ci resta. Si dice a iOS quando si registra e quando si ascolta soltanto.
   function audioMode(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
@@ -545,21 +545,30 @@
       const buf = await ready;
       if (my !== gen) return;
       if (buf) await play(buf, offset, len); else await timed(offset, len, my);
-      if (my === gen) { speech.sync = offset + len; busy--; }
+      if (my === gen) { speech.sync = offset + len; busy--; if (!busy) humLater(3500); }  // ha detto tutto e la risposta non è finita: sta facendo qualcosa
     });
   }
-  function hum() {  // "mmh…" mentre pensa, se la risposta tarda
-    if (!fillers.length || !speech.tts || !serverVoice || quiet) return;  // sottovoce: niente «mmh» a voce piena
-    const my = gen, buf = fillers[Math.floor(Math.random() * fillers.length)];
-    busy++;
-    chain = chain.then(async () => { if (my === gen) { await play(buf); if (my === gen) busy--; } });
+  function humLater(ms) {  // il prossimo «aspetta…», se il silenzio continua
+    clearTimeout(fillerTimer);
+    if (!speech.done && speech.tts && hums < 5) fillerTimer = setTimeout(hum, ms);
+  }
+  function hum() {  // «mmh…», «aspetta…» mentre pensa o lavora, finché la risposta tarda
+    if (!speech.tts || !serverVoice || quiet || speech.done) return;  // sottovoce: niente «mmh» a voce piena
+    if (busy) return humLater(1500);  // sta ancora parlando
+    const early = fillers.slice(0, fillersEarly).filter(Boolean), late = fillers.slice(fillersEarly).filter(Boolean);
+    let pool = (hums && late.length ? late : early.length ? early : late).filter((b) => b !== lastHum);
+    if (!pool.length) return;
+    const my = gen, buf = lastHum = pool[Math.floor(Math.random() * pool.length)];
+    busy++; hums++;
+    chain = chain.then(async () => { if (my === gen) { await play(buf); if (my === gen) { busy--; humLater(4000 + 1500 * hums); } } });
   }
   async function loadVoice() {
     try { serverVoice = !!(await (await fetch('/health')).json()).voice; } catch {}
     if (!serverVoice) return;
     try {
-      const { count } = await (await fetch('/v1/tts/fillers', { headers: auth() })).json();
-      for (let i = 0; i < count; i++) fetchAudio('/v1/tts/filler/' + i).then((b) => b && fillers.push(b));
+      const { count, early } = await (await fetch('/v1/tts/fillers', { headers: auth() })).json();
+      fillersEarly = early || 4;
+      for (let i = 0; i < count; i++) fetchAudio('/v1/tts/filler/' + i).then((b) => b && (fillers[i] = b));
     } catch {}
   }
 
@@ -1332,6 +1341,7 @@
     setText($('heard'), shown || text);
     setState('thinking'); resetSpeech(!written); speech.written = written;  // a una richiesta scritta risponde solo per iscritto, e non riapre il microfono
     if (DEMO) return demoReply();
+    hums = 0;
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
     try {
       const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
@@ -2091,7 +2101,7 @@
       }
     })();
   } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
-  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.length, busy }; }, speech, P, LIPS, round, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor, media, video, get groove() { return groove; }, get eyesOn() { return eyesOn; } };
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.filter(Boolean).length, busy, hums }; }, speech, P, LIPS, round, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor, media, video, get groove() { return groove; }, get eyesOn() { return eyesOn; } };
 })();
 </script>
 <script src="/cast-keepalive.js" defer></script>

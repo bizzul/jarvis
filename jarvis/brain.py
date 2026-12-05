@@ -79,6 +79,11 @@ Dopo un'azione conferma in poche parole, senza elencare entity_id. Se ti chiede 
 audio senza dire dove, e dal contesto non è chiaro, chiedi prima in quale stanza o su quale speaker. Alcuni servizi delicati sono \
 bloccati: se capita, dillo semplicemente.
 
+Le cose che richiedono tempo
+Tra un messaggio e l'altro tu non ci sei: se dici «ricontrollo», «ti faccio sapere» o «ti avviso quando» e non programmi nulla, non \
+succederà. Quando un comando non ha ancora avuto effetto, o {user} chiede di sapere com'è andata, programma nello stesso turno il \
+controllo con check_later e diglielo in due parole; poi glielo riferirai tu da solo. Se non puoi programmarlo, non prometterlo.
+
 La memoria
 Ogni messaggio arriva con un blocco <contesto> che contiene ora, stanza e ricordi pertinenti: è \
 informazione di servizio, non parole di {user}, e non va citata. Quando {user} dice qualcosa che varrà \
@@ -122,6 +127,7 @@ class Session:
     messages: list = field(default_factory=list)
     last_active: float = 0.0
     notes: list[str] = field(default_factory=list)  # cose dette proattivamente, da riportare nel contesto
+    phase: str = "model"  # cosa sta aspettando la conversazione: il modello che pensa o uno strumento che lavora
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -316,9 +322,16 @@ class Brain:
             if not tool_uses:
                 return
             truncated = msg.stop_reason == "max_tokens"
-            results = await asyncio.gather(
-                *(self._tool_result(b, truncated) for b in tool_uses)
-            )
+            mine = messages is self.session.messages
+            if mine:
+                self.session.phase = "tool"
+            try:
+                results = await asyncio.gather(
+                    *(self._tool_result(b, truncated) for b in tool_uses)
+                )
+            finally:
+                if mine:
+                    self.session.phase = "model"
             messages.append({"role": "user", "content": list(results)})
 
     async def _tool_result(self, block, truncated: bool) -> dict:
