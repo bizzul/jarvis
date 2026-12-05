@@ -104,8 +104,16 @@ class Routines:
 
     # ---------- Partenze ----------
 
-    async def upcoming(self, hours: float = 4) -> list[dict]:
-        """Gli impegni con un luogo raggiungibile nelle prossime ore, col tragitto di adesso."""
+    def position(self) -> str:
+        """Dov'è lui adesso, 'lat, lon' arrotondato a un centinaio di metri; vuoto se il telefono non lo dice."""
+        a = self.ha.states.get(self.s.person_entity, {}).get("attributes", {})
+        try:
+            return f"{float(a['latitude']):.3f}, {float(a['longitude']):.3f}"
+        except (KeyError, TypeError, ValueError):
+            return ""
+
+    async def upcoming(self, hours: float = 4, origin: str = "") -> list[dict]:
+        """Gli impegni con un luogo raggiungibile nelle prossime ore, col tragitto di adesso: da casa, o da `origin`."""
         now = self.brain.now()
         calendars = [e for e in self.ha.states if e.startswith("calendar.")]
         if not calendars:
@@ -124,7 +132,7 @@ class Routines:
                 when = datetime.fromisoformat(start).astimezone(now.tzinfo)
                 if when <= now:
                     continue
-                route = await self.travel.route(where)
+                route = await self.travel.route(where, origin)
                 if not route or route["minutes"] < 4:
                     continue  # online, introvabile o praticamente a casa
                 leave = when - timedelta(minutes=route["minutes"] + self.s.departure_margin_minutes)
@@ -134,10 +142,12 @@ class Routines:
     async def _departures(self) -> None:
         if not self.bg.tools.skills.on("leave"):
             return
-        if not self.home():
+        home = self.home()
+        origin = "" if home else self.position()  # fuori casa: il tragitto parte da dove si trova, e l'avviso va sul telefono
+        if not home and not origin:
             return
         now = self.brain.now()
-        for ev in await self.upcoming():
+        for ev in await self.upcoming(origin=origin):
             key = f"{ev['what']}:{ev['start']:%H%M}"
             ahead = (ev["leave"] - now).total_seconds() / 60
             place = ev["where"].split(",")[0]
@@ -146,7 +156,7 @@ class Routines:
                     f"{self.s.user_name}, alle {ev['start']:%H:%M} hai {ev['what']} a {place}. Col traffico di adesso "
                     f"ci vogliono {ev['minutes']} minuti: devi partire entro le {ev['leave']:%H:%M}."
                 )
-                if self.s.car_climate_entity and self._state(self.s.car_location_entity) == "home":
+                if home and self.s.car_climate_entity and self._state(self.s.car_location_entity) == "home":
                     text += f" {self.s.car_preheat_minutes} minuti prima accendo il clima dell'auto."
             elif ahead <= 0 and self._once(f"dep2:{key}"):
                 arrive = now + timedelta(minutes=ev["minutes"])
@@ -158,7 +168,11 @@ class Routines:
             else:
                 continue
             log.info("partenza: %s", text)
-            await self.bg._speak(text, False)
+            if home:
+                await self.bg._speak(text, False)
+            else:
+                text = text.removeprefix(f"{self.s.user_name}, ")
+                await self._notify("Jarvis: è ora di partire", text[0].upper() + text[1:], tag="partenza")
 
     # ---------- Coach ----------
 

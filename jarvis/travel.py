@@ -101,17 +101,18 @@ class Travel:
             self.memory.set(key, json.dumps(out))
         return out
 
-    async def route(self, place: str) -> dict | None:
-        """{'minutes', 'km', 'via'} da casa a `place`, oppure None."""
+    async def route(self, place: str, origin: str = "") -> dict | None:
+        """{'minutes', 'km', 'via'} fino a `place`, oppure None. Da casa, o da `origin` ('lat, lon') quando lui è fuori."""
         coords = await self.locate(place)
         if not coords:
             return None
-        cached = self._cache.get(coords)
+        key = f"{origin}>{coords}"
+        cached = self._cache.get(key)
         if cached and time.time() - cached[0] < 240:
             return cached[1]
         try:
             data = await self.ha.service_response(
-                "waze_travel_time", "get_travel_times", {"origin": "zone.home", "destination": coords, "region": "eu", "realtime": True}
+                "waze_travel_time", "get_travel_times", {"origin": origin or "zone.home", "destination": coords, "region": "eu", "realtime": True}
             )
         except Exception as err:  # noqa: BLE001
             log.warning("tempo di viaggio non disponibile: %s", err)
@@ -121,5 +122,5 @@ class Travel:
             return None
         best = min(routes, key=lambda r: r["duration"])
         out = {"minutes": round(best["duration"]), "km": round(best["distance"], 1), "via": str(best.get("name", ""))}
-        self._cache[coords] = (time.time(), out)
+        self._cache[key] = (time.time(), out)
         return out
