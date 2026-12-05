@@ -74,6 +74,7 @@ class TV:
             if player and player in self.ha.states:
                 name = str(self.ha.states[player].get("attributes", {}).get("friendly_name") or player)
                 tvs.append({"name": name, "player": player, "remote": d.get("remote"), "room": self.ha.entity_area.get(player, "")})
+        tvs.sort(key=lambda t: self.ha.states[t["player"]].get("state") in GONE)  # prima quelle che Home Assistant raggiunge
         self._tvs = tvs
         self._plex = [e["entity_id"] for e in registry if e.get("platform") == "plex" and e["entity_id"].startswith("media_player.") and not e.get("disabled_by")]
         self._read = time.time()
@@ -97,8 +98,9 @@ class TV:
         here = [t for t in self._tvs if self.room and _norm(t["room"]) == _norm(self.room)]
         if len(here) == 1:
             return here[0]
-        if len(self._tvs) == 1:
-            return self._tvs[0]
+        live = [t for t in self._tvs if self._now(t)["state"] not in GONE]
+        if len(self._tvs) == 1 or len(live) == 1:
+            return (live or self._tvs)[0]
         return f"su quale TV? Ci sono: {names}"
 
     def _now(self, tv: dict) -> dict:
