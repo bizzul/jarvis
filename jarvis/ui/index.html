@@ -655,6 +655,8 @@
   }
   const GLYPH = {};
   for (const name in SHAPES) GLYPH[name] = sample(SHAPES[name], LIPS);
+  // Durante un film gli occhi sono quelli di un secchiello di popcorn: il secchiello senza righe, e il resto dei puntini fa gli occhi.
+  const POPN = LIPS - 60, POPBODY = sample(SHAPES.popcorn.filter((_, i) => i < 1 || i > 3), POPN);
   // Figure che si muovono: (punto, secondi) -> punto. Il gatto dondola la coda e ogni tanto scuote un orecchio.
   const MOVE = {
     popcorn([x, y], t) {  // i chicchi in aria saltano, ognuno col suo tempo
@@ -964,6 +966,7 @@
   cv.addEventListener('pointerleave', () => { ptr.at = Math.min(ptr.at, performance.now() - 800); });
   // Occhi: a riposo, ogni tanto, lo sciame apre due occhi che si guardano attorno e sbattono le palpebre.
   let eyes = null, eyesOn = false, nextEyes = performance.now() + 9000, lid = 1, gazeX = 0, gazeY = 0, gazeVX = 0, gazeVY = 0;
+  let film = false;  // sul mini player c'è un film o una serie: al posto degli occhi, i popcorn con gli occhi
   let music = false, groove = 0, grooveV = 0;  // musica in casa: gli occhi si aprono più spesso e dondolano a tempo
   function openEyes(ms) {
     const now = performance.now();
@@ -991,6 +994,14 @@
     if (gz && lip) {  // figura: un puntino per punto del disegno, che galleggia appena; mentre parla pulsa con la voce
       const q = gz.move && !calm ? gz.move(gz.pts[p.i], t) : gz.pts[p.i], S = M * 0.2 * (gz.mini ? 1 + 0.1 * open : 1), bob = calm ? 0 : Math.sin(t * 1.3) * M * 0.006;
       return [cx + q[0] * S + p.off * 1.6, cy + q[1] * S + bob + Math.sin(t * 0.9 + p.ph) * 1.6];
+    }
+    if (eyesOn && lip && film) {  // film in riproduzione: un secchiello di popcorn che guarda e sbatte le palpebre
+      const S = M * 0.22, bob = calm ? 0 : Math.sin(t * 1.3) * M * 0.006;
+      if (p.i < POPN) { const q = calm ? POPBODY[p.i] : MOVE.popcorn(POPBODY[p.i], t); return [cx + q[0] * S + p.off * 1.6, cy + q[1] * S + bob]; }
+      const j = p.i - POPN, side = j & 1 ? 1 : -1, k = j >> 1, ex = cx + side * 0.18 * S, ey = cy + 0.34 * S + bob;
+      if (k < 18) { const u = k / 18 * TAU; return [ex + Math.cos(u) * 0.12 * S, ey + Math.sin(u) * 0.13 * S * lid]; }
+      const r = 0.05 * S * Math.sqrt((k - 17.5) / 12), a = k * 2.4;
+      return [ex + gazeX * 0.05 * S + Math.cos(a) * r, ey + (gazeY * 0.04 * S + Math.sin(a) * r) * lid];
     }
     if (eyesOn && lip) {  // un occhio per parte: contorno a mandorla e pupilla che segue lo sguardo; `lid` li chiude
       const side = p.i & 1 ? 1 : -1, beat = t * 6.4;  // ~due battiti al secondo: un dondolio, non un metronomo
@@ -1175,7 +1186,7 @@
     }
     // occhi a riposo
     if (eyes && (state !== 'idle' || gesture || now > eyes.end)) { eyes = null; changed = now; nextEyes = now + (music ? 5000 + R() * 6000 : 14000 + R() * 22000); }
-    [groove, grooveV] = glide(groove, grooveV, music && eyes ? 1 : 0, 0.8, dt);
+    [groove, grooveV] = glide(groove, grooveV, music && eyes && !film ? 1 : 0, 0.8, dt);
     if (!eyes && !calm && !gz && state === 'idle' && now - since > 6000 && now > nextEyes) openEyes();
     eyesOn = !!eyes && !gz;
     if (eyes) {
@@ -1532,6 +1543,7 @@
     clearInterval(tuneTimer); clearTimeout(tuneHide);
     const was = music;
     music = !!show && d.state === 'playing';
+    if (film !== (music && d.kind === 'video')) { film = !film; changed = performance.now(); }
     if (music && !was) nextEyes = Math.min(nextEyes, performance.now() + 1500);  // parte la musica: gli occhi si aprono presto
     document.body.classList.toggle('music', !!show);
     el.classList.toggle('on', !!show);
@@ -2113,7 +2125,7 @@
       }
     })();
   } else { follow(); loadVoice(); }  // il token viene chiesto solo se il server lo pretende (401)
-  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.filter(Boolean).length, busy, hums }; }, speech, P, LIPS, round, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor, media, video, get groove() { return groove; }, get eyesOn() { return eyesOn; } };
+  window.jarvis = { get state() { return state; }, get open() { return open; }, get voice() { return { serverVoice, fillers: fillers.filter(Boolean).length, busy, hums }; }, speech, P, LIPS, round, gesture: gest, get figure() { return gesture && gesture.name; }, glyphs: Object.keys(GLYPH), timer: setTimer, tone: setTone, star: shoot, eyes: openEyes, ui, voiced, get quiet() { return quiet; }, get live() { return !!live; }, visitor, media, video, get groove() { return groove; }, get eyesOn() { return eyesOn; }, get film() { return film; } };
 })();
 </script>
 <script src="/cast-keepalive.js" defer></script>

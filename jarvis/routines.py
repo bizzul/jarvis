@@ -204,6 +204,7 @@ class Routines:
             updated = time.time()
         return {
             "state": "playing", "entity": eid, "title": str(a.get("media_title")), "artist": str(a.get("media_artist") or ""),
+            "kind": "video" if str(a.get("media_content_type") or "") in ("movie", "video", "tvshow", "episode") else "music",
             "album": str(a.get("media_album_name") or ""), "where": str(a.get("source") or self.ha.entity_area.get(eid) or a.get("friendly_name") or ""),
             "duration": a.get("media_duration") or 0, "position": a.get("media_position") or 0, "updated": updated,
             "art": pic if pic.startswith("http") else (f"/v1/media/art?e={eid}&v={abs(hash(pic)) % 100000}" if pic else ""),
