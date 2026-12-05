@@ -751,6 +751,8 @@ class House:
                         lines.append(fact)
                 except Exception as err:  # noqa: BLE001
                     log.warning("posta in attesa non disponibile: %s", err)
+            if self.tools.skills.on("parcels") and (fact := self.tools.deadlines.fact()):
+                lines.append(fact)
         return lines
 
     # ---------- Azioni a orario ----------
@@ -903,5 +905,7 @@ class House:
                     await self._sleep_weekly()
                 if n % 40 == 0:
                     await self.out.tick()
+                if n % 40 == 4 and self.tools.mail.enabled and self.tools.skills.on("parcels"):
+                    asyncio.create_task(self.r._guard(self.tools.deadlines.refresh()))  # legge la posta nuova in casa, senza fermare il resto
             except Exception:  # noqa: BLE001
                 log.exception("controllo di casa fallito")

@@ -146,6 +146,13 @@ MAIL_WAITING = _tool(
     {},
     [],
 )
+MAIL_DEADLINES = _tool(
+    "mail_deadlines",
+    "Pacchi e scadenze dalla posta: i pacchi che gli devono arrivare, con la consegna prevista, e le fatture ancora da pagare, con importo "
+    "e scadenza. Usalo quando chiede se arriva un pacco, quando arriva un ordine, o cosa ha da pagare.",
+    {},
+    [],
+)
 
 PAPERCLIP_TOOLS = [
     _tool(
@@ -528,14 +535,14 @@ EXTRA_TOOLS = [
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
 
 
 class ToolBox:
     def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory) -> None:
         self.s, self.ha, self.memory = settings, ha, memory
         self.mail = Mail(settings)
-        self.skills = self.waiting = None  # messi dal server: le skill accese e chi aspetta una risposta
+        self.skills = self.waiting = self.deadlines = None  # messi dal server: le skill accese e chi aspetta una risposta
         self.mcp = McpHub(settings.data_dir, settings.public_url or "")
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
@@ -776,6 +783,11 @@ class ToolBox:
         if not self.skills.on("waiting"):
             return "la skill «Chi aspetta una tua risposta» è spenta: si accende dalla pagina Skill"
         return await self.waiting.text()
+
+    async def _mail_deadlines(self) -> str:
+        if not self.skills.on("parcels"):
+            return "la skill «Pacchi e scadenze» è spenta: si accende dalla pagina Skill"
+        return await self.deadlines.text()
 
     async def _home_overview(self) -> str:
         return self.ha.overview()

@@ -37,6 +37,7 @@ from .chats import Chats
 from .sent import Sent
 from .skills import Skills
 from .waiting import Waiting
+from .deadlines import Deadlines
 from .tts import FILLERS, FILLERS_EARLY, Voice, fill_silences, strip_tags, strip_tags_stream
 from .ui_events import UiBridge
 
@@ -119,6 +120,7 @@ async def lifespan(_: FastAPI):
     sent = bg.sent = Sent(settings, memory, tools.mail, chats)
     skills = tools.skills = Skills(memory, ha, tools.mail)
     tools.waiting = Waiting(settings, tools.mail, chats, skills)
+    tools.deadlines = Deadlines(settings, memory, tools.mail, chats, skills)
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify

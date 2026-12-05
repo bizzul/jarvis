@@ -39,7 +39,10 @@ SKILLS: tuple[Skill, ...] = (
           "Guarda la posta in arrivo e trova le persone a cui scrivi di solito che aspettano una risposta da qualche giorno. "
           "Te lo dice nel buongiorno e quando glielo chiedi. Le mail le legge solo il modello di casa.",
           flag=True, needs="mail", params=(Param("days", "Dopo quanti giorni senza risposta", 2, 1, 14, "giorni"),)),
-    Skill("parcels", "Posta", "Pacchi e scadenze", "Dalla posta: i pacchi in arrivo e le fatture da pagare, con la data.", soon=True),
+    Skill("parcels", "Posta", "Pacchi e scadenze",
+          "Dalla posta: i pacchi in arrivo e le fatture da pagare, con la data. Nel buongiorno ti dice cosa arriva oggi e cosa scade a breve. "
+          "Le mail le legge solo il modello di casa.",
+          flag=True, needs="mail", params=(Param("days", "Avvisa quanti giorni prima della scadenza", 5, 1, 14, "giorni"),)),
     Skill("meetings", "Posta", "Appunti delle riunioni", "Dalle registrazioni di Plaud: cosa si è deciso e cosa devi fare tu.", soon=True),
     Skill("leave", "Giornata", "È ora di partire",
           "Guarda l'agenda e il traffico e ti avvisa quando è ora di uscire per arrivare puntuale.", flag=True),

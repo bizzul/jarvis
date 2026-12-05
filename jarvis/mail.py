@@ -254,6 +254,29 @@ class Gmail:
                         "snippet": unescape(last.get("snippet", ""))[:300], "id": last["id"]})
         return sorted(out, key=lambda r: r["when"])
 
+    def ids(self, query: str, limit: int = 25) -> list[str]:
+        """Gli id dei messaggi che rispondono a una ricerca, dal più recente."""
+        return [m["id"] for m in self._get("messages", [("q", query), ("maxResults", str(limit))]).get("messages", [])]
+
+    def body(self, message_id: str, most: int = 3000) -> dict:
+        """Un messaggio per il modello di casa: quando, da chi, oggetto e l'inizio del testo. Non va a Claude."""
+        msg = self._get(f"messages/{message_id}", [("format", "full")])
+        if not msg:
+            return {}
+        plain, page, stack = "", "", [msg.get("payload", {})]
+        while stack:
+            part = stack.pop(0)
+            stack[:0] = part.get("parts", [])
+            data, kind = part.get("body", {}).get("data"), part.get("mimeType", "")
+            if part.get("filename") or not data or kind not in ("text/plain", "text/html"):
+                continue
+            content = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+            plain, page = (plain + content, page) if kind == "text/plain" else (plain, page + content)
+        head = self._headers(msg)
+        text = _clean(plain, "") if len(plain.strip()) > 80 else _clean("", unescape(page))
+        return {"when": int(msg.get("internalDate", 0)) / 1000, "from": _text(head.get("from"))[:80], "subject": _text(head.get("subject"))[:150],
+                "text": (text or unescape(msg.get("snippet", "")))[:most]}
+
     def read(self, message_id: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{6,32}", message_id):
             raise ValueError("id non valido: usa quello restituito da mail_list")
