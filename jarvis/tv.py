@@ -88,7 +88,7 @@ class TV:
         for word in ("appletv", "apple", "tv", "televisione", "tele"):
             want = want.replace(word, "") if want != word else ""
         if want:
-            for t in self._tvs:
+            for t in sorted(self._tvs, key=lambda t: self._now(t)["state"] in GONE):  # prima quelle collegate
                 keys = (_norm(t["name"]), _norm(t["room"]))
                 if any(k and (want in k or k in want) for k in keys):
                     return t
