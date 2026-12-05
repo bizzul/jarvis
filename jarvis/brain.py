@@ -329,6 +329,11 @@ class Brain:
                 results = await asyncio.gather(
                     *(self._tool_result(b, truncated) for b in tool_uses)
                 )
+            except BaseException:  # turno interrotto a metà strumento (richiesta annullata): la cronologia deve restare valida
+                messages.append({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": b.id, "content": "interrotto prima della fine: l'esito non è noto", "is_error": True} for b in tool_uses
+                ]})
+                raise
             finally:
                 if mine:
                     self.session.phase = "model"
