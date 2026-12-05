@@ -46,7 +46,10 @@
   .soft.out { opacity: 0; filter: blur(6px); transform: translateY(5px); transition-duration: .32s; }
   #said .w { display: inline-block; opacity: 0; filter: blur(5px); transform: translateY(.3em);
     transition: opacity .75s ease, filter .75s ease, transform .9s cubic-bezier(.2,.7,.2,1); }
-  #said .w.on { opacity: 1; filter: blur(0); transform: none; }
+  #said .w.on { opacity: 1; filter: none; transform: none; }  /* none, non blur(0): finita l'entrata la parola non resta un livello sfocato da ricalcolare */
+  /* Firefox e Zen: la sfocatura sul testo sopra lo sciame fa saltare un fotogramma su dieci mentre ascolta e parla
+     (misurato su un Mac a schermo intero). Lì il testo entra ed esce solo in dissolvenza e movimento. */
+  @supports (-moz-appearance: none) { .soft.out, #said .w { filter: none; } }
   /* YouTube: la lista dei risultati, numerata, e poi il video */
   #tube { position: fixed; inset: 0; display: grid; place-items: center; padding: 18px; box-sizing: border-box; background: rgba(4,6,10,.62);
     opacity: 0; pointer-events: none; transition: opacity .45s ease; z-index: 5; }
