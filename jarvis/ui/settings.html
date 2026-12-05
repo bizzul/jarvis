@@ -131,6 +131,28 @@
   </div>
   <div id="guestList"></div>
 
+  <h1 id="posta" style="margin-top:38px">Posta</h1>
+  <p class="lead">Jarvis può leggere la tua Gmail quando glielo chiedi. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
+  <div class="card" id="gm" aria-live="polite">
+    <div class="row"><b id="gmState">Carico…</b><span id="gmErr" class="bad" role="alert"></span></div>
+    <div id="gmSetup" hidden style="margin-top:14px">
+      <p class="lead" style="margin:0">Una volta sola Google vuole un «client»: è la tessera con cui Jarvis si presenta. Poi basta il bottone.</p>
+      <ol class="steps">
+        <li>Apri <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener" style="color:var(--ink)">Google Cloud</a>, crea un progetto e attiva <b>Gmail API</b>.</li>
+        <li>In <b>Google Auth Platform → Pubblico</b> scegli <b>Interno</b> se la casella è di Google Workspace. Con una casella @gmail.com scegli Esterno, aggiungiti tra gli utenti di prova e poi pubblica l'app: se resta «in prova» l'accesso scade ogni 7 giorni.</li>
+        <li>In <b>Client → Crea client</b> scegli <b>Applicazione web</b>. Tra gli <b>URI di reindirizzamento autorizzati</b> incolla questo:
+          <div class="row" style="margin-top:6px"><input id="gmRedirect" readonly class="grow" style="font-family:ui-monospace,monospace;font-size:13px" aria-label="Indirizzo di ritorno"><button id="gmCopy" type="button">Copia</button></div></li>
+        <li>Copia qui sotto l'ID client e il segreto che Google ti mostra.</li>
+      </ol>
+      <form class="add" id="gmClient">
+        <label class="full">ID client<input id="gmId" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com" required></label>
+        <label class="full">Segreto client<input id="gmSecret" type="password" autocomplete="off" required></label>
+        <div class="full row"><button class="primary">Salva</button></div>
+      </form>
+    </div>
+    <div class="row" id="gmActions" hidden style="margin-top:14px"><button class="primary" id="gmLink">Collega Gmail</button><button id="gmUnlink">Scollega</button><button id="gmChange">Cambia client</button></div>
+  </div>
+
   <h1 style="margin-top:38px">WhatsApp</h1>
   <p class="lead">Jarvis può imparare a conoscerti dalle tue chat. Le riceve soltanto: non scrive, non segna niente come letto e non risulta online, quindi le notifiche continuano ad arrivarti. Il testo lo legge solo il modello che gira in casa; tra i ricordi finiscono poche frasi su di te, che puoi correggere o togliere. Gruppi, foto e vocali restano fuori.</p>
   <div class="card" id="wa" aria-live="polite">
@@ -234,6 +256,30 @@
     if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : res.status === 401 ? 'Serve il token: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
     return data;
   }
+
+  // ---------- Posta ----------
+  let gmEdit = false;
+  async function gm() {
+    let d;
+    try { d = await api('GET', '/v1/google'); } catch (e) { $('gmState').textContent = 'Non disponibile'; return; }
+    const setup = !d.client || gmEdit;
+    $('gmState').textContent = d.connected ? 'Collegata' + (d.address ? ': ' + d.address : '') : d.client ? 'Non collegata' : 'Da preparare';
+    $('gmState').className = d.connected && !d.error ? 'ok' : '';
+    $('gmErr').textContent = d.error || (d.redirect === '' ? 'Manca l\'indirizzo pubblico di Jarvis: Google non torna su un indirizzo di casa.' : '');
+    $('gmSetup').hidden = !setup;
+    $('gmRedirect').value = d.redirect || '';
+    $('gmActions').hidden = !d.client || gmEdit;
+    $('gmLink').textContent = d.connected ? 'Ricollega' : 'Collega Gmail';
+    $('gmLink').className = d.connected && !d.error ? '' : 'primary';
+    $('gmUnlink').hidden = !d.connected;
+  }
+  const gmDo = (fn) => async (e) => { e.preventDefault(); $('gmErr').textContent = ''; try { await fn(); await gm(); } catch (err) { $('gmErr').textContent = err.message; } };
+  $('gmClient').onsubmit = gmDo(async () => { await api('PUT', '/v1/google/client', { client_id: $('gmId').value, client_secret: $('gmSecret').value }); $('gmSecret').value = ''; gmEdit = false; });
+  $('gmLink').onclick = gmDo(async () => { location.href = (await api('POST', '/v1/google/start', { back: location.origin })).url; });
+  $('gmUnlink').onclick = gmDo(async () => { if (confirm('Scollegare Gmail? Jarvis non potrà più leggere la posta.')) await api('POST', '/v1/google/unlink'); });
+  $('gmChange').onclick = gmDo(async () => { gmEdit = true; });
+  $('gmCopy').onclick = async () => { $('gmRedirect').select(); try { await navigator.clipboard.writeText($('gmRedirect').value); $('gmCopy').textContent = 'Copiato'; } catch { document.execCommand('copy'); } };
+  gm();
 
   // ---------- WhatsApp ----------
   const WA = { down: 'Il ponte non è acceso', unlinked: 'Non collegato', pairing: 'In attesa del codice…', open: 'Collegato', closed: 'Collegato, si sta riconnettendo…' };

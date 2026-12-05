@@ -10,10 +10,10 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from pathlib import Path
 
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .background import Background
@@ -25,6 +25,7 @@ from .ha import HomeAssistant
 from .house import House
 from .live import Live
 from .glance import Glance
+from .google_auth import Link as GoogleLink
 from .hush import Hush
 from .media import Video
 from .memory import Memory
@@ -976,6 +977,89 @@ class WaChats(BaseModel):
 
 class WaUnlink(BaseModel):
     forget: bool = False
+
+
+# ---------- Gmail: il collegamento con l'accesso Google ----------
+google = GoogleLink(settings.data_dir, settings.public_url or "")
+
+
+class GoogleClient(BaseModel):
+    client_id: str
+    client_secret: str
+
+
+class GoogleStart(BaseModel):
+    back: str = ""
+
+
+@app.get("/v1/google", dependencies=[Depends(auth)])
+async def google_get() -> dict:
+    gmail = state["brain"].tools.mail.gmail
+    out = {"client": bool(google.client()), "redirect": google.redirect, "connected": google.token_path.exists(), "address": "", "error": ""}
+    if out["connected"]:
+        try:
+            out["address"] = await asyncio.to_thread(gmail.address)
+        except Exception as err:  # noqa: BLE001 - permesso tolto da Google, rete giù
+            out["error"] = str(err)[:200]
+    return out
+
+
+@app.put("/v1/google/client", dependencies=[Depends(auth)])
+async def google_client(body: GoogleClient) -> dict:
+    try:
+        google.set_client(body.client_id, body.client_secret)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+    return {"ok": True}
+
+
+@app.post("/v1/google/start", dependencies=[Depends(auth)])
+async def google_start(body: GoogleStart) -> dict:
+    back = body.back if re.fullmatch(r"https?://[\w.\-]+(:\d+)?", body.back) else ""
+    try:
+        return {"url": google.start(back)}
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from None
+
+
+def _google_page(title: str, text: str, back: str) -> HTMLResponse:
+    import html
+
+    link = f'<p><a style="color:#9db4ff" href="{html.escape(back)}/settings#posta">Torna alle impostazioni</a></p>' if back else "<p>Puoi chiudere questa scheda e tornare a Jarvis.</p>"
+    return HTMLResponse(
+        '<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jarvis</title>'
+        '<body style="font:17px system-ui;margin:3em auto;max-width:34em;padding:0 1.2em;background:#0b0d12;color:#e8eaf0">'
+        f'<h1 style="font-size:22px">{html.escape(title)}</h1><p>{html.escape(text)}</p>{link}</body></html>',
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@app.get("/v1/google/callback")
+async def google_callback(state_: str = Query("", alias="state"), code: str = "", error: str = "") -> Response:
+    """Qui Google riporta il browser. Niente token: vale solo per una richiesta partita dalle impostazioni
+    negli ultimi dieci minuti (lo `state`, usabile una volta)."""
+    pending = google.take(state_)
+    if not pending:
+        return _google_page("Collegamento scaduto", "Riparti dal bottone «Collega Gmail» nelle impostazioni.", "")
+    verifier, back = pending
+    if error or not code:
+        return _google_page("Gmail non collegata", "Hai annullato l'accesso." if error == "access_denied" else f"Google ha risposto: {error[:80] or 'nessun codice'}.", back)
+    try:
+        await asyncio.to_thread(google.finish, code[:600], verifier)
+    except Exception as err:  # noqa: BLE001
+        log.warning("collegamento Gmail non riuscito: %s", err)
+        return _google_page("Gmail non collegata", str(err)[:300], back)
+    state["brain"].tools.mail.gmail.reset()
+    log.info("Gmail collegata dalla pagina delle impostazioni")
+    return RedirectResponse(f"{back}/settings#posta", 303) if back else _google_page("Gmail collegata", "Jarvis ora può leggere la posta, in sola lettura.", "")
+
+
+@app.post("/v1/google/unlink", dependencies=[Depends(auth)])
+async def google_unlink() -> dict:
+    await asyncio.to_thread(google.unlink)
+    state["brain"].tools.mail.gmail.reset()
+    log.info("Gmail scollegata")
+    return {"ok": True}
 
 
 @app.get("/v1/whatsapp", dependencies=[Depends(auth)])

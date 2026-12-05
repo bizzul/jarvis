@@ -226,7 +226,9 @@ class Chats:
                         break
                     try:
                         found += self._good(await self._local(READ.format(user=self.s.user_name, name=who, text=text), READ_SCHEMA))
-                    except Exception as err:  # noqa: BLE001 - si riprende da qui la prossima volta
+                    except ValueError as err:  # risposta tagliata o scritta male: quel pezzo si salta
+                        log.warning("un pezzo di chat saltato: %s", err)
+                    except Exception as err:  # noqa: BLE001 - modello di casa giù: si riprende da qui la prossima volta
                         log.warning("lettura di una chat non riuscita: %s", err)
                         error = str(err) or type(err).__name__
                         break

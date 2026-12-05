@@ -66,7 +66,17 @@ class Gmail:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._access, self._expires = "", 0.0
+        self._access, self._expires, self._address = "", 0.0, ""
+
+    def reset(self) -> None:
+        """Dopo un nuovo collegamento o uno scollegamento: niente resta in mano dal precedente."""
+        self._access, self._expires, self._address = "", 0.0, ""
+
+    def address(self) -> str:
+        """La casella collegata, per mostrarla nelle impostazioni."""
+        if not self._address:
+            self._address = self._get("profile", []).get("emailAddress", "")
+        return self._address
 
     def _token(self) -> str:
         if time.time() < self._expires:
@@ -83,7 +93,7 @@ class Gmail:
                 data = json.load(resp)
         except urllib.error.HTTPError as err:
             raise RuntimeError(
-                f"accesso Google rifiutato ({err.code}): va rifatta l'autorizzazione con python -m jarvis.google_auth"
+                f"accesso Google rifiutato ({err.code}): va ricollegata Gmail dalla pagina delle impostazioni"
             ) from None
         self._access, self._expires = data["access_token"], time.time() + int(data.get("expires_in", 3600)) - 60
         return self._access

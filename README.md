@@ -25,11 +25,13 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python .
 Jarvis legge la posta con l'accesso Google (OAuth, permesso `gmail.readonly`): non può inviare,
 cancellare né segnare come letto.
 
-1. Google Cloud Console: crea un progetto, attiva "Gmail API", schermata di consenso di tipo
-   "Interno", poi un client OAuth di tipo "App desktop" e scarica il JSON.
-2. Su un computer con browser: `python -m jarvis.google_auth` (prende l'ultimo
-   `client_secret*.json` in `~/Downloads`) e scrive `data/google.json`.
-3. Copia `data/google.json` nella cartella `data/` del server e riavvia il servizio.
+Si collega dalla pagina **Impostazioni → Posta**, bottone «Collega Gmail». La prima volta la pagina
+chiede ID e segreto di un client OAuth di tipo "Applicazione web" (Google Cloud, con "Gmail API"
+attiva) e mostra l'indirizzo di ritorno da autorizzare: `JARVIS_PUBLIC_URL` + `/v1/google/callback`.
+Serve l'indirizzo pubblico https, perché Google non torna su un indirizzo di casa.
+
+In alternativa, a mano con un client "App desktop": `python -m jarvis.google_auth` su un computer
+con browser, poi si copia `data/google.json` nella cartella `data/` del server.
 
 ## Server MCP
 
