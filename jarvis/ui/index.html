@@ -588,8 +588,12 @@
   for (const ev of ['pageshow', 'orientationchange', 'visibilitychange']) addEventListener(ev, () => setTimeout(refit, 60));
   setInterval(refit, 1500);
   const N = 260, LIPS = Math.floor(N * 0.74), TAU = Math.PI * 2, R = Math.random;
+  // All'apertura lo sciame arriva da fuori schermo, da sinistra, in fila: ognuno parte un attimo dopo l'altro (`d`).
+  // Con le animazioni ridotte i puntini sono già al loro posto e si accendono soltanto.
+  const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches, BORN = performance.now();
   const P = Array.from({ length: N }, (_, i) => ({
-    x: R() * W, y: R() * H, vx: 0, vy: 0,
+    x: STILL ? R() * W : -W * (0.08 + R() * 0.3), y: STILL ? R() * H : H * (0.72 + R() * 0.3), vx: 0, vy: STILL ? 0 : -H * (0.5 + R() * 0.5),
+    d: STILL ? 0 : BORN + 200 + R() * 1300,
     hx: (R() + R() + R()) / 1.5 - 1, hy: (R() + R() + R()) / 1.5 - 1,
     ph: R() * TAU, s: 0.7 + R() * 1.5, k: 0.8 + R() * 0.5, off: (R() - 0.5) * 2, a: 0, i,
   }));
@@ -662,7 +666,6 @@
       [[-0.25, -0.12], [-0.18, 0.9]], [[0, -0.12], [0, 0.9]], [[0.25, -0.12], [0.18, 0.9]],
       arc(-0.36, -0.2, 0.15, 0.15, 170, 330, 12), arc(-0.13, -0.36, 0.17, 0.17, 190, 350, 12), arc(0.15, -0.38, 0.17, 0.17, 190, 350, 12), arc(0.37, -0.21, 0.15, 0.15, 210, 370, 12),
       arc(-0.3, -0.74, 0.07, 0.07, 0, 360, 10), arc(0.04, -0.86, 0.08, 0.08, 0, 360, 10), arc(0.38, -0.7, 0.07, 0.07, 0, 360, 10)],
-    hello: [[[-0.4, -0.8], [0.5, -0.8]], [[0.2, -0.8], [0.2, 0.35]], arc(-0.15, 0.35, 0.35, 0.45, 0, 180, 24)],
   };
   function sample(strokes, n) {  // n punti a distanza uguale lungo i tratti
     const segs = [];
@@ -730,7 +733,7 @@
     return pts;
   }
   const GTINT = { ask: [120, 225, 215], alert: [255, 138, 118], check: [140, 232, 170], heart: [255, 150, 185], moon: [186, 198, 255], sun: [255, 212, 120], rain: [130, 190, 255], note: [200, 160, 255],
-    snow: [205, 230, 255], bulb: [255, 220, 130], thermo: [255, 170, 120], lock: [170, 200, 230], house: [255, 214, 170], clock: [190, 200, 255], cup: [230, 190, 150], bell: [255, 210, 120], hello: [200, 215, 240], cat: [196, 200, 214], popcorn: [255, 214, 140] };
+    snow: [205, 230, 255], bulb: [255, 220, 130], thermo: [255, 170, 120], lock: [170, 200, 230], house: [255, 214, 170], clock: [190, 200, 255], cup: [230, 190, 150], bell: [255, 210, 120], cat: [196, 200, 214], popcorn: [255, 214, 140] };
   // Parole che richiamano una figura: compare mentre Jarvis sta per dirle.
   const CUES = [
     ['alert', /non riesco|non sono riuscit|errore|attenzione|purtroppo|non posso/g],
@@ -1292,6 +1295,7 @@
     const touch = calm ? 0 : ease(1 - (now - ptr.at) / 1500), reach = M * 0.17;
     const put = swarmDot(g, rgb, DPR);
     for (const p of P) {
+      if (now < p.d) continue;  // non è ancora entrato
       let [tx, ty] = target(p, t);
       if (touch > 0) {  // i puntini si scostano dal dito come acqua
         const dx = tx - ptr.x, dy = ty - ptr.y, d = Math.hypot(dx, dy) || 1;
@@ -1316,7 +1320,6 @@
     if (seen) { PERF.js[PERF.n++ % 600] = f4 - f0; PERF.sec[0] += f1 - f0; PERF.sec[1] += f2 - f1; PERF.sec[2] += f3 - f2; PERF.sec[3] += f4 - f3; }
     requestAnimationFrame(frame);
   }
-  gest('hello');  // saluto: all'apertura i puntini si raccolgono in una J
   requestAnimationFrame(frame);
 
   // ---------- Rete ----------
