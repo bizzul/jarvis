@@ -4,15 +4,9 @@
   `youtube://watch/<id>`; la pagina dei risultati si apre con il link del sito.
 - Netflix: si può aprire un titolo solo conoscendone il numero (netflix.com/title/<numero>); altrimenti
   si apre l'app sulla ricerca. Da qui non si vede il catalogo: lo si dice.
-- Infuse: se sulla TV c'è Infuse (collegato al server Plex), i titoli di Plex partono da lì, con i link
-  ufficiali `infuse://movie/<id TMDB>?play` e `infuse://series/<id>-<stagione>-<episodio>?play`. Il numero
-  di TMDB si cerca per titolo (TMDB con la chiave JARVIS_TMDB_KEY, altrimenti Wikidata): esce solo il titolo.
-- Jellyfin: se in Home Assistant c'è l'integrazione Jellyfin, film e serie di casa partono da lì: il titolo
+- Jellyfin: film e serie di casa partono da lì (serve l'integrazione Jellyfin in Home Assistant): il titolo
   si cerca nelle librerie sfogliate da Home Assistant e si avvia sull'app Swiftfin della TV, che Home
   Assistant vede come lettore e che accetta comandi. Si controlla che il lettore riproduca proprio quel titolo.
-- Plex: il titolo si cerca nelle librerie che Home Assistant vede (integrazione Plex, sfogliata da un
-  lettore qualsiasi che la offre) e si apre sulla TV con un link `plex://play/?metadataKey=...`. L'app Plex
-  della Apple TV non si fa comandare da Home Assistant come lettore.
 
 Ogni comando viene controllato sullo stato che Home Assistant riporta per la TV: la risposta dice che cosa
 risulta davvero, non che cosa è stato chiesto.
@@ -25,7 +19,6 @@ import re
 import time
 from urllib.parse import quote, quote_plus
 
-from . import net
 from .ha import HomeAssistant
 from .media import Video, _norm
 
@@ -34,8 +27,6 @@ log = logging.getLogger("jarvis.tv")
 APPS = {  # servizio -> (nome dell'app, identificativo su tvOS)
     "youtube": ("YouTube", "com.google.ios.youtube"),
     "netflix": ("Netflix", "com.netflix.Netflix"),
-    "plex": ("Plex", "com.plexapp.plex"),
-    "infuse": ("Infuse", "com.firecore.infuse"),
     "jellyfin": ("Swiftfin", "org.jellyfin.swiftfin"),
 }
 GONE = (None, "off", "unknown", "unavailable")  # Home Assistant non è collegato alla TV
@@ -53,22 +44,19 @@ def _clock(seconds: object) -> str:
 
 
 class TV:
-    def __init__(self, ha: HomeAssistant, tmdb_key: str = "") -> None:
-        self.ha, self.tmdb_key = ha, tmdb_key
+    def __init__(self, ha: HomeAssistant) -> None:
+        self.ha = ha
         self.room = ""  # stanza da cui arriva la richiesta in corso (la imposta il server)
         self.results: list[dict] = []  # ultima ricerca su YouTube
         self._tvs: list[dict] = []
         self._read = 0.0
-        self._library: tuple[float, list[dict]] | None = None  # i titoli di Plex, riletti ogni quarto d'ora
-        self._door = ""  # il lettore da cui si sfoglia Plex
-        self._ids: dict[tuple[str, str], tuple[int, str]] = {}  # (tipo, titolo) -> numero e titolo su TMDB
         self._jf: list[str] = []  # i lettori dell'integrazione Jellyfin (le app Swiftfin e simili)
-        self._jf_library: tuple[float, list[dict]] | None = None
+        self._jf_library: tuple[float, list[dict]] | None = None  # i titoli di Jellyfin, riletti ogni quarto d'ora
 
     # ---------- Cosa c'è in casa ----------
 
     async def _load(self) -> None:
-        """Le Apple TV e i lettori Plex, dal registro di Home Assistant (riletto ogni cinque minuti)."""
+        """Le Apple TV e i lettori Jellyfin, dal registro di Home Assistant (riletto ogni cinque minuti)."""
         if self._tvs and time.time() - self._read < 300:
             return
         try:
@@ -190,9 +178,8 @@ class TV:
             now = self._now(tv)
             return self._front(tv, service) and (now["title"], now["stamp"]) != (before["title"], before["stamp"])
 
-        # gli OK servono alla conferma di tvOS e alla scelta del profilo di YouTube e Netflix; in Plex farebbero
-        # partire il titolo che capita sotto il cursore e in Infuse aprono la ricerca, quindi lì non si preme mai
-        for press in range(0 if inside or not tv["remote"] or service in ("plex", "infuse") else 2 if plays else 1):
+        # gli OK servono alla conferma di tvOS e alla scelta del profilo di YouTube e Netflix
+        for press in range(0 if inside or not tv["remote"] else 2 if plays else 1):
             if await self._until(fresh, 4 if press == 0 else 6, tv["player"]):
                 break
             log.info("tv: nessun segno da %s, premo OK (%d)", tv["name"], press + 1)
@@ -411,53 +398,11 @@ class TV:
         return (f"ho mandato '{what}' a Swiftfin su {tv['name']}, ma Jellyfin non lo riporta in riproduzione (stato: {now['state']}"
                 + (f", titolo: {now['media_title']}" if now["media_title"] else "") + f"){note}. Non dire che è partito")
 
-    # ---------- Plex ----------
+    # ---------- Librerie ----------
 
     async def _browse(self, entity: str, kind: str = "", content: str = "") -> dict:
         data = {"entity_id": entity, **({"media_content_type": kind, "media_content_id": content} if kind else {})}
         return await self.ha.command("media_player/browse_media", **data) or {}
-
-    async def _plex_door(self) -> str | None:
-        """Un lettore di Home Assistant da cui si può sfogliare Plex (i display Cast lo offrono): serve solo a leggere le librerie."""
-        if self._door and self.ha.states.get(self._door, {}).get("state") not in (None, "unavailable"):
-            return self._door
-        for entity, state in self.ha.states.items():
-            if not entity.startswith("media_player.") or state.get("state") in (None, "unavailable") or not int(state.get("attributes", {}).get("supported_features") or 0) & 131072:
-                continue
-            try:
-                root = await self._browse(entity)
-            except (RuntimeError, asyncio.TimeoutError):
-                continue
-            if any(c.get("media_content_type") == "plex" for c in root.get("children") or []):
-                self._door = entity
-                return entity
-        return None
-
-    async def _plex_items(self) -> list[dict]:
-        """Film e serie delle librerie Plex, come li vede Home Assistant: titolo, tipo, numero in Plex, server."""
-        if self._library and time.time() - self._library[0] < 900:
-            return self._library[1]
-        door = await self._plex_door()
-        if not door:
-            raise RuntimeError("Home Assistant non offre Plex da nessun lettore (integrazione Plex scollegata?)")
-        root = await self._browse(door, "plex", "")
-        items: list[dict] = []
-        for lib in root.get("children") or []:
-            if lib.get("media_content_type") != "library" or lib.get("children_media_class") not in ("movie", "tv_show"):
-                continue
-            try:
-                page = await self._browse(door, "library", lib["media_content_id"])
-            except (RuntimeError, asyncio.TimeoutError) as err:
-                log.warning("tv: libreria Plex %s non letta: %s", lib.get("title"), err)
-                continue
-            for c in page.get("children") or []:
-                found = re.fullmatch(r"plex://([^/]+)/(\d+)", str(c.get("media_content_id") or ""))
-                if found and c.get("title") and c.get("media_content_type") in ("movie", "show"):
-                    items.append({"title": c["title"], "type": c["media_content_type"], "server": found.group(1), "key": found.group(2), "library": lib.get("title") or ""})
-        log.info("tv: Plex, %d titoli letti da %s", len(items), door)
-        if items:
-            self._library = (time.time(), items)
-        return items
 
     @staticmethod
     def _match(items: list[dict], query: str) -> list[dict]:
@@ -474,141 +419,6 @@ class TV:
                 scored.append((score, -abs(len(have) - len(want)), it))
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
         return [x[2] for x in scored]
-
-    async def _plex_play(self, tv: dict, query: str, season: int = 0, episode: int = 0) -> str:
-        query = query.strip()
-        if not query:
-            return "manca il titolo (query)"
-        try:
-            items = await asyncio.wait_for(self._plex_items(), 60)
-        except (RuntimeError, asyncio.TimeoutError) as err:
-            return f"non sono riuscito a leggere le librerie di Plex da Home Assistant: {err or 'tempo scaduto'}. Non ho avviato niente"
-        if not items:
-            return "Home Assistant non mi ha dato nessun film o serie dalle librerie di Plex. Non ho avviato niente"
-        found = self._match(items, query)
-        if not found:
-            close = difflib.get_close_matches(query.lower(), [i["title"].lower() for i in items], 4, 0.5)
-            return f"in Plex non trovo '{query}'" + (f". Titoli simili: {', '.join(close)}" if close else "") + ". Non ho avviato niente"
-        item = found[0]
-        note = ""
-        if len(found) > 1 and _norm(item["title"]) != _norm(query):
-            note = " (in Plex ci sono anche: " + ", ".join(f["title"] for f in found[1:4]) + ")"
-        if not await self._wake(tv):
-            return self._unreachable(tv)
-        def on_air() -> bool:  # la TV sta riproducendo proprio quel titolo, da Plex
-            now = self._now(tv)
-            said = _norm(" ".join(str(x) for x in (now["title"], now["series"], now["artist"]) if x))
-            return self._front(tv, "plex") and now["state"] in ACTIVE and bool(said) and (_norm(item["title"]) in said or said in _norm(item["title"]))
-
-        tried = []
-        # 0) Infuse, se c'è: è l'unico che oggi si lascia indicare un titolo preciso su Apple TV
-        if any(_norm(src).startswith("infuse") for src in self._now(tv)["sources"]):
-            ok, said = await self._infuse(tv, item["title"], item["type"], season, episode)
-            if ok:
-                return said + note
-            if "Infuse è aperto" in said or "ha accettato il link di Infuse" in said:  # Infuse è sullo schermo: non lo si copre con Plex
-                return f"'{item['title']}' c'è in Plex{note}, ma non risulta partito su {tv['name']}: {said}. Non dire che è partito. " + self._describe(tv)
-            tried.append(said)
-        elif season or episode:
-            tried.append("senza Infuse sulla TV non posso scegliere stagione ed episodio")
-        # 1) l'app Plex della TV, quando Home Assistant la vede come lettore e accetta comandi
-        client = next((e for e, st in self.ha.states.items() if e.startswith("media_player.plex_") and "apple_tv" in e and st.get("state") not in GONE), None)
-        if client:
-            try:
-                await self.ha.call_service("media_player", "play_media", {"entity_id": client, "media_content_type": item["type"], "media_content_id": '{"plex_key": %s}' % item["key"]})
-                if await self._until(on_air, 20, tv["player"], client):
-                    return f"partito da Plex su {tv['name']}: " + self._describe(tv) + note
-                tried.append("l'app Plex ha ricevuto il comando ma il titolo non è partito")
-            except RuntimeError as err:
-                log.info("tv: l'app Plex non accetta comandi: %s", err)
-                tried.append("l'app Plex della TV non accetta comandi da fuori")
-        # 2) il link diretto (alcune versioni dell'app Plex per Apple TV lo ignorano)
-        url = f"plex://play/?metadataKey={quote('/library/metadata/' + item['key'], safe='')}&server={item['server']}"
-        try:
-            await self._open(tv, url, "plex", True)
-        except RuntimeError as err:
-            tried.append(f"la TV ha rifiutato il link di Plex ({err})")
-        else:
-            if await self._until(on_air, 15, tv["player"]):
-                return f"partito da Plex su {tv['name']}: " + self._describe(tv) + note
-            tried.append("la TV ha accettato il link di Plex ma il titolo non è partito")
-        return (f"'{item['title']}' c'è in Plex{note}, ma non sono riuscito a farlo partire su {tv['name']}: " + "; ".join(tried) + ". Il titolo va "
-                "avviato col telecomando. Non dire che è partito. " + self._describe(tv))
-
-    # ---------- Infuse ----------
-
-    async def _tmdb(self, title: str, kind: str) -> tuple[int, str] | None:
-        """Il numero che TMDB dà a un film («movie») o a una serie («show»), cercato per titolo. Esce solo il titolo."""
-        key = (kind, _norm(title))
-        if key in self._ids:
-            return self._ids[key]
-        dated = re.fullmatch(r"(.+?)\s*\((\d{4})\)\s*", title)  # in Plex molti titoli hanno l'anno: «The Matrix (1999)»
-        title, year = (dated.group(1), dated.group(2)) if dated else (title, "")
-        found = None
-        async with net.session(12) as http:
-            if self.tmdb_key:
-                bearer = "." in self.tmdb_key  # la chiave lunga («token di lettura») va nell'intestazione, quella corta nell'indirizzo
-                params = {"query": title, "language": "it-IT", **({"year": year} if year else {}), **({} if bearer else {"api_key": self.tmdb_key})}
-                async with http.get(f"https://api.themoviedb.org/3/search/{'movie' if kind == 'movie' else 'tv'}", params=params,
-                                    headers={"Authorization": f"Bearer {self.tmdb_key}"} if bearer else {}) as resp:
-                    if resp.status >= 400:
-                        raise RuntimeError(f"TMDB ha risposto {resp.status}")
-                    results = (await resp.json()).get("results") or []
-                names = lambda r: [_norm(str(r.get(k) or "")) for k in ("title", "name", "original_title", "original_name")]  # noqa: E731
-                best = next((r for r in results if _norm(title) in names(r)), results[0] if results else None)
-                if best:
-                    found = (int(best["id"]), str(best.get("title") or best.get("name") or title))
-            else:
-                agent = {"User-Agent": "home-assistant-helper/1.0"}
-                api = "https://www.wikidata.org/w/api.php"
-                async with http.get(api, params={"action": "wbsearchentities", "search": title, "language": "en", "uselang": "en", "format": "json", "limit": "10"}, headers=agent) as resp:
-                    hits = (await resp.json()).get("search") or []
-                if len(hits) < 3:
-                    async with http.get(api, params={"action": "wbsearchentities", "search": title, "language": "it", "uselang": "it", "format": "json", "limit": "10"}, headers=agent) as resp:
-                        hits += (await resp.json()).get("search") or []
-                if hits:
-                    async with http.get(api, params={"action": "wbgetentities", "ids": "|".join(h["id"] for h in hits), "props": "claims", "format": "json"}, headers=agent) as resp:
-                        entities = (await resp.json()).get("entities") or {}
-                    prop = "P4947" if kind == "movie" else "P4983"
-                    for h in sorted(hits, key=lambda h: not (year and year in str(h.get("description") or ""))):  # prima quello dell'anno giusto
-                        claim = (entities.get(h["id"], {}).get("claims") or {}).get(prop)
-                        if claim:
-                            found = (int(claim[0]["mainsnak"]["datavalue"]["value"]), str(h.get("label") or title))
-                            break
-        if found:
-            self._ids[key] = found
-        return found
-
-    async def _infuse(self, tv: dict, title: str, kind: str, season: int, episode: int) -> tuple[bool, str]:
-        """Fa partire da Infuse un film o un episodio. (partito davvero?, che cosa dire)."""
-        try:
-            hit = await self._tmdb(title, kind)
-        except (RuntimeError, asyncio.TimeoutError, OSError, ValueError, KeyError) as err:
-            log.warning("tv: numero TMDB di %r non trovato: %r", title, err)
-            return False, f"non sono riuscito a cercare il numero di '{title}' nel catalogo dei film ({err or type(err).__name__})"
-        if not hit:
-            return False, f"non trovo '{title}' nel catalogo dei film (TMDB), quindi non posso indicarlo a Infuse"
-        number, label = hit
-        if kind == "movie":
-            url, what = f"infuse://movie/{number}?play", label
-        elif season and episode:
-            url, what = f"infuse://series/{number}-{season}-{episode}?play", f"{label}, stagione {season} episodio {episode}"
-        elif season:
-            url, what = f"infuse://series/{number}-{season}?play", f"{label}, stagione {season}"
-        else:
-            url, what = f"infuse://series/{number}?play", label
-        try:
-            how = await self._open(tv, url, "infuse", True)
-        except RuntimeError as err:
-            return False, f"la TV ha rifiutato il link di Infuse ({err})"
-        now = self._now(tv)
-        if how == "playing":
-            said = _norm(" ".join(str(x) for x in (now["title"], now["series"], now["artist"]) if x))
-            same = bool(said) and any(_norm(t) and (_norm(t) in said or said in _norm(t)) for t in (re.sub(r"\s*\(\d{4}\)\s*$", "", title), label))
-            return True, f"partito da Infuse su {tv['name']}: " + self._describe(tv) + ("" if same else f" (chiesto: {what}; controlla che il titolo riportato sia quello)")
-        if how == "front":
-            return False, f"Infuse è aperto su '{what}' ma non risulta in riproduzione"
-        return False, f"la TV ha accettato il link di Infuse per '{what}' ma non risulta partito (di solito Infuse mostra la scheda del film con «Cerca»: vuol dire che nella sua libreria quel titolo non è ancora abbinato al catalogo)"
 
     # ---------- App e comandi ----------
 
@@ -688,7 +498,9 @@ class TV:
                 return await self._youtube(tv, action, query, index)
             if service == "netflix":
                 return await self._netflix(tv, query, title_id)
-            if service in ("plex", "jellyfin") and self._jf:  # con Jellyfin in casa, film e serie partono da lì
+            if service in ("jellyfin", "plex"):  # i film e le serie di casa («plex» è il vecchio nome)
+                if not self._jf:
+                    return "in Home Assistant non c'è l'integrazione Jellyfin: non posso leggere né avviare i film di casa"
                 if action == "search":
                     try:
                         items = await asyncio.wait_for(self._jf_items(), 60)
@@ -699,16 +511,5 @@ class TV:
                         return f"in Jellyfin non trovo '{query}' ({len(items)} titoli tra film e serie)"
                     return "In Jellyfin: " + "; ".join(f"{f['title']} ({'film' if f['type'] == 'movie' else 'serie'})" for f in found[:8])
                 return await self._jf_play(tv, query, season, episode)
-            if service in ("plex", "jellyfin"):
-                if action == "search":  # solo guardare che cosa c'è, senza toccare la TV
-                    try:
-                        items = await asyncio.wait_for(self._plex_items(), 60)
-                    except (RuntimeError, asyncio.TimeoutError) as err:
-                        return f"non sono riuscito a leggere le librerie di Plex da Home Assistant: {err or 'tempo scaduto'}"
-                    found = self._match(items, query) if query.strip() else []
-                    if not found:
-                        return f"in Plex non trovo '{query}' ({len(items)} titoli tra film e serie)"
-                    return "In Plex: " + "; ".join(f"{f['title']} ({'film' if f['type'] == 'movie' else 'serie'})" for f in found[:8])
-                return await self._plex_play(tv, query, season, episode)
-            return "manca il servizio (service): plex, youtube o netflix"
+            return "manca il servizio (service): jellyfin, youtube o netflix"
         return f"azione sconosciuta: {action}"

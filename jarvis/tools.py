@@ -267,19 +267,19 @@ YOUTUBE = _tool(
 )
 TV_TOOL = _tool(
     "tv",
-    "Film, serie e video sulle TV di casa (Apple TV): Plex, YouTube, Netflix e le altre app. Usalo quando nomina la TV, la Apple TV, "
-    "un film, una serie o un'app della TV; lo strumento youtube invece è per lo schermo di Jarvis. play avvia: service=plex con "
+    "Film, serie e video sulle TV di casa (Apple TV): i film e le serie di casa (Jellyfin), YouTube, Netflix e le altre app. Usalo quando nomina la TV, la Apple TV, "
+    "un film, una serie o un'app della TV; lo strumento youtube invece è per lo schermo di Jarvis. play avvia: service=jellyfin con "
     "query = titolo del film o della serie (dalle librerie di casa; per un episodio preciso aggiungi season ed episode); service=youtube con query (parte il primo risultato) oppure "
     "index dopo una ricerca; service=netflix con title_id se si conosce il numero del titolo, altrimenti con query apre Netflix "
     "sulla ricerca e il titolo va scelto col telecomando. search con youtube apre la ricerca sulla TV e ti dà la lista "
-    "numerata; search con plex dice solo se un titolo c'è nelle librerie, senza toccare la TV. open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
+    "numerata; search con jellyfin dice solo se un titolo c'è nelle librerie, senza toccare la TV. open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
     "volume (0-100), on, off, status (cosa sta andando), devices. Il risultato dice che cosa è successo davvero sulla TV: "
     "riferiscilo com'è, e se dice che non è partito o che ha solo aperto l'app o la ricerca, dì quello, non 'fatto'.",
     {
         "action": {"type": "string", "enum": ["play", "search", "open", "pause", "resume", "stop", "next", "previous", "forward", "back", "volume", "on", "off", "status", "devices"]},
-        "service": {"type": "string", "enum": ["plex", "youtube", "netflix"], "description": "Da dove (play e search). plex = i film e le serie di casa (libreria Jellyfin o Plex)."},
-        "season": {"type": "integer", "description": "Solo plex, per una serie: numero della stagione."},
-        "episode": {"type": "integer", "description": "Solo plex, per una serie: numero dell'episodio nella stagione."},
+        "service": {"type": "string", "enum": ["jellyfin", "youtube", "netflix"], "description": "Da dove (play e search). jellyfin = i film e le serie di casa (anche se dice «Plex»: non c'è più)."},
+        "season": {"type": "integer", "description": "Solo jellyfin, per una serie: numero della stagione."},
+        "episode": {"type": "integer", "description": "Solo jellyfin, per una serie: numero dell'episodio nella stagione."},
         "query": {"type": "string", "description": "Titolo o cosa cercare."},
         "index": {"type": "integer", "description": "Numero nella lista dell'ultima ricerca YouTube, da 1."},
         "title_id": {"type": "string", "description": "Solo Netflix: numero del titolo o link netflix.com/title/..., se lui lo dà. Non inventarlo."},
@@ -541,7 +541,7 @@ class ToolBox:
         self.guest_link = None  # crea l'accesso per un ospite: lo collega il server
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
-        self.tv = TV(ha, settings.tmdb_key)  # film, serie e video sulle Apple TV
+        self.tv = TV(ha)  # film, serie e video sulle Apple TV
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
