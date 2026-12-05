@@ -54,6 +54,8 @@ class Chats:
         self._lock = threading.Lock()
         self._busy = asyncio.Lock()
         self.last: dict = {}  # com'è andata l'ultima lettura
+        self.progress: dict = {}  # la lettura in corso: pezzi letti, pezzi in tutto, frasi salvate
+        self._task: asyncio.Task | None = None
 
     # ---------- Il ponte ----------
 
@@ -152,7 +154,7 @@ class Chats:
                 raise RuntimeError(f"modello di casa: {resp.status}")
             return json.loads(((await resp.json()).get("message") or {}).get("content") or "{}")
 
-    def _pieces(self, chat: str, name: str, since: float, size: int = 5000) -> list[tuple[float, str]]:
+    def _pieces(self, chat: str, name: str, since: float, size: int = 7000) -> list[tuple[float, str]]:
         """La chat dopo `since`, a pezzi: (fino a quando arriva, testo)."""
         with self._lock:
             rows = self._db.execute("SELECT me, ts, text FROM messages WHERE chat=? AND ts>? ORDER BY ts", (chat, since)).fetchall()
@@ -168,40 +170,74 @@ class Chats:
             out.append((buf[-1][0], "\n".join(line for _, line in buf)))
         return out
 
-    async def learn(self, most_pieces: int = 40, most_new: int = 8) -> dict:
-        """Legge ciò che è arrivato nelle chat scelte e ne ricava poche frasi su di lui. Il testo non esce di casa."""
+    def _good(self, out: dict) -> list[str]:
+        return [f.strip() for f in out.get("frasi") or [] if isinstance(f, str) and 20 < len(f.strip()) < 240 and not _BAD.search(f)]
+
+    async def _merge(self, found: list[str], most: int) -> list[str]:
+        """Tante frasi sulla stessa persona ridotte a poche, a gruppi di trenta finché ci stanno."""
+        while len(found) > most:
+            groups = [found[i:i + 30] for i in range(0, len(found), 30)]
+            each, merged = (most if len(groups) == 1 else max(3, 30 // len(groups))), []
+            for g in groups:
+                try:
+                    merged += self._good(await self._local(MERGE.format(user=self.s.user_name, most=each, text="\n".join(f"- {f}" for f in g)), MERGE_SCHEMA, 120))[:each]
+                except Exception as err:  # noqa: BLE001
+                    log.warning("riordino delle frasi non riuscito: %s", err)
+                    merged += g[:each]
+            if len(merged) >= len(found):
+                return merged[:most]
+            found = merged
+        return found
+
+    def start(self, most_pieces: int = 800) -> dict:
+        """La lettura chiesta dalla pagina: va avanti da sola, la pagina ne segue l'avanzamento."""
+        if not self._busy.locked():
+            self._task = asyncio.create_task(self._guarded(most_pieces))
+        return {"started": True}
+
+    async def _guarded(self, most_pieces: int) -> None:
+        try:
+            await self.learn(most_pieces)
+        except Exception as err:  # noqa: BLE001
+            log.exception("lettura delle chat fallita")
+            self.last = {"at": time.time(), "read": 0, "saved": 0, "error": str(err) or type(err).__name__}
+            self.progress = {}
+
+    async def learn(self, most_pieces: int = 150) -> dict:
+        """Legge ciò che è arrivato nelle chat scelte e ne ricava poche frasi su di lui, chat per chat. Il testo non esce di casa."""
         if self._busy.locked():
             return {"busy": True}
         async with self._busy:
             self.ingest()
             with self._lock:
                 chats = self._db.execute("SELECT chat, name, learned FROM chats WHERE learn=1").fetchall()
-            found, read, error = [], 0, ""
-            for chat, name, learned in chats:
-                who = name or "un'altra persona"
-                for until, text in self._pieces(chat, who, max(learned, time.time() - KEEP_DAYS * 86400)):
-                    if read >= most_pieces:
+            todo = [(chat, name or "un'altra persona", self._pieces(chat, name or "un'altra persona", max(learned, time.time() - KEEP_DAYS * 86400))) for chat, name, learned in chats]
+            total = min(sum(len(p) for _, _, p in todo), most_pieces)
+            read, saved, error = 0, 0, ""
+            self.progress = {"read": 0, "total": total, "saved": 0}
+            for chat, who, pieces in sorted(todo, key=lambda t: len(t[2])):  # prima le chat corte: i primi ricordi arrivano subito
+                found, until = [], 0.0
+                for until_piece, text in pieces:
+                    if read >= most_pieces or error:
                         break
                     try:
-                        out = await self._local(READ.format(user=self.s.user_name, name=who, text=text), READ_SCHEMA)
-                    except Exception as err:  # noqa: BLE001 - si riprova la notte dopo, da qui
+                        found += self._good(await self._local(READ.format(user=self.s.user_name, name=who, text=text), READ_SCHEMA))
+                    except Exception as err:  # noqa: BLE001 - si riprende da qui la prossima volta
                         log.warning("lettura di una chat non riuscita: %s", err)
                         error = str(err) or type(err).__name__
                         break
-                    read += 1
-                    found += [f.strip() for f in out.get("frasi") or [] if isinstance(f, str) and 20 < len(f.strip()) < 240 and not _BAD.search(f)]
-                    with self._lock:
+                    read, until = read + 1, until_piece
+                    self.progress = {"read": read, "total": total, "saved": saved}
+                if until:
+                    found = await self._merge(found, 4 + min(4, len(pieces) // 20))  # una chat lunga può dire qualcosa in più
+                    for f in found:
+                        await asyncio.to_thread(self.memory.add, f, "fact", "chat")
+                    saved += len(found)
+                    with self._lock:  # solo adesso: se si ferma a metà, questa chat si rilegge
                         self._db.execute("UPDATE chats SET learned=? WHERE chat=?", (until, chat))
                         self._db.commit()
-            if len(found) > most_new:
-                try:
-                    out = await self._local(MERGE.format(user=self.s.user_name, most=most_new, text="\n".join(f"- {f}" for f in found)), MERGE_SCHEMA, 120)
-                    found = [f.strip() for f in out.get("frasi") or [] if isinstance(f, str) and 20 < len(f.strip()) < 240 and not _BAD.search(f)][:most_new] or found[:most_new]
-                except Exception as err:  # noqa: BLE001
-                    log.warning("riordino delle frasi non riuscito: %s", err)
-                    found = found[:most_new]
-            for f in found:
-                await asyncio.to_thread(self.memory.add, f, "fact", "chat")
-            self.last = {"at": time.time(), "read": read, "saved": len(found), **({"error": error} if error else {})}
-            log.info("chat: %d pezzi letti in casa, %d frasi messe tra i ricordi", read, len(found))
+                    self.progress = {"read": read, "total": total, "saved": saved}
+            self.progress = {}
+            self.last = {"at": time.time(), "read": read, "saved": saved, **({"error": error} if error else {})}
+            log.info("chat: %d pezzi letti in casa, %d frasi messe tra i ricordi", read, saved)
             return self.last

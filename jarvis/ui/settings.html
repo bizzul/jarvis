@@ -260,14 +260,15 @@
       }));
       if (!d.chats.length) $('waChats').replaceChildren(Object.assign(document.createElement('li'), { className: 'empty', textContent: linked ? 'Le chat stanno arrivando: ci vuole qualche minuto dopo il collegamento.' : 'Nessuna chat.' }));
     }
-    const l = d.last || {};
-    $('waLast').textContent = l.at ? 'Ultima lettura ' + new Date(l.at * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ': ' + l.read + ' pezzi letti, ' + l.saved + ' frasi tra i ricordi' + (l.error ? ' (interrotta: ' + l.error + ')' : '') + '. Il testo delle chat si cancella dopo ' + d.keep_days + ' giorni.' : 'Legge da solo ogni notte. Il testo delle chat si cancella dopo ' + d.keep_days + ' giorni.';
-    waTimer = setTimeout(wa, d.state === 'pairing' ? 2500 : 20000);
+    const l = d.last || {}, p = d.progress || {};
+    $('waLearn').disabled = !!p.total; $('waLearn').textContent = p.total ? 'Sto leggendo…' : 'Leggi adesso';
+    $('waLast').textContent = p.total ? 'Sto leggendo in casa: ' + p.read + ' pezzi su ' + p.total + ', ' + p.saved + ' frasi tra i ricordi finora. Puoi chiudere la pagina, va avanti da solo.' : l.at ? 'Ultima lettura ' + new Date(l.at * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ': ' + l.read + ' pezzi letti, ' + l.saved + ' frasi tra i ricordi' + (l.error ? ' (interrotta: ' + l.error + ')' : '') + '. Il testo delle chat si cancella dopo ' + d.keep_days + ' giorni.' : 'Legge da solo ogni notte. Il testo delle chat si cancella dopo ' + d.keep_days + ' giorni.';
+    waTimer = setTimeout(wa, d.state === 'pairing' ? 2500 : p.total ? 5000 : 20000);
   }
   const waDo = (fn) => async (e) => { e.preventDefault(); $('waErr').textContent = ''; try { await fn(); } catch (err) { $('waErr').textContent = err.message; } wa(); };
   $('waPair').onsubmit = waDo(() => api('POST', '/v1/whatsapp/pair', { phone: $('waPhone').value }));
   $('waSave').onclick = waDo(async () => { await api('PUT', '/v1/whatsapp/chats', { chats: [...$('waChats').querySelectorAll('input:checked')].map((i) => i.value) }); waDirty = false; });
-  $('waLearn').onclick = waDo(async () => { $('waLearn').disabled = true; $('waLearn').textContent = 'Leggo…'; try { await api('POST', '/v1/whatsapp/learn'); } finally { $('waLearn').disabled = false; $('waLearn').textContent = 'Leggi adesso'; } });
+  $('waLearn').onclick = waDo(() => api('POST', '/v1/whatsapp/learn'));
   $('waUnlink').onclick = waDo(async () => { if (confirm('Scollegare WhatsApp? Jarvis smette di ricevere le chat.')) await api('POST', '/v1/whatsapp/unlink', { forget: false }); });
   $('waForget').onclick = waDo(async () => { if (confirm('Scollegare e cancellare il testo di tutte le chat messo da parte? I ricordi già ricavati restano nella pagina Memoria.')) await api('POST', '/v1/whatsapp/unlink', { forget: true }); });
   wa();

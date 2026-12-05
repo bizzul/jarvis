@@ -981,7 +981,7 @@ class WaUnlink(BaseModel):
 @app.get("/v1/whatsapp", dependencies=[Depends(auth)])
 async def whatsapp_get() -> dict:
     c = state["chats"]
-    return {**await c.status(), "chats": c.listing(), "last": c.last, "keep_days": 120}
+    return {**await c.status(), "chats": c.listing(), "last": c.last, "progress": c.progress, "keep_days": 120}
 
 
 @app.post("/v1/whatsapp/pair", dependencies=[Depends(auth)])
@@ -999,7 +999,7 @@ async def whatsapp_chats(body: WaChats) -> dict:
 
 @app.post("/v1/whatsapp/learn", dependencies=[Depends(auth)])
 async def whatsapp_learn() -> dict:
-    return await state["chats"].learn()
+    return state["chats"].start()
 
 
 @app.post("/v1/whatsapp/unlink", dependencies=[Depends(auth)])
