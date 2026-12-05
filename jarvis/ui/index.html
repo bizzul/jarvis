@@ -635,6 +635,11 @@
       arc(-0.05, 0.38, 0.42, 0.5, 0, 360, 60).filter((q) => far(-0.22, -0.36)(q) > 0.31),
       [[-0.22, 0.86], [-0.22, 0.45]], [[0.0, 0.86], [0.0, 0.45]],
       [[0.14, 0.86], [0.55, 0.86], ...arc(0.55, 0.56, 0.3, 0.3, 90, -30, 20), ...arc(0.68, 0.41, 0.13, 0.13, 0, -210, 14)]],
+    // Popcorn da cinema: secchiello a righe, il mucchio che sporge e tre chicchi che saltano (vedi MOVE).
+    popcorn: [[[-0.5, -0.12], [-0.36, 0.9], [0.36, 0.9], [0.5, -0.12], [-0.5, -0.12]],
+      [[-0.25, -0.12], [-0.18, 0.9]], [[0, -0.12], [0, 0.9]], [[0.25, -0.12], [0.18, 0.9]],
+      arc(-0.36, -0.2, 0.15, 0.15, 170, 330, 12), arc(-0.13, -0.36, 0.17, 0.17, 190, 350, 12), arc(0.15, -0.38, 0.17, 0.17, 190, 350, 12), arc(0.37, -0.21, 0.15, 0.15, 210, 370, 12),
+      arc(-0.3, -0.74, 0.07, 0.07, 0, 360, 10), arc(0.04, -0.86, 0.08, 0.08, 0, 360, 10), arc(0.38, -0.7, 0.07, 0.07, 0, 360, 10)],
     hello: [[[-0.4, -0.8], [0.5, -0.8]], [[0.2, -0.8], [0.2, 0.35]], arc(-0.15, 0.35, 0.35, 0.45, 0, 180, 24)],
   };
   function sample(strokes, n) {  // n punti a distanza uguale lungo i tratti
@@ -652,6 +657,11 @@
   for (const name in SHAPES) GLYPH[name] = sample(SHAPES[name], LIPS);
   // Figure che si muovono: (punto, secondi) -> punto. Il gatto dondola la coda e ogni tanto scuote un orecchio.
   const MOVE = {
+    popcorn([x, y], t) {  // i chicchi in aria saltano, ognuno col suo tempo
+      if (y > -0.6) return [x, y];
+      const ph = x < -0.15 ? 0 : x < 0.2 ? 2.1 : 4.2;
+      return [x + Math.sin(t * 2.4 + ph) * 0.03, y + (0.5 - Math.abs(Math.sin(t * 2.4 + ph))) * 0.24];
+    },
     cat([x, y], t) {
       if ((x > 0.16 && y > 0.8) || x > 0.4) {  // coda: più lontano dall'attacco, più si sposta
         const dx = x - 0.14, dy = y - 0.86, a = Math.sin(t * 2.6) * 0.16 * Math.min(1, Math.hypot(dx, dy) / 0.9), c = Math.cos(a), sn = Math.sin(a);
@@ -696,7 +706,7 @@
     return pts;
   }
   const GTINT = { ask: [120, 225, 215], alert: [255, 138, 118], check: [140, 232, 170], heart: [255, 150, 185], moon: [186, 198, 255], sun: [255, 212, 120], rain: [130, 190, 255], note: [200, 160, 255],
-    snow: [205, 230, 255], bulb: [255, 220, 130], thermo: [255, 170, 120], lock: [170, 200, 230], house: [255, 214, 170], clock: [190, 200, 255], cup: [230, 190, 150], bell: [255, 210, 120], hello: [200, 215, 240], cat: [196, 200, 214] };
+    snow: [205, 230, 255], bulb: [255, 220, 130], thermo: [255, 170, 120], lock: [170, 200, 230], house: [255, 214, 170], clock: [190, 200, 255], cup: [230, 190, 150], bell: [255, 210, 120], hello: [200, 215, 240], cat: [196, 200, 214], popcorn: [255, 214, 140] };
   // Parole che richiamano una figura: compare mentre Jarvis sta per dirle.
   const CUES = [
     ['alert', /non riesco|non sono riuscit|errore|attenzione|purtroppo|non posso/g],
@@ -713,6 +723,7 @@
     ['clock', /sveglia|\borario\b|\btimer\b/g],
     ['cup', /caff[èe]|colazione|\btè\b/g],
     ['cat', /smok(?:y|ey|ie|i)\b|\bgatt(?:o|a|ino|one)\b|miagol|croccantin|lettiera/g],
+    ['popcorn', /\bfilm\b|\bcinema\b|pop ?corn|buona visione/g],
     ['house', /bentornat|benvenut/g],
     ['check', /^(?:ecco )?fatto\b|^(?:ok|va bene|certo|subito|d'accordo)\b/g],
   ];
@@ -738,6 +749,7 @@
   function findCues(low, heard) {  // -> [[posizione nel testo, figura], …] in ordine
     const out = [];
     if (/grazie/.test(heard)) out.push([0, 'heart']);
+    if (/\bfilm\b|\bcinema\b|pop ?corn/.test(heard)) out.push([0, 'popcorn']);  // si chiede un film: compare subito
     if (/smok(?:y|ey|ie|i)\b|\bgatt(?:o|a|ino)\b/.test(heard)) out.push([0, 'cat']);  // si parla del gatto di casa: compare subito
     for (const [name, re] of CUES) for (const m of low.matchAll(re)) out.push([m.index, name]);
     for (const m of low.matchAll(RE_DEG)) out.push([m.index, show(num(m[1])) + '°']);
