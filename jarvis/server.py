@@ -494,7 +494,7 @@ async def sign_test(icon: str = "washer", text: str = "Lavatrice finita", minute
 @app.post("/v1/say/test", dependencies=[Depends(auth)])
 async def say_test(text: str = "Prova di annuncio: testo e animazione dovrebbero comparire mentre parlo.") -> dict:
     """Un annuncio di prova dallo schermo del soggiorno, per la strada degli annunci veri."""
-    await bg._speak(text[:200], False, settings.ring_satellite)
+    await state["bg"]._speak(text[:200], False, settings.ring_satellite)
     return {"ok": True}
 
 
