@@ -812,18 +812,20 @@ class House:
                 f"«{a['what']}»\n\n"
                 "Verifica adesso con gli strumenti, che qui sono di sola lettura, e chiudi sempre chiamando check_report. Se l'esito c'è, metti in say "
                 f"quello che gli dirai ad alta voce: una o due frasi naturali, come chi riprende il discorso («{self.s.user_name}, la pompa ha preso il nuovo "
-                "valore…»), con il dato che conta e, se qualcosa non è andato, cosa proponi di fare. Se è ancora presto per saperlo, non dire niente e "
-                "metti in again_minutes tra quanti minuti riguardare. Da qui non puoi cambiare nulla in casa: se serve un intervento, diglielo."
+                "valore…»), con il dato che conta e, se qualcosa non è andato, cosa proponi di fare. Sta aspettando la tua risposta: appena una parte "
+                "dell'esito c'è, dilla subito, senza aspettare di sapere tutto. Se il resto ha bisogno di altro tempo (una temperatura che deve salire), "
+                "metti anche again_minutes e digli che sul resto ci torni tu. Solo se non c'è ancora niente da dire lascia say vuoto e metti "
+                "again_minutes. Da qui non puoi cambiare nulla in casa: se serve un intervento, diglielo."
                 + (" Questo è l'ultimo controllo: di' com'è la situazione adesso, anche se non è cambiata." if last else "")
             )
             self.tools.report = None
             out = "".join([d async for d in self.brain.run([{"role": "user", "content": prompt}], CHECK_TOOLS, self.s.model, self.s.effort, max_turns=6)])
             say, again = self.tools.report or (out, 0)
             self.tools.report = None
-        log.info("controllo %d (giro %d): %s", jid, tries + 1, f"riguardo tra {again:g} minuti" if again and not last else say.strip()[:200])
+        log.info("controllo %d (giro %d): detto «%s»%s", jid, tries + 1, say.strip()[:300], f", riguardo tra {again:g} minuti" if again and not last else "")
         if again and not last:
-            self.follow_up(a["what"], again, a["entities"], tries + 1, a["asked"])
-            return
+            self.follow_up(a["what"] + (f"\n(Al controllo delle {now:%H:%M} gli hai già detto: «{say.strip()}». Non ripeterlo: di' solo cosa è cambiato.)" if say.strip() else ""),
+                           again, a["entities"], tries + 1, a["asked"])
         if (say := strip_tags(say).strip()):
             await self._tell(say)
 

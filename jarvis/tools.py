@@ -265,8 +265,8 @@ YOUTUBE = _tool(
 CHECK_REPORT = _tool(
     "check_report",
     "Chiude un controllo fatto più tardi: la frase da dirgli, oppure tra quanto riguardare.",
-    {"say": {"type": "string", "description": "Cosa dirgli ad alta voce adesso (vuoto se è presto per saperlo)."},
-     "again_minutes": {"type": "number", "description": "Se è presto: tra quanti minuti riguardare. 0 se hai l'esito."}},
+    {"say": {"type": "string", "description": "Cosa dirgli ad alta voce adesso (vuoto solo se non c'è ancora niente da dire)."},
+     "again_minutes": {"type": "number", "description": "Tra quanti minuti riguardare, se manca ancora qualcosa. 0 se l'esito è completo."}},
     [],
 )
 HOUSE_TOOLS = [
