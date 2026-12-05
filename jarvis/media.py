@@ -112,8 +112,11 @@ class Music:
         a = s.get("attributes", {})
         return {"state": s.get("state"), "source": a.get("source"), "title": a.get("media_title"), "artist": a.get("media_artist")}
 
-    def _describe(self) -> str:
+    def _describe(self, on: str = "") -> str:
+        """Che cosa suona e dove. `on` = lo speaker su cui si è appena visto partire: Home Assistant rilegge Spotify
+        solo ogni mezzo minuto, e fino ad allora direbbe ancora quello di prima."""
         now = self._now()
+        now["source"] = on or now["source"]
         if now["state"] not in ("playing", "paused"):
             return "Spotify è fermo"
         what = " - ".join(x for x in (now["title"], now["artist"]) if x) or "qualcosa"
@@ -175,7 +178,7 @@ class Music:
             for attempt in (1, 2):
                 await self.ha.call_service("spotcast", "transfer_playback", {"media_player": {"entity_id": entity_id}})
                 if await self._settled(name, entity_id, 9):
-                    return f"spostato su {name}. " + self._describe()
+                    return f"spostato su {name}. " + self._describe(name)
                 log.warning("spotify: trasferimento su %s non riuscito (tentativo %d)", name, attempt)
             return f"non sono riuscito a spostare la musica su {name}: lo speaker non risponde a Spotify. " + self._describe()
         if action == "play":
@@ -193,7 +196,7 @@ class Music:
                     await asyncio.sleep(2)
                     continue
                 if await self._settled(name, entity_id, 11, before if attempt == 1 else None):
-                    return f"in riproduzione su {name}. " + self._describe()
+                    return f"in riproduzione su {name}. " + self._describe(name)
                 log.warning("spotify: dopo play_from_search niente musica su %s (tentativo %d)", name, attempt)
             return f"ho chiesto a Spotify di suonare '{query}' su {name}, ma non risulta partito. " + self._describe()
         return f"azione sconosciuta: {action}"
