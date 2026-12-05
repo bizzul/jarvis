@@ -307,7 +307,10 @@ class TV:
                 if what in ("movie", "tvshow") and c.get("title") and cid:
                     items.append({"title": c["title"], "type": "movie" if what == "movie" else "show", "key": cid, "library": library})
                 elif c.get("can_expand") and depth < 2 and c.get("media_class") == "directory":  # una cartella con dentro i film (una trilogia)
-                    await walk(str(what), cid, library, depth + 1)
+                    try:
+                        await walk(str(what), cid, library, depth + 1)
+                    except (RuntimeError, asyncio.TimeoutError) as err:  # una cartella che Jellyfin non apre non ferma le altre
+                        log.info("tv: cartella Jellyfin %s saltata: %s", c.get("title"), err)
         root = await self._browse(door)
         for lib in root.get("children") or []:
             if lib.get("media_content_type") == "collection" and _norm(str(lib.get("title") or "")) not in ("music", "musica"):
