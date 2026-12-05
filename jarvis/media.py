@@ -37,6 +37,10 @@ def _search(query: str, kind: str) -> dict:
     return {"search_term": query, "item_types": ["track"], "data": {"limit": 20}}  # non si sa: i brani che corrispondono meglio
 
 
+_ROOMS = {"bagno": "bathroom", "cucina": "kitchen", "salotto": "living", "soggiorno": "living", "sala": "living",
+          "camera": "bedroom", "ufficio": "office", "studio": "office"}
+
+
 def _norm(text: str) -> str:
     return "".join(c for c in text.lower() if c.isalnum())
 
@@ -90,7 +94,18 @@ class Music:
         for name, entity_id in devices.items():
             if want in _norm(name) or _norm(name) in want:
                 return name, entity_id
-        return None
+        # Detto in italiano o alla buona («il Nest del bagno»): le stanze tradotte, e «nest/hub/google» per i display Cast.
+        words = _norm(" ".join(_ROOMS.get(w, w) for w in (where or "").lower().split()))
+        casts = [n for n in devices if n in self._casts()]
+        named = [n for n in devices if any(r in words and r in _norm(n) for r in set(_ROOMS.values()))]
+        if any(k in words for k in ("nest", "hub", "google")):
+            named = [n for n in named if n in casts] or (casts if len(casts) == 1 else [])
+        return (named[0], devices[named[0]]) if len(named) == 1 else None
+
+    def _casts(self) -> set[str]:
+        """I nomi dei display e degli speaker Google Cast tra i dispositivi di Spotify."""
+        return {str(s.get("attributes", {}).get("name") or "") for e, s in self.ha.states.items()
+                if e.endswith("_spotcast") and str(s.get("attributes", {}).get("type") or "").startswith("Cast")}
 
     def _now(self) -> dict:
         s = self.ha.states.get(self.player() or "", {})
@@ -133,7 +148,8 @@ class Music:
         if not devices:
             return "Spotify non è collegato a nessuno speaker (manca Spotcast in Home Assistant)"
         if action == "devices":
-            return "Speaker per Spotify: " + ", ".join(devices) + f". Predefinito: {self.default}. " + self._describe()
+            casts = self._casts()
+            return "Speaker per Spotify: " + ", ".join(f"{n} (display Google Nest)" if n in casts else n for n in devices) + f". Predefinito: {self.default}. " + self._describe()
         if action == "status":
             return self._describe()
         player = self.player()
