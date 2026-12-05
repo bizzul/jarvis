@@ -32,6 +32,7 @@ from .pairing import Pairing
 from .reminders import Reminders
 from .routines import Routines
 from .tools import ToolBox
+from .chats import Chats
 from .tts import FILLERS, FILLERS_EARLY, Voice, fill_silences, strip_tags, strip_tags_stream
 from .ui_events import UiBridge
 
@@ -110,6 +111,7 @@ async def lifespan(_: FastAPI):
     tools.visitors.live = live
     live.notify = routines._notify
     glance = Glance(settings, ha, bg)
+    chats = bg.chats = Chats(settings, memory)
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
@@ -136,7 +138,7 @@ async def lifespan(_: FastAPI):
     house.start()
     extras.start()
     ui_bridge.start()
-    state.update(live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(chats=chats, live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -959,6 +961,53 @@ async def memory_list() -> list[dict]:
 
 class MemoryIn(BaseModel):
     text: str
+
+
+# ---------- WhatsApp: ponte in sola lettura ----------
+
+
+class WaPair(BaseModel):
+    phone: str
+
+
+class WaChats(BaseModel):
+    chats: list[str]
+
+
+class WaUnlink(BaseModel):
+    forget: bool = False
+
+
+@app.get("/v1/whatsapp", dependencies=[Depends(auth)])
+async def whatsapp_get() -> dict:
+    c = state["chats"]
+    return {**await c.status(), "chats": c.listing(), "last": c.last, "keep_days": 120}
+
+
+@app.post("/v1/whatsapp/pair", dependencies=[Depends(auth)])
+async def whatsapp_pair(body: WaPair) -> dict:
+    try:
+        return await state["chats"].pair(body.phone)
+    except RuntimeError as err:
+        raise HTTPException(400, str(err)) from None
+
+
+@app.put("/v1/whatsapp/chats", dependencies=[Depends(auth)])
+async def whatsapp_chats(body: WaChats) -> dict:
+    return {"chosen": state["chats"].choose(body.chats)}
+
+
+@app.post("/v1/whatsapp/learn", dependencies=[Depends(auth)])
+async def whatsapp_learn() -> dict:
+    return await state["chats"].learn()
+
+
+@app.post("/v1/whatsapp/unlink", dependencies=[Depends(auth)])
+async def whatsapp_unlink(body: WaUnlink) -> dict:
+    try:
+        return await state["chats"].unlink(body.forget)
+    except RuntimeError as err:
+        raise HTTPException(400, str(err)) from None
 
 
 @app.put("/v1/memory/{memory_id}", dependencies=[Depends(auth)])

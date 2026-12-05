@@ -131,6 +131,29 @@
   </div>
   <div id="guestList"></div>
 
+  <h1 style="margin-top:38px">WhatsApp</h1>
+  <p class="lead">Jarvis può imparare a conoscerti dalle tue chat. Le riceve soltanto: non scrive, non segna niente come letto e non risulta online, quindi le notifiche continuano ad arrivarti. Il testo lo legge solo il modello che gira in casa; tra i ricordi finiscono poche frasi su di te, che puoi correggere o togliere. Gruppi, foto e vocali restano fuori.</p>
+  <div class="card" id="wa" aria-live="polite">
+    <div class="row"><b id="waState">Carico…</b><span id="waErr" class="bad" role="alert"></span></div>
+    <form class="add" id="waPair" hidden style="margin-top:14px">
+      <label class="full">Il tuo numero, con il prefisso<input id="waPhone" type="tel" inputmode="tel" placeholder="+41 79 000 00 00" autocomplete="tel" required></label>
+      <div class="full row"><button class="primary">Collega</button></div>
+    </form>
+    <div id="waCodeBox" hidden style="margin-top:14px">
+      <div style="font:600 30px ui-monospace,monospace;letter-spacing:.14em" id="waCode"></div>
+      <ol class="steps">
+        <li>Sul telefono apri WhatsApp, poi <b>Impostazioni → Dispositivi collegati → Collega un dispositivo</b>.</li>
+        <li>Tocca <b>Collega con il numero di telefono</b> e scrivi questo codice.</li>
+      </ol>
+    </div>
+    <div id="waLinked" hidden style="margin-top:14px">
+      <p class="lead" style="margin:0 0 6px">Da quali chat può imparare. Finché non ne scegli nessuna, non legge niente.</p>
+      <ul class="tools" id="waChats"></ul>
+      <div class="row" style="margin-top:14px"><button class="primary" id="waSave">Salva la scelta</button><button id="waLearn">Leggi adesso</button><button id="waUnlink">Scollega</button><button id="waForget">Scollega e cancella le chat</button></div>
+      <p class="lead" id="waLast" style="margin:12px 0 0"></p>
+    </div>
+  </div>
+
   <h1 style="margin-top:38px">Cosa so di te</h1>
   <p class="lead">Tutto quello che Jarvis ha messo da parte su di te e sulla casa, da vedere, correggere o cancellare.</p>
   <div class="card"><a href="/memory" style="color:var(--ink)">Apri l'elenco dei ricordi →</a></div>
@@ -211,6 +234,43 @@
     if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : res.status === 401 ? 'Serve il token: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
     return data;
   }
+
+  // ---------- WhatsApp ----------
+  const WA = { down: 'Il ponte non è acceso', unlinked: 'Non collegato', pairing: 'In attesa del codice…', open: 'Collegato', closed: 'Collegato, si sta riconnettendo…' };
+  let waTimer = 0, waDirty = false;
+  async function wa() {
+    clearTimeout(waTimer);
+    let d;
+    try { d = await api('GET', '/v1/whatsapp'); } catch (e) { $('waState').textContent = 'Non disponibile'; return; }
+    d.chats = d.chats || [];
+    const linked = d.state === 'open' || d.state === 'closed';
+    $('waState').textContent = (WA[d.state] || d.state) + (linked && d.name ? ' come ' + d.name : '');
+    $('waState').className = linked ? 'ok' : '';
+    $('waErr').textContent = d.state === 'down' ? '' : d.error || '';
+    $('waPair').hidden = !(d.state === 'unlinked');
+    $('waCodeBox').hidden = !(d.state === 'pairing' && d.code);
+    $('waCode').textContent = d.code ? d.code.slice(0, 4) + '-' + d.code.slice(4) : '';
+    $('waLinked').hidden = !linked && !d.chats.length;
+    if (!waDirty) {
+      $('waChats').replaceChildren(...d.chats.map((c) => {
+        const li = document.createElement('li'), label = document.createElement('label'), box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: c.learn, value: c.chat });
+        box.onchange = () => { waDirty = true; };
+        const small = Object.assign(document.createElement('small'), { textContent: c.messages + ' messaggi, ' + c.mine + ' tuoi · ultimo ' + new Date(c.last * 1000).toLocaleDateString('it-CH', { day: 'numeric', month: 'short' }) + (c.learn && c.unread ? ' · ' + c.unread + ' da leggere' : '') });
+        label.append(box, Object.assign(document.createElement('span'), { textContent: c.name }), small); li.append(label); return li;
+      }));
+      if (!d.chats.length) $('waChats').replaceChildren(Object.assign(document.createElement('li'), { className: 'empty', textContent: linked ? 'Le chat stanno arrivando: ci vuole qualche minuto dopo il collegamento.' : 'Nessuna chat.' }));
+    }
+    const l = d.last || {};
+    $('waLast').textContent = l.at ? 'Ultima lettura ' + new Date(l.at * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ': ' + l.read + ' pezzi letti, ' + l.saved + ' frasi tra i ricordi' + (l.error ? ' (interrotta: ' + l.error + ')' : '') + '. Il testo delle chat si cancella dopo ' + d.keep_days + ' giorni.' : 'Legge da solo ogni notte. Il testo delle chat si cancella dopo ' + d.keep_days + ' giorni.';
+    waTimer = setTimeout(wa, d.state === 'pairing' ? 2500 : 20000);
+  }
+  const waDo = (fn) => async (e) => { e.preventDefault(); $('waErr').textContent = ''; try { await fn(); } catch (err) { $('waErr').textContent = err.message; } wa(); };
+  $('waPair').onsubmit = waDo(() => api('POST', '/v1/whatsapp/pair', { phone: $('waPhone').value }));
+  $('waSave').onclick = waDo(async () => { await api('PUT', '/v1/whatsapp/chats', { chats: [...$('waChats').querySelectorAll('input:checked')].map((i) => i.value) }); waDirty = false; });
+  $('waLearn').onclick = waDo(async () => { $('waLearn').disabled = true; $('waLearn').textContent = 'Leggo…'; try { await api('POST', '/v1/whatsapp/learn'); } finally { $('waLearn').disabled = false; $('waLearn').textContent = 'Leggi adesso'; } });
+  $('waUnlink').onclick = waDo(async () => { if (confirm('Scollegare WhatsApp? Jarvis smette di ricevere le chat.')) await api('POST', '/v1/whatsapp/unlink', { forget: false }); });
+  $('waForget').onclick = waDo(async () => { if (confirm('Scollegare e cancellare il testo di tutte le chat messo da parte? I ricordi già ricavati restano nella pagina Memoria.')) await api('POST', '/v1/whatsapp/unlink', { forget: true }); });
+  wa();
 
   // ---------- Ospiti ----------
   async function guests() {

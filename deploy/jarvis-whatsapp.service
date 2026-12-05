@@ -1,0 +1,14 @@
+[Unit]
+Description=Jarvis: ponte WhatsApp in sola lettura
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/jarvis/bridge/whatsapp
+Environment=WA_DATA=/opt/jarvis/data/whatsapp WA_PORT=8766
+ExecStart=/opt/node/bin/node bridge.mjs
+Restart=always
+RestartSec=10
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

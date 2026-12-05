@@ -262,6 +262,11 @@ class Background:
                     await self.learn_habits()
                 except Exception:  # noqa: BLE001
                     log.exception("apprendimento abitudini fallito")
+                try:  # prima le chat, così il riordino e il ritratto di stanotte ne tengono conto
+                    if getattr(self, "chats", None):
+                        await self.chats.learn()
+                except Exception:  # noqa: BLE001
+                    log.exception("lettura delle chat fallita")
                 await self.friend.nightly()
 
     # ---------- Proattività ----------
