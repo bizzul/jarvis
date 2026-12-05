@@ -491,6 +491,13 @@ async def sign_test(icon: str = "washer", text: str = "Lavatrice finita", minute
     return {"ok": True}
 
 
+@app.post("/v1/say/test", dependencies=[Depends(auth)])
+async def say_test(text: str = "Prova di annuncio: testo e animazione dovrebbero comparire mentre parlo.") -> dict:
+    """Un annuncio di prova dallo schermo del soggiorno, per la strada degli annunci veri."""
+    await bg._speak(text[:200], False, settings.ring_satellite)
+    return {"ok": True}
+
+
 @app.post("/v1/reminders/test", dependencies=[Depends(auth)])
 async def reminders_test(lat: float, lon: float) -> dict:
     """Prova senza muoversi: fa come se il telefono fosse a queste coordinate."""
