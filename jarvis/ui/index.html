@@ -47,9 +47,6 @@
   #said .w { display: inline-block; opacity: 0; filter: blur(5px); transform: translateY(.3em);
     transition: opacity .75s ease, filter .75s ease, transform .9s cubic-bezier(.2,.7,.2,1); }
   #said .w.on { opacity: 1; filter: none; transform: none; }  /* none, non blur(0): finita l'entrata la parola non resta un livello sfocato da ricalcolare */
-  /* Firefox e Zen: la sfocatura sul testo sopra lo sciame fa saltare un fotogramma su dieci mentre ascolta e parla
-     (misurato su un Mac a schermo intero). Lì il testo entra ed esce solo in dissolvenza e movimento. */
-  @supports (-moz-appearance: none) { .soft.out, #said .w { filter: none; } }
   /* YouTube: la lista dei risultati, numerata, e poi il video */
   #tube { position: fixed; inset: 0; display: grid; place-items: center; padding: 18px; box-sizing: border-box; background: rgba(4,6,10,.62);
     opacity: 0; pointer-events: none; transition: opacity .45s ease; z-index: 5; }
@@ -618,7 +615,7 @@
     };
   }
   const swarmDot = stamper();
-  const rings = [];
+  const rings = [], GECKO = !!window.CSS?.supports?.('-moz-appearance', 'none');
   let open = 0, openV = 0, lastRing = 0, tint = [...TINT.idle];
 
   // ---------- Figure ----------
@@ -1269,7 +1266,14 @@
       ring.r += M * 0.3 * dt;
       if (ring.t >= 1.5) { rings.splice(i, 1); continue; }
       g.strokeStyle = `rgba(${rgb},${0.2 * ease(ring.t / 0.35) * (1 - ring.t / 1.5) ** 1.5})`; g.lineWidth = 1;  // nasce e muore in dissolvenza
-      g.beginPath(); g.ellipse(ring.x ?? cx, ring.y ?? cy, ring.r, ring.r * (ring.flat ?? 0.62), 0, 0, TAU); g.stroke();
+      const rx = ring.x ?? cx, ry = ring.y ?? cy, rh = ring.r * (ring.flat ?? 0.62);
+      if (GECKO) {  // a trattini: Firefox e Zen disegnano veloce una linea, ma un ovale grande lo passano al disegno lento e saltano fotogrammi
+        let px = rx + ring.r, py = ry;
+        for (let k = 1; k <= 72; k++) {
+          const a = k / 72 * TAU, qx = rx + Math.cos(a) * ring.r, qy = ry + Math.sin(a) * rh;
+          g.beginPath(); g.moveTo(px, py); g.lineTo(qx, qy); g.stroke(); px = qx; py = qy;
+        }
+      } else { g.beginPath(); g.ellipse(rx, ry, ring.r, rh, 0, 0, TAU); g.stroke(); }
     }
 
     if (!calm && !star && state === 'idle' && now > nextStar && (!sky.wx || (sky.tod === 'notte' && skyClear()))) { shoot(); nextStar = now + 14000 + R() * 22000; }
