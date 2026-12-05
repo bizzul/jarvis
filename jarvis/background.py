@@ -265,6 +265,8 @@ class Background:
                 try:  # prima le chat, così il riordino e il ritratto di stanotte ne tengono conto
                     if getattr(self, "chats", None):
                         await self.chats.learn()
+                    if getattr(self, "sent", None):
+                        await self.sent.learn()
                 except Exception:  # noqa: BLE001
                     log.exception("lettura delle chat fallita")
                 await self.friend.nightly()

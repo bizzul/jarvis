@@ -177,14 +177,14 @@ class Chats:
     def _good(self, out: dict) -> list[str]:
         return [f.strip() for f in out.get("frasi") or [] if isinstance(f, str) and 20 < len(f.strip()) < 240 and not _BAD.search(f)]
 
-    async def _merge(self, found: list[str], most: int, who: str) -> list[str]:
+    async def _merge(self, found: list[str], most: int, who: str, prompt: str = MERGE) -> list[str]:
         """Tante frasi sulla stessa persona ridotte a poche, a gruppi di trenta finché ci stanno."""
         while len(found) > most:
             groups = [found[i:i + 30] for i in range(0, len(found), 30)]
             each, merged = (most if len(groups) == 1 else max(3, 30 // len(groups))), []
             for g in groups:
                 try:
-                    merged += self._good(await self._local(MERGE.format(user=self.s.user_name, name=who, most=each, text="\n".join(f"- {f}" for f in g)), MERGE_SCHEMA, 120))[:each]
+                    merged += self._good(await self._local(prompt.format(user=self.s.user_name, name=who, most=each, text="\n".join(f"- {f}" for f in g)), MERGE_SCHEMA, 120))[:each]
                 except Exception as err:  # noqa: BLE001
                     log.warning("riordino delle frasi non riuscito: %s", err)
                     merged += g[:each]

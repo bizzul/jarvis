@@ -163,7 +163,7 @@ class Brain:
         """Da dove viene un ricordo e di quando è: «detto da lui, 3 dicembre» oppure «dedotto, 3 dicembre»."""
         when = datetime.fromtimestamp(m["updated"], ZoneInfo(self.s.timezone))
         day = "oggi" if when.date() == self.now().date() else f"{when.day} {MONTHS[when.month - 1]}" + (f" {when.year}" if when.year != self.now().year else "")
-        kind = {"said": "detto da lui", "observed": "osservato", "chat": "dedotto dalle sue chat, non confermato"}.get(m.get("source", ""), "riassunto automatico" if m["kind"] == "episode" else "dedotto")
+        kind = {"said": "detto da lui", "observed": "osservato", "chat": "dedotto dalle sue chat, non confermato", "mail": "dedotto dalla sua posta inviata, non confermato"}.get(m.get("source", ""), "riassunto automatico" if m["kind"] == "episode" else "dedotto")
         return f"{kind}, {day}"
 
     def _session_intro(self, who: str = "") -> str:

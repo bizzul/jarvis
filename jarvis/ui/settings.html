@@ -162,6 +162,11 @@
     </div>
     <ul class="tools" id="gmBoxes" style="margin-top:12px"></ul>
     <div class="row" id="gmActions" style="margin-top:14px"><button class="primary" id="gmLink">Collega Gmail</button><button id="imOpen">Collega un'altra posta</button><button id="gmChange" class="quiet">Cambia client Google</button></div>
+    <div id="slBox" hidden style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px">
+      <p class="lead" style="margin:0 0 10px">Jarvis può imparare a conoscerti dalla posta che hai scritto tu. La legge solo il modello che gira in casa e non la mette da parte; tra i ricordi finiscono poche frasi su di te, come «dedotto dalla posta», che puoi correggere o togliere.</p>
+      <div class="row"><button id="slGo">Impara dalla posta inviata</button></div>
+      <p class="lead" id="slLast" style="margin:10px 0 0"></p>
+    </div>
     <form class="add" id="imForm" hidden style="margin-top:16px">
       <p class="lead full" style="margin:0">Per le caselle che non sono di Google. Molti servizi (iCloud, Yahoo, Outlook) vogliono una «password per le app» al posto di quella normale. La password resta sul server di casa.</p>
       <label class="full">Indirizzo<input id="imAddress" type="email" autocomplete="off" spellcheck="false" required></label>
@@ -312,6 +317,23 @@
     catch (err) { $('gmErr').textContent = err.message; }
     $('imGo').disabled = false; $('imGo').textContent = 'Collega'; gm();
   };
+
+  // ---------- Imparare dalla posta inviata ----------
+  let slTimer = 0;
+  async function sl() {
+    clearTimeout(slTimer);
+    let d;
+    try { d = await api('GET', '/v1/mail/learn'); } catch { return; }
+    const p = d.progress || {}, l = d.last || {}, busy = 'read' in p;
+    $('slBox').hidden = !(d.boxes || []).length;
+    $('slGo').disabled = busy; $('slGo').textContent = busy ? 'Sto leggendo…' : 'Impara dalla posta inviata';
+    $('slLast').textContent = busy ? (p.waiting ? 'In coda: prima finisce la lettura delle chat.' : 'Sto leggendo in casa: ' + p.read + ' pezzi su ' + p.total + ', ' + p.saved + ' frasi tra i ricordi finora. Puoi chiudere la pagina, va avanti da solo.')
+      : l.at ? 'Ultima lettura ' + new Date(l.at * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ': ' + l.read + ' pezzi letti, ' + l.saved + ' frasi tra i ricordi' + (l.error ? ' (interrotta: ' + l.error + ')' : '') + '. Poi legge da solo ogni notte la posta nuova.'
+      : 'La prima volta legge l\'ultimo anno; poi ogni notte solo la posta nuova.';
+    slTimer = setTimeout(sl, busy ? 5000 : 30000);
+  }
+  $('slGo').onclick = async () => { $('gmErr').textContent = ''; try { await api('POST', '/v1/mail/learn'); } catch (err) { $('gmErr').textContent = err.message; } sl(); };
+  sl();
 
   // ---------- Collegamenti: un bottone per cosa ----------
   const PRESETS = [['linear', 'Linear', 'https://mcp.linear.app/mcp'], ['notion', 'Notion', 'https://mcp.notion.com/mcp'], ['supabase', 'Supabase', 'https://mcp.supabase.com/mcp']];

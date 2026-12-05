@@ -62,6 +62,25 @@ def _clean(plain: str, html: str) -> str:
     return re.sub(r"[ \t\r]+", " ", re.sub(r"\n\s*\n+", "\n", text)).strip()
 
 
+# dove finisce quello che ha scritto lui e comincia la mail a cui risponde, o la firma
+_QUOTED = re.compile(
+    r"^\s*(>.*|-- ?|_{10,}|-{2,} ?(original message|messaggio originale|forwarded message|messaggio inoltrato|weitergeleitete nachricht).*"
+    r"|(il giorno|il|on|am|le) .{5,160}(ha scritto|wrote|schrieb|a écrit)\s*:?|(da|from|von|de)\s?: .+@.+|inviato da (iphone|ipad).*|sent from my .*)\s*$",
+    re.IGNORECASE,
+)
+_AUTO = re.compile(r"^(accepted|declined|invitation|invito|accettato|rifiutato|out of office|risposta automatica|automatic reply)\b", re.IGNORECASE)
+
+
+def own_text(text: str, most: int = 1500) -> str:
+    """Di una email inviata, solo la parte scritta da lui: via la mail citata sotto e la firma."""
+    lines = text.replace("\r", "").split("\n")
+    for i, line in enumerate(lines):
+        if _QUOTED.match(line) or (line.rstrip().endswith(":") and i + 1 < len(lines) and lines[i + 1].lstrip().startswith(">")):
+            lines = lines[:i]
+            break
+    return " ".join(" ".join(lines).split())[:most]
+
+
 class Gmail:
     """API di Gmail con un token di aggiornamento OAuth (permesso gmail.readonly)."""
 
@@ -150,6 +169,43 @@ class Gmail:
                 when = 0
             rows.append((when, f"{mid} | {self._when(msg)} | {where}{head.get('from', '')[:60]} | {head.get('subject', '')[:120]}"))
         return rows
+
+    def sent(self, since: float, limit: int) -> list[tuple[float, str, str, str]]:
+        """La posta inviata dopo `since`, le più recenti: (quando, a chi, oggetto, testo scritto da lui)."""
+        found, page = [], ""
+        while len(found) < limit:
+            got = self._get("messages", [("q", f"in:sent -in:chats after:{int(since)}"), ("maxResults", "100"), *([("pageToken", page)] if page else [])])
+            found += got.get("messages", [])
+            page = got.get("nextPageToken", "")
+            if not page:
+                break
+        self._token()
+        with ThreadPoolExecutor(5) as pool:
+            msgs = list(pool.map(lambda m: self._get(f"messages/{m['id']}", [("format", "full")]), found[:limit]))
+        out = []
+        for msg in msgs:
+            if not msg:
+                continue
+            head, plain, html = self._headers(msg), "", ""
+            stack = [msg.get("payload", {})]
+            while stack:
+                part = stack.pop(0)
+                stack[:0] = part.get("parts", [])
+                data, kind = part.get("body", {}).get("data"), part.get("mimeType", "")
+                if part.get("filename") or not data or kind not in ("text/plain", "text/html"):
+                    continue
+                content = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+                plain, html = (plain + content, html) if kind == "text/plain" else (plain, html + content)
+            text = own_text(plain) if plain.strip() else own_text(_clean("", html))
+            if len(text) < 60 or _AUTO.match(head.get("subject", "")):
+                continue
+            try:
+                when = int(msg["internalDate"]) / 1000
+            except (KeyError, ValueError):
+                continue
+            if when > since:
+                out.append((when, " ".join(head.get("to", "").split()), " ".join(head.get("subject", "").split()), text))
+        return out
 
     def read(self, message_id: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{6,32}", message_id):

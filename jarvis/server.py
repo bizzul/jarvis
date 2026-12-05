@@ -34,6 +34,7 @@ from .reminders import Reminders
 from .routines import Routines
 from .tools import ToolBox
 from .chats import Chats
+from .sent import Sent
 from .tts import FILLERS, FILLERS_EARLY, Voice, fill_silences, strip_tags, strip_tags_stream
 from .ui_events import UiBridge
 
@@ -113,6 +114,7 @@ async def lifespan(_: FastAPI):
     live.notify = routines._notify
     glance = Glance(settings, ha, bg)
     chats = bg.chats = Chats(settings, memory)
+    sent = bg.sent = Sent(settings, memory, tools.mail, chats)
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
@@ -139,7 +141,7 @@ async def lifespan(_: FastAPI):
     house.start()
     extras.start()
     ui_bridge.start()
-    state.update(chats=chats, live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(sent=sent, chats=chats, live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
     await tools.paperclip.stop()
@@ -1013,6 +1015,20 @@ async def google_get() -> dict:
     boxes = mail.boxes()
     errors = await asyncio.gather(*(asyncio.to_thread(b.check) for b in boxes.values()))  # permesso tolto, password cambiata
     return {"client": bool(google.client()), "redirect": google.redirect, "accounts": [{**row, "error": e[:200]} for row, e in zip(mail.listing(), errors)]}
+
+
+@app.get("/v1/mail/learn", dependencies=[Depends(auth)])
+async def mail_learn_get() -> dict:
+    s = state["sent"]
+    return {"boxes": list(s.boxes()), "last": s.last, "progress": s.progress}
+
+
+@app.post("/v1/mail/learn", dependencies=[Depends(auth)])
+async def mail_learn() -> dict:
+    """Legge la posta inviata con il modello di casa e ne ricava ricordi. Va avanti da sola."""
+    if not state["sent"].boxes():
+        raise HTTPException(400, "Serve almeno una casella collegata con il login Google.")
+    return state["sent"].start()
 
 
 class ImapIn(BaseModel):
