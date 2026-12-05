@@ -440,7 +440,7 @@ class TV:
         scored = []
         for it in items:
             have = _norm(it["title"])
-            score = 1.0 if have == want else 0.9 if want and (want in have or have in want) else difflib.SequenceMatcher(None, want, have).ratio()
+            score = 1.0 if have == want else 0.95 if want and want in have else 0.85 if have and have in want else difflib.SequenceMatcher(None, want, have).ratio()
             if score >= 0.72:
                 scored.append((score, -abs(len(have) - len(want)), it))
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
