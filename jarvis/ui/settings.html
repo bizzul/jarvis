@@ -132,7 +132,7 @@
   <div id="guestList"></div>
 
   <h1 id="posta" style="margin-top:38px">Posta</h1>
-  <p class="lead">Jarvis può leggere la tua Gmail quando glielo chiedi. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
+  <p class="lead">Jarvis può leggere le tue caselle Gmail e Google Workspace quando glielo chiedi, anche più d'una insieme. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
   <div class="card" id="gm" aria-live="polite">
     <div class="row"><b id="gmState">Carico…</b><span id="gmErr" class="bad" role="alert"></span></div>
     <div id="gmSetup" hidden style="margin-top:14px">
@@ -150,7 +150,8 @@
         <div class="full row"><button class="primary">Salva</button></div>
       </form>
     </div>
-    <div class="row" id="gmActions" hidden style="margin-top:14px"><button class="primary" id="gmLink">Collega Gmail</button><button id="gmUnlink">Scollega</button><button id="gmChange">Cambia client</button></div>
+    <ul class="tools" id="gmBoxes" style="margin-top:12px"></ul>
+    <div class="row" id="gmActions" hidden style="margin-top:14px"><button class="primary" id="gmLink">Collega Gmail</button><button id="gmChange">Cambia client</button></div>
   </div>
 
   <h1 style="margin-top:38px">WhatsApp</h1>
@@ -263,20 +264,26 @@
     let d;
     try { d = await api('GET', '/v1/google'); } catch (e) { $('gmState').textContent = 'Non disponibile'; return; }
     const setup = !d.client || gmEdit;
-    $('gmState').textContent = d.connected ? 'Collegata' + (d.address ? ': ' + d.address : '') : d.client ? 'Non collegata' : 'Da preparare';
-    $('gmState').className = d.connected && !d.error ? 'ok' : '';
-    $('gmErr').textContent = d.error || (d.redirect === '' ? 'Manca l\'indirizzo pubblico di Jarvis: Google non torna su un indirizzo di casa.' : '');
+    const boxes = d.accounts || [];
+    $('gmState').textContent = boxes.length ? (boxes.length === 1 ? 'Una casella collegata' : boxes.length + ' caselle collegate') : d.client ? 'Nessuna casella collegata' : 'Da preparare';
+    $('gmState').className = boxes.length && !boxes.some((b) => b.error) ? 'ok' : '';
+    if (d.redirect === '') $('gmErr').textContent = 'Manca l\'indirizzo pubblico di Jarvis: Google non torna su un indirizzo di casa.';
+    $('gmBoxes').replaceChildren(...boxes.map((b) => {
+      const li = document.createElement('li'), row = document.createElement('div'), off = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Scollega' });
+      row.className = 'row';
+      const name = Object.assign(document.createElement('span'), { className: 'grow', textContent: b.address });
+      if (b.error) name.append(Object.assign(document.createElement('small'), { className: 'bad', textContent: ' · va ricollegata' }));
+      off.onclick = gmDo(async () => { if (confirm('Scollegare ' + b.address + '? Jarvis non potrà più leggerla.')) await api('POST', '/v1/google/unlink', { address: b.address }); });
+      row.append(name, off); li.append(row); return li;
+    }));
     $('gmSetup').hidden = !setup;
     $('gmRedirect').value = d.redirect || '';
     $('gmActions').hidden = !d.client || gmEdit;
-    $('gmLink').textContent = d.connected ? 'Ricollega' : 'Collega Gmail';
-    $('gmLink').className = d.connected && !d.error ? '' : 'primary';
-    $('gmUnlink').hidden = !d.connected;
+    $('gmLink').textContent = boxes.length ? 'Collega un\'altra casella' : 'Collega Gmail';
   }
   const gmDo = (fn) => async (e) => { e.preventDefault(); $('gmErr').textContent = ''; try { await fn(); await gm(); } catch (err) { $('gmErr').textContent = err.message; } };
   $('gmClient').onsubmit = gmDo(async () => { await api('PUT', '/v1/google/client', { client_id: $('gmId').value, client_secret: $('gmSecret').value }); $('gmSecret').value = ''; gmEdit = false; });
   $('gmLink').onclick = gmDo(async () => { location.href = (await api('POST', '/v1/google/start', { back: location.origin })).url; });
-  $('gmUnlink').onclick = gmDo(async () => { if (confirm('Scollegare Gmail? Jarvis non potrà più leggere la posta.')) await api('POST', '/v1/google/unlink'); });
   $('gmChange').onclick = gmDo(async () => { gmEdit = true; });
   $('gmCopy').onclick = async () => { $('gmRedirect').select(); try { await navigator.clipboard.writeText($('gmRedirect').value); $('gmCopy').textContent = 'Copiato'; } catch { document.execCommand('copy'); } };
   gm();

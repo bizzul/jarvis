@@ -21,6 +21,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from .config import Settings
+from .google_auth import token_files
 from .net import _SSL
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
@@ -78,6 +79,14 @@ class Gmail:
             self._address = self._get("profile", []).get("emailAddress", "")
         return self._address
 
+    def check(self) -> str:
+        """Vuoto se il permesso vale ancora, altrimenti il perché."""
+        try:
+            self._token()
+            return ""
+        except RuntimeError as err:
+            return str(err)
+
     def _token(self) -> str:
         if time.time() < self._expires:
             return self._access
@@ -121,7 +130,8 @@ class Gmail:
         except Exception:  # noqa: BLE001
             return "?"
 
-    def list(self, query: str, unread_only: bool, limit: int) -> str:
+    def rows(self, query: str, unread_only: bool, limit: int, box: str = "") -> list[tuple[int, str]]:
+        """(quando, riga) per ogni messaggio. Con `box` l'id porta davanti la casella, e la riga la nomina."""
         q = " ".join(x for x in ("in:inbox", "is:unread" if unread_only else "", query) if x)
         found = self._get("messages", [("q", q), ("maxResults", str(max(1, min(limit, 25))))]).get("messages", [])
         self._token()  # rinnovato una volta sola, prima delle richieste in parallelo
@@ -133,8 +143,13 @@ class Gmail:
             if not msg:
                 continue
             head = self._headers(msg)
-            rows.append(f"{msg['id']} | {self._when(msg)} | {head.get('from', '')[:60]} | {head.get('subject', '')[:120]}")
-        return NOTICE + ("\n".join(rows) or "nessun messaggio")
+            mid, where = (f"{box}:{msg['id']}", f"{box} | ") if box else (msg["id"], "")
+            try:
+                when = int(msg["internalDate"])
+            except (KeyError, ValueError):
+                when = 0
+            rows.append((when, f"{mid} | {self._when(msg)} | {where}{head.get('from', '')[:60]} | {head.get('subject', '')[:120]}"))
+        return rows
 
     def read(self, message_id: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{6,32}", message_id):
@@ -170,11 +185,21 @@ class Gmail:
 class Mail:
     def __init__(self, settings: Settings) -> None:
         self.s = settings
-        self.gmail = Gmail(Path(settings.data_dir) / "google.json")
+        self._gmail: dict[Path, Gmail] = {}
+
+    def boxes(self) -> dict[str, Gmail]:
+        """Le caselle Gmail collegate, per indirizzo. Si rilegge ogni volta: una casella appena collegata c'è subito."""
+        files = token_files(self.s.data_dir)
+        self._gmail = {path: self._gmail.get(path) or Gmail(path) for path in files.values()}
+        return {address: self._gmail[path] for address, path in files.items()}
+
+    def reset(self) -> None:
+        """Dopo un collegamento o uno scollegamento: niente resta in mano dal permesso di prima."""
+        self._gmail = {}
 
     @property
     def enabled(self) -> bool:
-        return self.gmail.path.exists() or bool(self.s.mail_user and self.s.mail_password)
+        return bool(token_files(self.s.data_dir)) or bool(self.s.mail_user and self.s.mail_password)
 
     def _open(self) -> imaplib.IMAP4_SSL:
         box = imaplib.IMAP4_SSL(self.s.mail_host, 993, timeout=20)
@@ -182,10 +207,25 @@ class Mail:
         box.select("INBOX", readonly=True)
         return box
 
-    def list(self, query: str = "", unread_only: bool = True, limit: int = 10) -> str:
-        """Righe 'id | data | mittente | oggetto', dal più recente."""
-        if self.gmail.path.exists():
-            return self.gmail.list(query, unread_only, limit)
+    def list(self, query: str = "", unread_only: bool = True, limit: int = 10, account: str = "") -> str:
+        """Righe 'id | data | mittente | oggetto', dal più recente. Con più caselle: 'id | data | casella | mittente | oggetto'."""
+        boxes = self.boxes()
+        if boxes:
+            want = account.strip().lower()
+            chosen = {a: g for a, g in boxes.items() if want in a} if want else boxes
+            if not chosen:
+                return f"nessuna casella collegata con «{account}». Collegate: {', '.join(boxes)}"
+            limit = max(1, min(limit, 25))
+            rows, down = [], []
+            for address, gmail in chosen.items():
+                try:
+                    rows += gmail.rows(query, unread_only, limit, address if len(boxes) > 1 else "")
+                except RuntimeError as err:  # una casella col permesso tolto non nasconde le altre
+                    if len(chosen) == 1:
+                        raise
+                    down.append(f"({address} non si riesce a leggere: {err})")
+            rows.sort(key=lambda r: -r[0])
+            return NOTICE + ("\n".join([r for _, r in rows[:limit]] + down) or "nessun messaggio")
         box = self._open()
         try:
             if "gmail" in self.s.mail_host:  # ricerca con la sintassi di Gmail
@@ -211,8 +251,13 @@ class Mail:
             box.logout()
 
     def read(self, message_id: str) -> str:
-        if self.gmail.path.exists():
-            return self.gmail.read(message_id)
+        boxes = self.boxes()
+        if boxes:
+            address, _, mid = message_id.strip().rpartition(":")
+            gmail = boxes.get(address.lower()) if address else next(iter(boxes.values())) if len(boxes) == 1 else None
+            if not gmail:
+                raise ValueError("id non valido: usa quello restituito da mail_list, con la casella davanti")
+            return gmail.read(mid)
         if not message_id.isdigit():
             raise ValueError("id non valido: usa quello restituito da mail_list")
         box = self._open()

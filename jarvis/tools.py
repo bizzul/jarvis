@@ -119,12 +119,14 @@ TIMER = _tool(
 MAIL_LIST = _tool(
     "mail_list",
     "Elenca le email nella posta in arrivo, dalla più recente: righe 'id | data | mittente | oggetto'. "
+    "Se le caselle collegate sono più d'una le guarda tutte insieme e ogni riga dice anche la casella. "
     "Di base solo le non lette. query filtra con la sintassi di ricerca di Gmail (es. 'from:mario', "
     "'newer_than:2d', 'fattura'). Sola lettura: non segna nulla come letto.",
     {
         "query": {"type": "string", "description": "Filtro di ricerca, vuoto per tutte."},
         "unread_only": {"type": "boolean", "description": "true (predefinito) = solo non lette."},
         "limit": {"type": "integer", "description": "Quante al massimo (predefinito 10, massimo 25)."},
+        "account": {"type": "string", "description": "Solo una casella: il suo indirizzo o un pezzo (es. 'gmail'). Vuoto = tutte."},
     },
     [],
 )
@@ -727,8 +729,8 @@ class ToolBox:
     async def _paperclip_replies(self) -> str:
         return self.paperclip.replies()
 
-    async def _mail_list(self, query: str = "", unread_only: bool = True, limit: int = 10) -> str:
-        return await asyncio.to_thread(self.mail.list, query, unread_only, limit)
+    async def _mail_list(self, query: str = "", unread_only: bool = True, limit: int = 10, account: str = "") -> str:
+        return await asyncio.to_thread(self.mail.list, query, unread_only, limit, account)
 
     async def _mail_read(self, message_id: str) -> str:
         return await asyncio.to_thread(self.mail.read, message_id)

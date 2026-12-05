@@ -994,14 +994,9 @@ class GoogleStart(BaseModel):
 
 @app.get("/v1/google", dependencies=[Depends(auth)])
 async def google_get() -> dict:
-    gmail = state["brain"].tools.mail.gmail
-    out = {"client": bool(google.client()), "redirect": google.redirect, "connected": google.token_path.exists(), "address": "", "error": ""}
-    if out["connected"]:
-        try:
-            out["address"] = await asyncio.to_thread(gmail.address)
-        except Exception as err:  # noqa: BLE001 - permesso tolto da Google, rete giù
-            out["error"] = str(err)[:200]
-    return out
+    boxes = state["brain"].tools.mail.boxes()
+    errors = await asyncio.gather(*(asyncio.to_thread(g.check) for g in boxes.values()))  # permesso tolto da Google, scaduto
+    return {"client": bool(google.client()), "redirect": google.redirect, "accounts": [{"address": a, "error": e[:200]} for a, e in zip(boxes, errors)]}
 
 
 @app.put("/v1/google/client", dependencies=[Depends(auth)])
@@ -1049,16 +1044,21 @@ async def google_callback(state_: str = Query("", alias="state"), code: str = ""
     except Exception as err:  # noqa: BLE001
         log.warning("collegamento Gmail non riuscito: %s", err)
         return _google_page("Gmail non collegata", str(err)[:300], back)
-    state["brain"].tools.mail.gmail.reset()
-    log.info("Gmail collegata dalla pagina delle impostazioni")
+    state["brain"].tools.mail.reset()
+    log.info("una casella Gmail collegata dalla pagina delle impostazioni")
     return RedirectResponse(f"{back}/settings#posta", 303) if back else _google_page("Gmail collegata", "Jarvis ora può leggere la posta, in sola lettura.", "")
 
 
+class GoogleUnlink(BaseModel):
+    address: str
+
+
 @app.post("/v1/google/unlink", dependencies=[Depends(auth)])
-async def google_unlink() -> dict:
-    await asyncio.to_thread(google.unlink)
-    state["brain"].tools.mail.gmail.reset()
-    log.info("Gmail scollegata")
+async def google_unlink(body: GoogleUnlink) -> dict:
+    if not await asyncio.to_thread(google.unlink, body.address):
+        raise HTTPException(404, "casella non collegata")
+    state["brain"].tools.mail.reset()
+    log.info("una casella Gmail scollegata")
     return {"ok": True}
 
 
