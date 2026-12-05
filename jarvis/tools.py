@@ -247,7 +247,7 @@ MUSIC = _tool(
         "kind": {"type": "string", "enum": ["any", "track", "album", "artist", "playlist"],
                  "description": "Che cosa è la query: artist per un artista (query = solo il nome), track, album, playlist; any se non è chiaro."},
         "where": {"type": "string", "description": "Speaker o gruppo, es. 'Everywhere' (tutte le Alexa). Vuoto = dove sta già suonando, altrimenti tutta la casa."},
-        "volume": {"type": "integer", "description": "0-100 (solo volume)."},
+        "volume": {"type": "integer", "description": "0-100. Con volume: il livello da mettere (where = quale speaker, vuoto = dove suona). Con play: il volume a cui far partire la musica, in una sola chiamata."},
     },
     ["action"],
 )

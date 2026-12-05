@@ -144,6 +144,33 @@ class Music:
             tick += 1
         return there()
 
+    async def _volume(self, level: int, where: str = "") -> str:
+        """Regola il volume. Un display Cast lo si regola direttamente, anche a musica ferma; gli altri speaker solo
+        attraverso Spotify, che lo accetta soltanto per lo speaker su cui sta suonando (e non per tutti)."""
+        devices, player = self.devices(), self.player()
+        target = self._pick(where) if where.strip() else None
+        if where.strip() and not target:
+            return f"non conosco lo speaker '{where}'. Disponibili: " + ", ".join(devices)
+        for _ in range(16):  # chiesto insieme a «metti…»: si aspetta che la musica parta, fino a 8 secondi
+            if target or self._now()["state"] == "playing":
+                break
+            await asyncio.sleep(0.5)
+        now = self._now()
+        name = target[0] if target else (now["source"] or "")
+        if name in self._casts() and not devices.get(name, "").endswith("_spotcast"):
+            await self.ha.call_service("media_player", "volume_set", {"entity_id": devices[name], "volume_level": level / 100})
+            return f"volume a {level} su {name}"
+        if now["state"] not in ("playing", "paused"):
+            return "Spotify è fermo: il volume si può regolare solo mentre suona"
+        if target and name != now["source"]:
+            return f"Spotify sta suonando su {now['source']}, non su {name}: posso regolare solo lo speaker su cui suona"
+        try:
+            await self.ha.call_service("media_player", "volume_set", {"entity_id": player, "volume_level": level / 100})
+        except RuntimeError as err:
+            log.warning("spotify: volume non accettato su %s: %s", name, err)
+            return f"{name or 'questo speaker'} non lascia regolare il volume da Spotify: va cambiato sullo speaker"
+        return f"volume a {level}" + (f" su {name}" if name else "")
+
     # ---------- Comandi ----------
 
     async def run(self, action: str, query: str = "", kind: str = "any", where: str = "", volume: int | None = None) -> str:
@@ -162,8 +189,7 @@ class Music:
             if action == "volume":
                 if volume is None:
                     return "manca il volume (0-100)"
-                await self.ha.call_service("media_player", "volume_set", {"entity_id": player, "volume_level": max(0, min(100, volume)) / 100})
-                return f"volume a {max(0, min(100, volume))}"
+                return await self._volume(max(0, min(100, volume)), where)
             service = {"pause": "media_pause", "resume": "media_play", "next": "media_next_track", "previous": "media_previous_track"}[action]
             await self.ha.call_service("media_player", service, {"entity_id": player})
             await asyncio.sleep(1.5)
@@ -196,7 +222,8 @@ class Music:
                     await asyncio.sleep(2)
                     continue
                 if await self._settled(name, entity_id, 11, before if attempt == 1 else None):
-                    return f"in riproduzione su {name}. " + self._describe(name)
+                    loud = f" {await self._volume(max(0, min(100, volume)), name)}." if volume is not None else ""
+                    return f"in riproduzione su {name}.{loud} " + self._describe(name)
                 log.warning("spotify: dopo play_from_search niente musica su %s (tentativo %d)", name, attempt)
             return f"ho chiesto a Spotify di suonare '{query}' su {name}, ma non risulta partito. " + self._describe()
         return f"azione sconosciuta: {action}"
