@@ -148,10 +148,10 @@ class Chats:
 
     # ---------- Leggere, in casa ----------
 
-    async def _local(self, prompt: str, schema: dict, wait: float = 90) -> dict:
+    async def _local(self, prompt: str, schema: dict, wait: float = 90, predict: int = 500) -> dict:
         if not self.s.vision_url:
             raise RuntimeError("modello di casa non configurato")
-        body = {"model": self.s.vision_model, "stream": False, "think": False, "options": {"temperature": 0, "num_predict": 500},
+        body = {"model": self.s.vision_model, "stream": False, "think": False, "options": {"temperature": 0, "num_predict": predict},
                 "messages": [{"role": "user", "content": prompt}], "format": schema}
         async with net.session(wait) as http, http.post(self.s.vision_url.rstrip("/") + "/api/chat", json=body) as resp:
             if resp.status >= 400:

@@ -146,6 +146,13 @@ MAIL_WAITING = _tool(
     {},
     [],
 )
+MEETING_NOTES = _tool(
+    "meeting_notes",
+    "Appunti delle sue riunioni e telefonate registrate con Plaud: per ognuna la data, di cosa si è parlato, cosa si è deciso, cosa deve "
+    "fare lui e cosa gli altri. Usalo quando chiede cosa si è deciso in una riunione, cosa doveva fare dopo un incontro, o un riepilogo delle riunioni.",
+    {"days": {"type": "integer", "description": "Quanti giorni indietro guardare (predefinito 14, massimo 120)."}},
+    [],
+)
 MAIL_DEADLINES = _tool(
     "mail_deadlines",
     "Pacchi e scadenze dalla posta: i pacchi che gli devono arrivare, con la consegna prevista, e le fatture ancora da pagare, con importo "
@@ -535,14 +542,14 @@ EXTRA_TOOLS = [
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
 
 
 class ToolBox:
     def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory) -> None:
         self.s, self.ha, self.memory = settings, ha, memory
         self.mail = Mail(settings)
-        self.skills = self.waiting = self.deadlines = None  # messi dal server: le skill accese e chi aspetta una risposta
+        self.skills = self.waiting = self.deadlines = self.meetings = None  # messi dal server: le skill accese e chi aspetta una risposta
         self.mcp = McpHub(settings.data_dir, settings.public_url or "")
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
@@ -788,6 +795,11 @@ class ToolBox:
         if not self.skills.on("parcels"):
             return "la skill «Pacchi e scadenze» è spenta: si accende dalla pagina Skill"
         return await self.deadlines.text()
+
+    async def _meeting_notes(self, days: int = 14) -> str:
+        if not self.skills.on("meetings"):
+            return "la skill «Appunti delle riunioni» è spenta: si accende dalla pagina Skill"
+        return await self.meetings.text(days)
 
     async def _home_overview(self) -> str:
         return self.ha.overview()
