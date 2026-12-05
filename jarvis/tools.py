@@ -269,7 +269,7 @@ TV_TOOL = _tool(
     "tv",
     "Film, serie e video sulle TV di casa (Apple TV): Plex, YouTube, Netflix e le altre app. Usalo quando nomina la TV, la Apple TV, "
     "un film, una serie o un'app della TV; lo strumento youtube invece è per lo schermo di Jarvis. play avvia: service=plex con "
-    "query = titolo del film o della serie (dalle librerie di casa); service=youtube con query (parte il primo risultato) oppure "
+    "query = titolo del film o della serie (dalle librerie di casa; per un episodio preciso aggiungi season ed episode); service=youtube con query (parte il primo risultato) oppure "
     "index dopo una ricerca; service=netflix con title_id se si conosce il numero del titolo, altrimenti con query apre Netflix "
     "sulla ricerca e il titolo va scelto col telecomando. search con youtube apre la ricerca sulla TV e ti dà la lista "
     "numerata; search con plex dice solo se un titolo c'è nelle librerie, senza toccare la TV. open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
@@ -278,6 +278,8 @@ TV_TOOL = _tool(
     {
         "action": {"type": "string", "enum": ["play", "search", "open", "pause", "resume", "stop", "next", "previous", "forward", "back", "volume", "on", "off", "status", "devices"]},
         "service": {"type": "string", "enum": ["plex", "youtube", "netflix"], "description": "Da dove (play e search)."},
+        "season": {"type": "integer", "description": "Solo plex, per una serie: numero della stagione."},
+        "episode": {"type": "integer", "description": "Solo plex, per una serie: numero dell'episodio nella stagione."},
         "query": {"type": "string", "description": "Titolo o cosa cercare."},
         "index": {"type": "integer", "description": "Numero nella lista dell'ultima ricerca YouTube, da 1."},
         "title_id": {"type": "string", "description": "Solo Netflix: numero del titolo o link netflix.com/title/..., se lui lo dà. Non inventarlo."},
@@ -539,7 +541,7 @@ class ToolBox:
         self.guest_link = None  # crea l'accesso per un ospite: lo collega il server
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
-        self.tv = TV(ha)  # film, serie e video sulle Apple TV
+        self.tv = TV(ha, settings.tmdb_key)  # film, serie e video sulle Apple TV
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
@@ -575,8 +577,8 @@ class ToolBox:
             return "schermo non disponibile"
         return await self.video.run(action, query, index)
 
-    async def _tv(self, action: str, service: str = "", query: str = "", index: int = 0, app: str = "", where: str = "", volume: int | None = None, title_id: str = "") -> str:
-        return await self.tv.run(action, service, query, index, app, where, volume, title_id)
+    async def _tv(self, action: str, service: str = "", query: str = "", index: int = 0, app: str = "", where: str = "", volume: int | None = None, title_id: str = "", season: int = 0, episode: int = 0) -> str:
+        return await self.tv.run(action, service, query, index, app, where, volume, title_id, season, episode)
 
     async def _schedule_add(self, at: str, say: str = "", domain: str = "", service: str = "", entity_id: list[str] | None = None, data: dict | None = None) -> str:
         return self.house.schedule(at, say, domain, service, entity_id, data)
