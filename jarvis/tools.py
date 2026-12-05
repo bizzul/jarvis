@@ -13,6 +13,7 @@ from .ha import HomeAssistant
 from .mail import Mail
 from .mcp_client import McpHub
 from .media import Music, Video
+from .tv import TV
 from .paperclip import Paperclip
 from .travel import Travel
 from .visitors import Visitors
@@ -264,6 +265,28 @@ YOUTUBE = _tool(
     },
     ["action"],
 )
+TV_TOOL = _tool(
+    "tv",
+    "Film, serie e video sulle TV di casa (Apple TV): Plex, YouTube, Netflix e le altre app. Usalo quando nomina la TV, la Apple TV, "
+    "un film, una serie o un'app della TV; lo strumento youtube invece è per lo schermo di Jarvis. play avvia: service=plex con "
+    "query = titolo del film o della serie (dalle librerie di casa); service=youtube con query (parte il primo risultato) oppure "
+    "index dopo una ricerca; service=netflix con title_id se si conosce il numero del titolo, altrimenti con query apre Netflix "
+    "sulla ricerca e il titolo va scelto col telecomando. search (solo youtube) apre la ricerca sulla TV e ti dà la lista "
+    "numerata. open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
+    "volume (0-100), on, off, status (cosa sta andando), devices. Il risultato dice che cosa è successo davvero sulla TV: "
+    "riferiscilo com'è, e se dice che non è partito o che ha solo aperto l'app o la ricerca, dì quello, non 'fatto'.",
+    {
+        "action": {"type": "string", "enum": ["play", "search", "open", "pause", "resume", "stop", "next", "previous", "forward", "back", "volume", "on", "off", "status", "devices"]},
+        "service": {"type": "string", "enum": ["plex", "youtube", "netflix"], "description": "Da dove (play e search)."},
+        "query": {"type": "string", "description": "Titolo o cosa cercare."},
+        "index": {"type": "integer", "description": "Numero nella lista dell'ultima ricerca YouTube, da 1."},
+        "title_id": {"type": "string", "description": "Solo Netflix: numero del titolo o link netflix.com/title/..., se lui lo dà. Non inventarlo."},
+        "app": {"type": "string", "description": "Nome dell'app (solo open)."},
+        "where": {"type": "string", "description": "Quale TV, per nome o stanza. Vuoto = quella della stanza in cui si trova, o l'unica che c'è."},
+        "volume": {"type": "integer", "description": "0-100 (solo volume)."},
+    },
+    ["action"],
+)
 CHECK_REPORT = _tool(
     "check_report",
     "Chiude un controllo fatto più tardi: la frase da dirgli, oppure tra quanto riguardare.",
@@ -493,7 +516,7 @@ EXTRA_TOOLS = [
         ["room"],
     ),
 ]
-CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
+CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
 _SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
@@ -516,6 +539,7 @@ class ToolBox:
         self.guest_link = None  # crea l'accesso per un ospite: lo collega il server
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
+        self.tv = TV(ha)  # film, serie e video sulle Apple TV
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
@@ -550,6 +574,9 @@ class ToolBox:
         if self.video is None:
             return "schermo non disponibile"
         return await self.video.run(action, query, index)
+
+    async def _tv(self, action: str, service: str = "", query: str = "", index: int = 0, app: str = "", where: str = "", volume: int | None = None, title_id: str = "") -> str:
+        return await self.tv.run(action, service, query, index, app, where, volume, title_id)
 
     async def _schedule_add(self, at: str, say: str = "", domain: str = "", service: str = "", entity_id: list[str] | None = None, data: dict | None = None) -> str:
         return self.house.schedule(at, say, domain, service, entity_id, data)

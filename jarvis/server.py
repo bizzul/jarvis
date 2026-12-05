@@ -532,6 +532,7 @@ async def converse(body: ConverseIn) -> StreamingResponse:
         tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
         if video := state["brain"].tools.video:
             video.origin, video.room = body.client or "", body.room or ""  # lista e video: alla pagina che ha chiesto, o al display di quella stanza
+        state["brain"].tools.tv.room = body.room or ""  # la TV della stanza da cui parla
         image = None
         if body.image:
             try:
