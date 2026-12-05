@@ -52,9 +52,19 @@ class Music:
         out = {}
         for entity_id, s in self.ha.states.items():
             if entity_id.startswith("media_player.") and entity_id.endswith("_spotcast"):
-                name = str(s.get("attributes", {}).get("friendly_name") or entity_id)
-                out[name.split(" - ", 1)[-1].strip()] = entity_id
+                a = s.get("attributes", {})
+                name = str(a.get("friendly_name") or entity_id).split(" - ", 1)[-1].strip()
+                out[name] = (self._cast(name) if str(a.get("type") or "").startswith("Cast") else None) or entity_id
         return out
+
+    def _cast(self, name: str) -> str | None:
+        """Il display Google Cast con quel nome. A Spotcast va dato lui: solo così apre Spotify sul display,
+        mentre con la sua entità «_spotcast» si limita a cercarlo tra i dispositivi già accesi su Spotify."""
+        for entity_id, s in self.ha.states.items():
+            if entity_id.startswith("media_player.") and not entity_id.endswith("_spotcast") and not entity_id.startswith("media_player.spotify_"):
+                if str(s.get("attributes", {}).get("friendly_name") or "").strip() == name:
+                    return entity_id
+        return None
 
     def player(self) -> str | None:
         """L'entità Spotify di Home Assistant (stato, sorgente, comandi)."""
