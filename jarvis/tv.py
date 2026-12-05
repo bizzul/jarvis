@@ -177,8 +177,9 @@ class TV:
             now = self._now(tv)
             return self._front(tv, service) and (now["title"], now["stamp"]) != (before["title"], before["stamp"])
 
-        # il secondo OK serve alla scelta del profilo di YouTube e Netflix; in Plex aprirebbe un titolo a caso
-        for press in range(0 if inside or not tv["remote"] else 2 if plays and service != "plex" else 1):
+        # gli OK servono alla conferma di tvOS e alla scelta del profilo di YouTube e Netflix; in Plex farebbero
+        # partire il titolo che capita sotto il cursore, quindi lì non si preme mai
+        for press in range(0 if inside or not tv["remote"] or service == "plex" else 2 if plays else 1):
             if await self._until(fresh, 4 if press == 0 else 6, tv["player"]):
                 break
             log.info("tv: nessun segno da %s, premo OK (%d)", tv["name"], press + 1)
@@ -345,17 +346,35 @@ class TV:
             note = " (in Plex ci sono anche: " + ", ".join(f["title"] for f in found[1:4]) + ")"
         if not await self._wake(tv):
             return self._unreachable(tv)
-        url = f"plex://play/?metadataKey={quote('/library/metadata/' + item['key'], safe='')}&metadataType={1 if item['type'] == 'movie' else 2}&server={item['server']}"
+        def on_air() -> bool:  # la TV sta riproducendo proprio quel titolo, da Plex
+            now = self._now(tv)
+            said = _norm(" ".join(str(x) for x in (now["title"], now["series"], now["artist"]) if x))
+            return self._front(tv, "plex") and now["state"] in ACTIVE and bool(said) and (_norm(item["title"]) in said or said in _norm(item["title"]))
+
+        tried = []
+        # 1) l'app Plex della TV, quando Home Assistant la vede come lettore e accetta comandi
+        client = next((e for e, st in self.ha.states.items() if e.startswith("media_player.plex_") and "apple_tv" in e and st.get("state") not in GONE), None)
+        if client:
+            try:
+                await self.ha.call_service("media_player", "play_media", {"entity_id": client, "media_content_type": item["type"], "media_content_id": '{"plex_key": %s}' % item["key"]})
+                if await self._until(on_air, 20, tv["player"], client):
+                    return f"partito da Plex su {tv['name']}: " + self._describe(tv) + note
+                tried.append("l'app Plex ha ricevuto il comando ma il titolo non è partito")
+            except RuntimeError as err:
+                log.info("tv: l'app Plex non accetta comandi: %s", err)
+                tried.append("l'app Plex della TV non accetta comandi da fuori")
+        # 2) il link diretto (alcune versioni dell'app Plex per Apple TV lo ignorano)
+        url = f"plex://play/?metadataKey={quote('/library/metadata/' + item['key'], safe='')}&server={item['server']}"
         try:
-            how = await self._open(tv, url, "plex", True)
+            await self._open(tv, url, "plex", True)
         except RuntimeError as err:
-            return f"{tv['name']} non ha accettato il link di Plex per '{item['title']}': {err}"
-        if how == "playing":
-            return f"partito da Plex su {tv['name']}: " + self._describe(tv) + f" (chiesto: {item['title']}){note}"
-        if how == "front":
-            return f"Plex è aperto su {tv['name']} su '{item['title']}', ma non risulta in riproduzione{note}. " + self._describe(tv)
-        return (f"ho mandato a {tv['name']} '{item['title']}' di Plex e la TV l'ha accettato, ma non risulta partito: Plex può essere fermo sulla scelta dell'utente o sulla "
-                f"pagina del titolo, e lì serve il telecomando{note}. " + self._describe(tv))
+            tried.append(f"la TV ha rifiutato il link di Plex ({err})")
+        else:
+            if await self._until(on_air, 15, tv["player"]):
+                return f"partito da Plex su {tv['name']}: " + self._describe(tv) + note
+            tried.append("la TV ha accettato il link di Plex ma il titolo non è partito")
+        return (f"'{item['title']}' c'è in Plex{note}, ma non sono riuscito a farlo partire su {tv['name']}: " + "; ".join(tried) + ". Plex è aperto sulla TV: il titolo va "
+                "avviato col telecomando. Non dire che è partito. " + self._describe(tv))
 
     # ---------- App e comandi ----------
 
