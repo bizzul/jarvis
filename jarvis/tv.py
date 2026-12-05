@@ -7,6 +7,9 @@
 - Infuse: se sulla TV c'è Infuse (collegato al server Plex), i titoli di Plex partono da lì, con i link
   ufficiali `infuse://movie/<id TMDB>?play` e `infuse://series/<id>-<stagione>-<episodio>?play`. Il numero
   di TMDB si cerca per titolo (TMDB con la chiave JARVIS_TMDB_KEY, altrimenti Wikidata): esce solo il titolo.
+- Jellyfin: se in Home Assistant c'è l'integrazione Jellyfin, film e serie di casa partono da lì: il titolo
+  si cerca nelle librerie sfogliate da Home Assistant e si avvia sull'app Swiftfin della TV, che Home
+  Assistant vede come lettore e che accetta comandi. Si controlla che il lettore riproduca proprio quel titolo.
 - Plex: il titolo si cerca nelle librerie che Home Assistant vede (integrazione Plex, sfogliata da un
   lettore qualsiasi che la offre) e si apre sulla TV con un link `plex://play/?metadataKey=...`. L'app Plex
   della Apple TV non si fa comandare da Home Assistant come lettore.
@@ -33,6 +36,7 @@ APPS = {  # servizio -> (nome dell'app, identificativo su tvOS)
     "netflix": ("Netflix", "com.netflix.Netflix"),
     "plex": ("Plex", "com.plexapp.plex"),
     "infuse": ("Infuse", "com.firecore.infuse"),
+    "jellyfin": ("Swiftfin", "org.jellyfin.swiftfin"),
 }
 GONE = (None, "off", "unknown", "unavailable")  # Home Assistant non è collegato alla TV
 ACTIVE = ("playing", "buffering")
@@ -58,6 +62,8 @@ class TV:
         self._library: tuple[float, list[dict]] | None = None  # i titoli di Plex, riletti ogni quarto d'ora
         self._door = ""  # il lettore da cui si sfoglia Plex
         self._ids: dict[tuple[str, str], tuple[int, str]] = {}  # (tipo, titolo) -> numero e titolo su TMDB
+        self._jf: list[str] = []  # i lettori dell'integrazione Jellyfin (le app Swiftfin e simili)
+        self._jf_library: tuple[float, list[dict]] | None = None
 
     # ---------- Cosa c'è in casa ----------
 
@@ -74,6 +80,7 @@ class TV:
         for e in registry:
             if e.get("platform") == "apple_tv" and not e.get("disabled_by") and e.get("device_id"):
                 devices.setdefault(e["device_id"], {})[e["entity_id"].split(".")[0]] = e["entity_id"]
+        self._jf = [e["entity_id"] for e in registry if e.get("platform") == "jellyfin" and not e.get("disabled_by") and e["entity_id"].startswith("media_player.")]
         tvs = []
         for d in devices.values():
             player = d.get("media_player")
@@ -270,6 +277,110 @@ class TV:
             return f"{tv['name']} non ha accettato il link di Netflix ({err}). Non ho aperto niente"
         return (f"ho mandato a {tv['name']} Netflix con la ricerca di '{query}' e la TV l'ha accettato. Da qui non vedo lo schermo né il catalogo di Netflix: non posso scegliere "
                 "né avviare il titolo, va scelto col telecomando (se Netflix chiede il profilo, la ricerca può non comparire). Non dire che il titolo è partito.")
+
+    # ---------- Jellyfin ----------
+
+    def _jf_state(self, entity: str) -> dict:
+        s = self.ha.states.get(entity, {})
+        return {"state": s.get("state"), **{k: s.get("attributes", {}).get(k) for k in ("media_content_id", "media_title", "media_series_title", "media_position_updated_at")}}
+
+    def _jf_player(self, tv: dict) -> str | None:
+        """Il lettore Jellyfin che è l'app di questa TV: quello collegato, col nome della TV o di una Apple TV."""
+        live = [e for e in self._jf if self._jf_state(e)["state"] not in GONE]
+        def named(e: str) -> bool:
+            name = _norm(e.split(".", 1)[1] + str(self.ha.states.get(e, {}).get("attributes", {}).get("friendly_name") or ""))
+            return "appletv" in name or _norm(tv["name"]) in name
+        return next((e for e in live if named(e)), None)
+
+    async def _jf_items(self) -> list[dict]:
+        """Film e serie di Jellyfin, come li vede Home Assistant (sfogliati da un lettore Jellyfin collegato)."""
+        if self._jf_library and time.time() - self._jf_library[0] < 900:
+            return self._jf_library[1]
+        door = next((e for e in self._jf if self._jf_state(e)["state"] not in GONE), None)
+        if not door:
+            raise RuntimeError("nessuna app Jellyfin è collegata in questo momento")
+        items: list[dict] = []
+        async def walk(kind: str, content: str, library: str, depth: int) -> None:
+            page = await self._browse(door, kind, content)
+            for c in page.get("children") or []:
+                what, cid = c.get("media_content_type"), str(c.get("media_content_id") or "")
+                if what in ("movie", "tvshow") and c.get("title") and cid:
+                    items.append({"title": c["title"], "type": "movie" if what == "movie" else "show", "key": cid, "library": library})
+                elif c.get("can_expand") and depth < 2 and c.get("media_class") == "directory":  # una cartella con dentro i film (una trilogia)
+                    await walk(str(what), cid, library, depth + 1)
+        root = await self._browse(door)
+        for lib in root.get("children") or []:
+            if lib.get("media_content_type") == "collection" and _norm(str(lib.get("title") or "")) not in ("music", "musica"):
+                try:
+                    await walk("collection", str(lib["media_content_id"]), str(lib.get("title") or ""), 0)
+                except (RuntimeError, asyncio.TimeoutError) as err:
+                    log.warning("tv: libreria Jellyfin %s non letta: %s", lib.get("title"), err)
+        log.info("tv: Jellyfin, %d titoli letti da %s", len(items), door)
+        if items:
+            self._jf_library = (time.time(), items)
+        return items
+
+    async def _jf_episode(self, door: str, show: dict, season: int, episode: int) -> tuple[str, str] | str:
+        """(numero in Jellyfin, descrizione) dell'episodio chiesto, oppure perché non lo trovo."""
+        number = lambda title: int((re.findall(r"\d+", str(title)) or ["0"])[-1])  # noqa: E731
+        seasons = [c for c in (await self._browse(door, "tvshow", show["key"])).get("children") or [] if c.get("media_content_id")]
+        chosen = next((c for c in seasons if number(c.get("title")) == (season or 1)), None)
+        if not chosen:
+            return f"di '{show['title']}' non trovo la stagione {season or 1} (ci sono: " + ", ".join(str(c.get("title")) for c in seasons[:12]) + ")"
+        episodes = [c for c in (await self._browse(door, str(chosen.get("media_content_type")), str(chosen["media_content_id"]))).get("children") or [] if c.get("media_content_id")]
+        if not 1 <= (episode or 1) <= len(episodes):
+            return f"la stagione {season or 1} di '{show['title']}' ha {len(episodes)} episodi: il {episode} non c'è"
+        ep = episodes[(episode or 1) - 1]  # Home Assistant li dà in ordine
+        return str(ep["media_content_id"]), f"{show['title']}, {chosen.get('title')}, episodio {episode or 1}: {ep.get('title')}"
+
+    async def _jf_play(self, tv: dict, query: str, season: int = 0, episode: int = 0) -> str:
+        query = query.strip()
+        if not query:
+            return "manca il titolo (query)"
+        if not await self._wake(tv):
+            return self._unreachable(tv)
+        player = self._jf_player(tv)
+        if not player:  # l'app non è aperta: Jellyfin vede la TV solo con Swiftfin in primo piano
+            source = next((s for s in self._now(tv)["sources"] if _norm(s) in ("swiftfin", "jellyfin")), None)
+            if not source:
+                return f"su {tv['name']} non trovo l'app Swiftfin (quella di Jellyfin): va installata e collegata al server. Non ho avviato niente"
+            await self.ha.call_service("media_player", "select_source", {"entity_id": tv["player"], "source": source})
+            await self._until(lambda: self._jf_player(tv) is not None, 30, *self._jf)
+            player = self._jf_player(tv)
+            if not player:
+                return (f"ho aperto Swiftfin su {tv['name']}, ma dopo mezzo minuto Jellyfin non vede ancora la TV come lettore (forse l'app chiede l'utente). "
+                        "Non ho avviato niente")
+        try:
+            items = await asyncio.wait_for(self._jf_items(), 60)
+        except (RuntimeError, asyncio.TimeoutError) as err:
+            return f"non sono riuscito a leggere le librerie di Jellyfin da Home Assistant: {err or 'tempo scaduto'}. Non ho avviato niente"
+        found = self._match(items, query)
+        if not found:
+            close = difflib.get_close_matches(query.lower(), [i["title"].lower() for i in items], 4, 0.5)
+            return f"in Jellyfin non trovo '{query}'" + (f". Titoli simili: {', '.join(close)}" if close else "") + ". Non ho avviato niente"
+        item = found[0]
+        note = ""
+        if len(found) > 1 and _norm(item["title"]) != _norm(query):
+            note = " (in Jellyfin ci sono anche: " + ", ".join(f["title"] for f in found[1:4]) + ")"
+        key, what, kind = item["key"], item["title"], "movie"
+        if item["type"] == "show":
+            try:
+                ep = await self._jf_episode(player, item, season, episode)
+            except (RuntimeError, asyncio.TimeoutError) as err:
+                return f"non sono riuscito a leggere gli episodi di '{item['title']}': {err or 'tempo scaduto'}. Non ho avviato niente"
+            if isinstance(ep, str):
+                return ep + ". Non ho avviato niente"
+            (key, what), kind = ep, "episode"
+        try:
+            await self.ha.call_service("media_player", "play_media", {"entity_id": player, "media_content_type": kind, "media_content_id": key})
+        except RuntimeError as err:
+            return f"Swiftfin su {tv['name']} non ha accettato il comando ({err}). Non è partito niente. " + self._describe(tv)
+        on_air = lambda: self._jf_state(player)["state"] in ACTIVE and self._jf_state(player)["media_content_id"] == key  # noqa: E731
+        if await self._until(on_air, 25, player, tv["player"]):
+            return f"partito da Jellyfin su {tv['name']}: {what}{note}"
+        now = self._jf_state(player)
+        return (f"ho mandato '{what}' a Swiftfin su {tv['name']}, ma Jellyfin non lo riporta in riproduzione (stato: {now['state']}"
+                + (f", titolo: {now['media_title']}" if now["media_title"] else "") + f"){note}. Non dire che è partito")
 
     # ---------- Plex ----------
 
@@ -545,7 +656,18 @@ class TV:
                 return await self._youtube(tv, action, query, index)
             if service == "netflix":
                 return await self._netflix(tv, query, title_id)
-            if service == "plex":
+            if service in ("plex", "jellyfin") and self._jf:  # con Jellyfin in casa, film e serie partono da lì
+                if action == "search":
+                    try:
+                        items = await asyncio.wait_for(self._jf_items(), 60)
+                    except (RuntimeError, asyncio.TimeoutError) as err:
+                        return f"non riesco a leggere le librerie di Jellyfin adesso ({err or 'tempo scaduto'}): le vedo solo con Swiftfin aperto sulla TV"
+                    found = self._match(items, query) if query.strip() else []
+                    if not found:
+                        return f"in Jellyfin non trovo '{query}' ({len(items)} titoli tra film e serie)"
+                    return "In Jellyfin: " + "; ".join(f"{f['title']} ({'film' if f['type'] == 'movie' else 'serie'})" for f in found[:8])
+                return await self._jf_play(tv, query, season, episode)
+            if service in ("plex", "jellyfin"):
                 if action == "search":  # solo guardare che cosa c'è, senza toccare la TV
                     try:
                         items = await asyncio.wait_for(self._plex_items(), 60)

@@ -277,7 +277,7 @@ TV_TOOL = _tool(
     "riferiscilo com'è, e se dice che non è partito o che ha solo aperto l'app o la ricerca, dì quello, non 'fatto'.",
     {
         "action": {"type": "string", "enum": ["play", "search", "open", "pause", "resume", "stop", "next", "previous", "forward", "back", "volume", "on", "off", "status", "devices"]},
-        "service": {"type": "string", "enum": ["plex", "youtube", "netflix"], "description": "Da dove (play e search)."},
+        "service": {"type": "string", "enum": ["plex", "youtube", "netflix"], "description": "Da dove (play e search). plex = i film e le serie di casa (libreria Jellyfin o Plex)."},
         "season": {"type": "integer", "description": "Solo plex, per una serie: numero della stagione."},
         "episode": {"type": "integer", "description": "Solo plex, per una serie: numero dell'episodio nella stagione."},
         "query": {"type": "string", "description": "Titolo o cosa cercare."},
