@@ -374,13 +374,27 @@ class TV:
             if isinstance(ep, str):
                 return ep + ". Non ho avviato niente"
             (key, what), kind = ep, "episode"
+        if self._jf_state(player)["state"] in (*ACTIVE, "paused"):  # prima si chiude quello che sta andando: un comando sopra l'altro confonde l'app
+            await self.ha.call_service("media_player", "media_stop", {"entity_id": player})
+            await self._until(lambda: self._jf_state(player)["state"] not in (*ACTIVE, "paused"), 8, player)
+            await asyncio.sleep(1.5)
         try:
             await self.ha.call_service("media_player", "play_media", {"entity_id": player, "media_content_type": kind, "media_content_id": key})
         except RuntimeError as err:
             return f"Swiftfin su {tv['name']} non ha accettato il comando ({err}). Non è partito niente. " + self._describe(tv)
         on_air = lambda: self._jf_state(player)["state"] in ACTIVE and self._jf_state(player)["media_content_id"] == key  # noqa: E731
         if await self._until(on_air, 25, player, tv["player"]):
-            return f"partito da Jellyfin su {tv['name']}: {what}{note}"
+            await asyncio.sleep(4)  # deve restare in riproduzione, non solo passarci
+            try:
+                await self.ha.call_service("homeassistant", "update_entity", {"entity_id": [player, tv["player"]]})
+            except RuntimeError:
+                pass
+            await asyncio.sleep(1)
+            front = self._now(tv)["app"]
+            if on_air() and (not front or self._front(tv, "jellyfin")):
+                return f"partito da Jellyfin su {tv['name']}: {what}{note}"
+            return (f"'{what}' era partito da Jellyfin su {tv['name']} ma dopo pochi secondi non risulta più in riproduzione"
+                    + (f" (in primo piano c'è {front})" if front else "") + f"{note}. Non dire che è partito. " + self._describe(tv))
         now = self._jf_state(player)
         return (f"ho mandato '{what}' a Swiftfin su {tv['name']}, ma Jellyfin non lo riporta in riproduzione (stato: {now['state']}"
                 + (f", titolo: {now['media_title']}" if now["media_title"] else "") + f"){note}. Non dire che è partito")
@@ -437,10 +451,13 @@ class TV:
     def _match(items: list[dict], query: str) -> list[dict]:
         """I titoli che corrispondono, dal migliore: uguale, contenuto, simile."""
         want = _norm(query)
+        words = lambda text: set(re.findall(r"[a-z0-9]+", text.lower()))  # noqa: E731
+        asked = words(query)
         scored = []
         for it in items:
             have = _norm(it["title"])
-            score = 1.0 if have == want else 0.95 if want and want in have else 0.85 if have and have in want else difflib.SequenceMatcher(None, want, have).ratio()
+            whole = bool(asked) and asked <= words(it["title"])  # tutte le parole chieste, anche in un nome di file («The.Matrix.4.Resurrections.2021…»)
+            score = 1.0 if have == want else 0.95 if want and (want in have or whole) else 0.85 if have and have in want else difflib.SequenceMatcher(None, want, have).ratio()
             if score >= 0.72:
                 scored.append((score, -abs(len(have) - len(want)), it))
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
