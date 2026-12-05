@@ -295,10 +295,15 @@ class Background:
         service = "start_conversation" if expects_reply else "announce"
         key = "start_message" if expects_reply else "message"
         where = [on] if on and self.ha.states.get(on, {}).get("state") not in (None, "unavailable", "unknown") else self._satellites(one=expects_reply)
-        await self.ha.call_service("assist_satellite", service, {"entity_id": where, key: message})
+        # Il servizio torna solo ad annuncio finito: le pagine lo mostrano mentre lo dice, non dopo.
+        show = asyncio.get_running_loop().call_later(1.0, self.brain.bus.publish, {"type": "say", "text": message})
+        try:
+            await self.ha.call_service("assist_satellite", service, {"entity_id": where, key: message})
+        except BaseException:
+            show.cancel()  # non è partito: se cade subito, niente testo senza voce
+            raise
         self._spoken_today.append((time.time(), message))
         self.brain.session.notes.append(message)
-        self.brain.bus.publish({"type": "say", "text": message})
 
     def _may_speak(self, priority: bool = False) -> str | None:
         """None se può parlare, altrimenti il motivo per cui deve tacere."""
