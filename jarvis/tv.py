@@ -405,6 +405,10 @@ class TV:
         }.get(action, lambda: self._now(tv)["title"] != title)
         if await self._until(test, 6, tv["player"]):
             return "fatto. " + self._describe(tv)
+        if action == "stop":  # molte app della Apple TV ignorano lo stop: almeno si ferma il video
+            await self.ha.call_service("media_player", "media_pause", {"entity_id": tv["player"]})
+            if await self._until(test, 6, tv["player"]):
+                return "questa app non accetta lo stop: ho messo in pausa, il video è fermo ma l'app resta aperta. " + self._describe(tv)
         return "comando mandato, ma lo stato della TV non è cambiato. " + self._describe(tv)
 
     async def run(self, action: str, service: str = "", query: str = "", index: int = 0, app: str = "", where: str = "", volume: int | None = None, title_id: str = "") -> str:
