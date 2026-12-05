@@ -356,7 +356,7 @@
   function tiles() {
     const boxes = (gmData && gmData.accounts) || [], servers = (mcpData && mcpData.servers) || [];
     const gmail = boxes.filter((b) => b.kind === 'gmail').length, imap = boxes.filter((b) => b.kind === 'imap').length;
-    const linked = waData && (waData.state === 'open' || waData.state === 'closed');
+    const linked = waData && ['open', 'closed', 'resting'].includes(waData.state);
     const all = [
       ['Gmail', gmail ? (gmail === 1 ? 'Una casella' : gmail + ' caselle') : gmData && !gmData.client ? 'Da preparare' : 'Login Google', gmail, (e) => (gmData && gmData.client ? gmStart(e) : go('posta'))],
       ['Altra posta', imap ? (imap === 1 ? 'Una casella' : imap + ' caselle') : 'Indirizzo e password', imap, (e) => { go('posta'); $('imOpen').onclick(e); }],
@@ -375,7 +375,7 @@
   gm();
 
   // ---------- WhatsApp ----------
-  const WA = { down: 'Il ponte non è acceso', unlinked: 'Non collegato', pairing: 'In attesa del codice…', open: 'Collegato', closed: 'Collegato, si sta riconnettendo…' };
+  const WA = { down: 'Il ponte non è acceso', unlinked: 'Non collegato', pairing: 'In attesa del codice…', open: 'Collegato', closed: 'Collegato, si sta riconnettendo…', resting: 'Collegato: scarica le chat una volta per notte' };
   let waTimer = 0, waDirty = false;
   async function wa() {
     clearTimeout(waTimer);
@@ -383,7 +383,7 @@
     try { d = await api('GET', '/v1/whatsapp'); } catch (e) { $('waState').textContent = 'Non disponibile'; return; }
     d.chats = d.chats || [];
     waData = d; tiles();
-    const linked = d.state === 'open' || d.state === 'closed';
+    const linked = ['open', 'closed', 'resting'].includes(d.state);
     $('waState').textContent = (WA[d.state] || d.state) + (linked && d.name ? ' come ' + d.name : '');
     $('waState').className = linked ? 'ok' : '';
     $('waErr').textContent = d.state === 'down' ? '' : d.error || '';
