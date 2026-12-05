@@ -271,8 +271,8 @@ TV_TOOL = _tool(
     "un film, una serie o un'app della TV; lo strumento youtube invece è per lo schermo di Jarvis. play avvia: service=plex con "
     "query = titolo del film o della serie (dalle librerie di casa); service=youtube con query (parte il primo risultato) oppure "
     "index dopo una ricerca; service=netflix con title_id se si conosce il numero del titolo, altrimenti con query apre Netflix "
-    "sulla ricerca e il titolo va scelto col telecomando. search (solo youtube) apre la ricerca sulla TV e ti dà la lista "
-    "numerata. open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
+    "sulla ricerca e il titolo va scelto col telecomando. search con youtube apre la ricerca sulla TV e ti dà la lista "
+    "numerata; search con plex dice solo se un titolo c'è nelle librerie, senza toccare la TV. open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
     "volume (0-100), on, off, status (cosa sta andando), devices. Il risultato dice che cosa è successo davvero sulla TV: "
     "riferiscilo com'è, e se dice che non è partito o che ha solo aperto l'app o la ricerca, dì quello, non 'fatto'.",
     {

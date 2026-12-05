@@ -4,8 +4,9 @@
   `youtube://watch/<id>`; la pagina dei risultati si apre con il link del sito.
 - Netflix: si può aprire un titolo solo conoscendone il numero (netflix.com/title/<numero>); altrimenti
   si apre l'app sulla ricerca. Da qui non si vede il catalogo: lo si dice.
-- Plex: il titolo si cerca nelle librerie che Home Assistant vede (integrazione Plex) e si fa partire
-  sull'app Plex della TV, che Home Assistant vede come un lettore a sé quando l'app è aperta.
+- Plex: il titolo si cerca nelle librerie che Home Assistant vede (integrazione Plex, sfogliata da un
+  lettore qualsiasi che la offre) e si apre sulla TV con un link `plex://play/?metadataKey=...`. L'app Plex
+  della Apple TV non si fa comandare da Home Assistant come lettore.
 
 Ogni comando viene controllato sullo stato che Home Assistant riporta per la TV: la risposta dice che cosa
 risulta davvero, non che cosa è stato chiesto.
@@ -13,7 +14,6 @@ risulta davvero, non che cosa è stato chiesto.
 
 import asyncio
 import difflib
-import json
 import logging
 import re
 import time
@@ -49,9 +49,9 @@ class TV:
         self.room = ""  # stanza da cui arriva la richiesta in corso (la imposta il server)
         self.results: list[dict] = []  # ultima ricerca su YouTube
         self._tvs: list[dict] = []
-        self._plex: list[str] = []  # i lettori Plex che Home Assistant conosce
         self._read = 0.0
-        self._library: dict[str, tuple[float, list[dict]]] = {}
+        self._library: tuple[float, list[dict]] | None = None  # i titoli di Plex, riletti ogni quarto d'ora
+        self._door = ""  # il lettore da cui si sfoglia Plex
 
     # ---------- Cosa c'è in casa ----------
 
@@ -76,7 +76,6 @@ class TV:
                 tvs.append({"name": name, "player": player, "remote": d.get("remote"), "room": self.ha.entity_area.get(player, "")})
         tvs.sort(key=self._rank)  # prima quelle che Home Assistant raggiunge
         self._tvs = tvs
-        self._plex = [e["entity_id"] for e in registry if e.get("platform") == "plex" and e["entity_id"].startswith("media_player.") and not e.get("disabled_by")]
         self._read = time.time()
 
     def _rank(self, tv: dict) -> int:
@@ -266,35 +265,50 @@ class TV:
 
     # ---------- Plex ----------
 
-    def _plex_player(self, tv: dict) -> str | None:
-        """Il lettore Plex di questa TV: quello dell'app per Apple TV che Home Assistant vede acceso."""
-        alive = [e for e in self._plex if e in self.ha.states and self.ha.states[e].get("state") not in GONE]
-        apple = [e for e in alive if "apple_tv" in e or "appletv" in _norm(str(self.ha.states[e].get("attributes", {}).get("friendly_name") or ""))]
-        return (apple or [None])[0]
-
     async def _browse(self, entity: str, kind: str = "", content: str = "") -> dict:
-        data = {"entity_id": entity, **({"media_content_type": kind, "media_content_id": content} if content else {})}
+        data = {"entity_id": entity, **({"media_content_type": kind, "media_content_id": content} if kind else {})}
         return await self.ha.command("media_player/browse_media", **data) or {}
 
-    async def _plex_items(self, entity: str) -> list[dict]:
-        """Film e serie delle librerie Plex: titolo, tipo e riferimento per farli partire."""
-        cached = self._library.get(entity)
-        if cached and time.time() - cached[0] < 900:
-            return cached[1]
-        root = await self._browse(entity)
-        libraries = [c for c in root.get("children") or [] if c.get("media_content_type") == "library" or c.get("media_class") == "directory" and c.get("can_expand")]
-        items: list[dict] = []
-        for lib in libraries:
+    async def _plex_door(self) -> str | None:
+        """Un lettore di Home Assistant da cui si può sfogliare Plex (i display Cast lo offrono): serve solo a leggere le librerie."""
+        if self._door and self.ha.states.get(self._door, {}).get("state") not in (None, "unavailable"):
+            return self._door
+        for entity, state in self.ha.states.items():
+            if not entity.startswith("media_player.") or state.get("state") in (None, "unavailable") or not int(state.get("attributes", {}).get("supported_features") or 0) & 131072:
+                continue
             try:
-                page = await self._browse(entity, lib["media_content_type"], lib["media_content_id"])
+                root = await self._browse(entity)
+            except (RuntimeError, asyncio.TimeoutError):
+                continue
+            if any(c.get("media_content_type") == "plex" for c in root.get("children") or []):
+                self._door = entity
+                return entity
+        return None
+
+    async def _plex_items(self) -> list[dict]:
+        """Film e serie delle librerie Plex, come li vede Home Assistant: titolo, tipo, numero in Plex, server."""
+        if self._library and time.time() - self._library[0] < 900:
+            return self._library[1]
+        door = await self._plex_door()
+        if not door:
+            raise RuntimeError("Home Assistant non offre Plex da nessun lettore (integrazione Plex scollegata?)")
+        root = await self._browse(door, "plex", "")
+        items: list[dict] = []
+        for lib in root.get("children") or []:
+            if lib.get("media_content_type") != "library" or lib.get("children_media_class") not in ("movie", "tv_show"):
+                continue
+            try:
+                page = await self._browse(door, "library", lib["media_content_id"])
             except (RuntimeError, asyncio.TimeoutError) as err:
                 log.warning("tv: libreria Plex %s non letta: %s", lib.get("title"), err)
                 continue
             for c in page.get("children") or []:
-                if c.get("media_content_type") in ("movie", "show") and c.get("title"):
-                    items.append({"title": c["title"], "type": c["media_content_type"], "id": c["media_content_id"], "library": lib.get("title") or ""})
+                found = re.fullmatch(r"plex://([^/]+)/(\d+)", str(c.get("media_content_id") or ""))
+                if found and c.get("title") and c.get("media_content_type") in ("movie", "show"):
+                    items.append({"title": c["title"], "type": c["media_content_type"], "server": found.group(1), "key": found.group(2), "library": lib.get("title") or ""})
+        log.info("tv: Plex, %d titoli letti da %s", len(items), door)
         if items:
-            self._library[entity] = (time.time(), items)
+            self._library = (time.time(), items)
         return items
 
     @staticmethod
@@ -314,56 +328,33 @@ class TV:
         query = query.strip()
         if not query:
             return "manca il titolo (query)"
-        if not self._plex:
-            return "Home Assistant non vede nessun lettore Plex: l'integrazione Plex non è attiva. Non ho avviato niente"
-        if not await self._wake(tv):
-            return self._unreachable(tv)
-        if not self._plex_player(tv):  # l'app Plex va aperta: solo allora Home Assistant la vede e la può comandare
-            try:
-                await self.ha.call_service("media_player", "select_source", {"entity_id": tv["player"], "source": APPS["plex"][0]})
-            except RuntimeError as err:
-                return f"non sono riuscito ad aprire Plex su {tv['name']}: {err}"
-            if not await self._until(lambda: self._plex_player(tv) is not None, 30, *self._plex):
-                return (f"ho chiesto a {tv['name']} di aprire Plex, ma Home Assistant non vede l'app Plex di {tv['name']} come lettore (l'integrazione Plex di Home Assistant deve essere collegata al server, "
-                        f"e nell'app Plex va lasciata attiva l'opzione per farsi comandare da altri dispositivi). Non ho avviato '{query}'")
-        player = self._plex_player(tv)
-        assert player
         try:
-            items = await self._plex_items(player)
+            items = await asyncio.wait_for(self._plex_items(), 60)
         except (RuntimeError, asyncio.TimeoutError) as err:
-            return f"non sono riuscito a leggere le librerie di Plex da Home Assistant: {err}"
+            return f"non sono riuscito a leggere le librerie di Plex da Home Assistant: {err or 'tempo scaduto'}. Non ho avviato niente"
         if not items:
             return "Home Assistant non mi ha dato nessun film o serie dalle librerie di Plex. Non ho avviato niente"
         found = self._match(items, query)
         if not found:
             close = difflib.get_close_matches(query.lower(), [i["title"].lower() for i in items], 4, 0.5)
-            return f"in Plex non trovo '{query}'" + (f". Titoli simili: {', '.join(close)}" if close else "")
+            return f"in Plex non trovo '{query}'" + (f". Titoli simili: {', '.join(close)}" if close else "") + ". Non ho avviato niente"
         item = found[0]
-        if len(found) > 1 and _norm(found[0]["title"]) != _norm(query) and _norm(found[1]["title"]) != _norm(found[0]["title"]):
-            others = ", ".join(f["title"] for f in found[1:4])
-            note = f" (in Plex ci sono anche: {others})"
-        else:
-            note = ""
-        before = self.ha.states.get(player, {}).get("attributes", {}).get("media_title")
-        payload = json.dumps({"library_name": item["library"], "title": item["title"], "resume": True}) if item["library"] else item["id"]
+        note = ""
+        if len(found) > 1 and _norm(item["title"]) != _norm(query):
+            note = " (in Plex ci sono anche: " + ", ".join(f["title"] for f in found[1:4]) + ")"
+        if not await self._wake(tv):
+            return self._unreachable(tv)
+        url = f"plex://play/?metadataKey={quote('/library/metadata/' + item['key'], safe='')}&metadataType={1 if item['type'] == 'movie' else 2}&server={item['server']}"
         try:
-            await self.ha.call_service("media_player", "play_media", {"entity_id": player, "media_content_type": item["type"], "media_content_id": payload})
+            how = await self._open(tv, url, "plex", True)
         except RuntimeError as err:
-            log.warning("tv: Plex ha rifiutato %s, riprovo col riferimento diretto: %s", payload, err)
-            try:
-                await self.ha.call_service("media_player", "play_media", {"entity_id": player, "media_content_type": item["type"], "media_content_id": item["id"]})
-            except RuntimeError as err2:
-                return f"Plex non ha accettato la richiesta per '{item['title']}': {err2}"
-
-        def playing() -> bool:
-            s = self.ha.states.get(player, {})
-            return s.get("state") in ACTIVE and (s.get("attributes", {}).get("media_title") != before or before is None or self._now(tv)["state"] in ACTIVE)
-
-        if await self._until(playing, 25, player, tv["player"]):
-            a = self.ha.states.get(player, {}).get("attributes", {})
-            what = " - ".join(str(x) for x in (a.get("media_series_title"), a.get("media_title")) if x) or item["title"]
-            return f"partito da Plex su {tv['name']}: {what}{note}"
-        return f"ho chiesto a Plex di avviare '{item['title']}' su {tv['name']}, ma non risulta partito{note}. " + self._describe(tv)
+            return f"{tv['name']} non ha accettato il link di Plex per '{item['title']}': {err}"
+        if how == "playing":
+            return f"partito da Plex su {tv['name']}: " + self._describe(tv) + f" (chiesto: {item['title']}){note}"
+        if how == "front":
+            return f"Plex è aperto su {tv['name']} su '{item['title']}', ma non risulta in riproduzione{note}. " + self._describe(tv)
+        return (f"ho mandato a {tv['name']} '{item['title']}' di Plex e la TV l'ha accettato, ma non risulta partito: Plex può essere fermo sulla scelta dell'utente o sulla "
+                f"pagina del titolo, e lì serve il telecomando{note}. " + self._describe(tv))
 
     # ---------- App e comandi ----------
 
@@ -443,8 +434,15 @@ class TV:
             if service == "netflix":
                 return await self._netflix(tv, query, title_id)
             if service == "plex":
-                if action == "search":
-                    return "su Plex usa play con il titolo: se non c'è ti dico i titoli simili"
+                if action == "search":  # solo guardare che cosa c'è, senza toccare la TV
+                    try:
+                        items = await asyncio.wait_for(self._plex_items(), 60)
+                    except (RuntimeError, asyncio.TimeoutError) as err:
+                        return f"non sono riuscito a leggere le librerie di Plex da Home Assistant: {err or 'tempo scaduto'}"
+                    found = self._match(items, query) if query.strip() else []
+                    if not found:
+                        return f"in Plex non trovo '{query}' ({len(items)} titoli tra film e serie)"
+                    return "In Plex: " + "; ".join(f"{f['title']} ({'film' if f['type'] == 'movie' else 'serie'})" for f in found[:8])
                 return await self._plex_play(tv, query)
             return "manca il servizio (service): plex, youtube o netflix"
         return f"azione sconosciuta: {action}"
