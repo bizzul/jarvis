@@ -673,7 +673,7 @@ async def perf_ask() -> dict:
 async def perf_put(request: Request) -> dict:
     body = await request.json()
     if isinstance(body, dict) and len(_PERF) < 20:
-        _PERF.append({"from": request.client.host if request.client else "", "at": time.time(), **{str(k)[:20]: v for k, v in list(body.items())[:30] if isinstance(v, (int, float, str, bool))}})
+        _PERF.append({"from": request.client.host if request.client else "", "at": time.time(), **{str(k)[:20]: v for k, v in list(body.items())[:30] if isinstance(v, (int, float, bool)) or (isinstance(v, str) and len(v) < 1200)}})
     return {"ok": True}
 
 

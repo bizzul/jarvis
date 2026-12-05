@@ -1132,19 +1132,26 @@
 
   // Diagnosi delle animazioni: gli ultimi 600 fotogrammi (distanza dal precedente e tempo di disegno). Il server può
   // chiederne il riassunto con un evento «ui» { perf: true }, per capire dove una pagina scatta senza doverla toccare.
-  const PERF = { gap: new Float32Array(600), js: new Float32Array(600), n: 0 };
+  const PERF = { gap: new Float32Array(600), js: new Float32Array(600), n: 0, back: 0, kind: '', turn: null, turns: [] };  // turns: i cambi di figura
   function perfReport() {
     const n = Math.min(PERF.n, 600), gaps = [...PERF.gap.slice(0, n)].sort((a, b) => a - b), js = [...PERF.js.slice(0, n)].sort((a, b) => a - b);
     const at = (l, p) => +(l[Math.min(l.length - 1, Math.floor(l.length * p))] || 0).toFixed(1);
     const body = { frames: PERF.n, gap50: at(gaps, 0.5), gap95: at(gaps, 0.95), gap99: at(gaps, 0.99), gapMax: at(gaps, 1), slow: gaps.filter((x) => x > 25).length,
       js50: at(js, 0.5), js95: at(js, 0.95), jsMax: at(js, 1), w: W, h: H, dpr: devicePixelRatio, state, eyes: !!eyes, music, film, sky: sky.wx + '/' + sky.tod,
-      vis: document.visibilityState, framed: self !== top, kiosk: KIOSK, calm, ua: navigator.userAgent.slice(0, 160) };
+      turns: PERF.turns.map((x) => `${x.to} ${x.n}f lenti${x.slow} max${x.max}`).join(' | '), vis: document.visibilityState, framed: self !== top, kiosk: KIOSK, calm, ua: navigator.userAgent.slice(0, 160) };
     fetch('/v1/debug/perf', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify(body) }).catch(() => {});
   }
 
   let prev = performance.now();
   function frame(now) {
-    const f0 = performance.now(); PERF.gap[PERF.n % 600] = now - prev;  // diagnosi: quanto dista dal fotogramma prima
+    const f0 = performance.now(), seen = !document.hidden && now - PERF.back > 1500;  // diagnosi: solo a pagina visibile
+    if (document.hidden) PERF.back = now + 1e9; else if (PERF.back > now) PERF.back = now;
+    if (seen) {
+      PERF.gap[PERF.n % 600] = now - prev;
+      const kind = state + '/' + (gz ? gz.name : eyesOn ? (film ? 'popcorn' : 'occhi') : '-');
+      if (kind !== PERF.kind) { PERF.kind = kind; PERF.turn = { to: kind, n: 0, slow: 0, max: 0, until: now + 2500 }; PERF.turns.push(PERF.turn); if (PERF.turns.length > 12) PERF.turns.shift(); }
+      const tr = PERF.turn; if (tr && now < tr.until) { tr.n++; if (now - prev > 25) tr.slow++; tr.max = Math.max(tr.max, Math.round(now - prev)); }
+    }
     const dt = Math.min((now - prev) / 1000, 0.05), t = now / 1000; prev = now;
 
     // avanzamento del parlato
@@ -1267,7 +1274,7 @@
       g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill();
     }
     drawSky(now, dt, t);
-    PERF.js[PERF.n++ % 600] = performance.now() - f0;
+    if (seen) PERF.js[PERF.n++ % 600] = performance.now() - f0;
     requestAnimationFrame(frame);
   }
   gest('hello');  // saluto: all'apertura i puntini si raccolgono in una J
