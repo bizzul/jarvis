@@ -574,9 +574,9 @@
 
   // ---------- Particelle ----------
   const cv = $('c'), g = cv.getContext('2d');
-  let W = 0, H = 0, M = 0, cx = 0, cy = 0;
+  let W = 0, H = 0, M = 0, cx = 0, cy = 0, DPR = 1;
   function resize() {
-    const d = Math.min(devicePixelRatio || 1, 2);
+    const d = DPR = Math.min(devicePixelRatio || 1, 2);
     W = innerWidth; H = innerHeight; M = Math.min(W, H); cx = W / 2; cy = H * (KIOSK ? 0.46 : CAR ? 0.40 : 0.44);  // in kiosk sotto c'è solo il testo della risposta: Jarvis sta quasi al centro
     cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
     $('sky').width = W; $('sky').height = H;  // il cielo è tutto sfumato: un pixel per punto basta
@@ -593,6 +593,28 @@
     hx: (R() + R() + R()) / 1.5 - 1, hy: (R() + R() + R()) / 1.5 - 1,
     ph: R() * TAU, s: 0.7 + R() * 1.5, k: 0.8 + R() * 0.5, off: (R() - 0.5) * 2, a: 0, i,
   }));
+  // Un puntino è sempre lo stesso dischetto: lo si disegna una volta per colore, in tre misure, e poi lo si copia.
+  // Tracciare e riempire un cerchio per ognuno a ogni fotogramma, sui display a parete, si prendeva quasi tutto il tempo.
+  const STAMPS = [1.1, 1.7, 2.3];  // raggi dei timbri, in punti: ogni puntino usa il più piccolo che lo contiene
+  function stamper() {
+    const cvs = STAMPS.map(() => document.createElement('canvas'));
+    let made = '';
+    return (ctx, rgb, scale) => {  // -> disegna(x, y, raggio, opacità) con quel colore; lascia globalAlpha cambiato
+      if (made !== rgb + '|' + scale) {
+        made = rgb + '|' + scale;
+        STAMPS.forEach((r, i) => {
+          const c = cvs[i], half = Math.ceil(r * scale) + 1, x = c.getContext('2d');
+          if (c.width !== half * 2) c.width = c.height = half * 2; else x.clearRect(0, 0, half * 2, half * 2);
+          x.fillStyle = `rgb(${rgb})`; x.beginPath(); x.arc(half, half, r * scale, 0, TAU); x.fill();
+        });
+      }
+      return (x, y, r, a) => {
+        const i = r <= STAMPS[0] ? 0 : r <= STAMPS[1] ? 1 : 2, h = cvs[i].width / 2 / scale * (r / STAMPS[i]);
+        ctx.globalAlpha = a < 0 ? 0 : a > 1 ? 1 : a; ctx.drawImage(cvs[i], x - h, y - h, h * 2, h * 2);
+      };
+    };
+  }
+  const swarmDot = stamper();
   const rings = [];
   let open = 0, openV = 0, lastRing = 0, tint = [...TINT.idle];
 
@@ -1076,7 +1098,8 @@
     }
     s.globalAlpha = a; s.drawImage(c, x - rx, y - ry, rx * 2, ry * 2); s.globalAlpha = 1;
   }
-  const speck = (x, y, r, rgb, a) => { s.fillStyle = `rgba(${rgb},${a})`; s.beginPath(); s.arc(x, y, r, 0, TAU); s.fill(); };
+  const skyDots = {};
+  const speck = (x, y, r, rgb, a) => { (skyDots[rgb] ||= stamper())(s, rgb, 1)(x, y, r, a); s.globalAlpha = 1; };
   const skyClear = () => ['sereno', 'poco', 'vento'].includes(sky.wx);
   function drawSky(now, dt, t) {
     s.clearRect(0, 0, W, H);
@@ -1260,6 +1283,7 @@
     const settle = ease((now - changed) / 1700), glow = 1 - Math.exp(-dt * 2.4);
     const follow = SOFT[state][0] + (SOFT[state][1] - SOFT[state][0]) * settle;
     const touch = calm ? 0 : ease(1 - (now - ptr.at) / 1500), reach = M * 0.17;
+    const put = swarmDot(g, rgb, DPR);
     for (const p of P) {
       let [tx, ty] = target(p, t);
       if (touch > 0) {  // i puntini si scostano dal dito come acqua
@@ -1276,9 +1300,9 @@
       [p.y, p.vy] = glide(p.y, p.vy, ty, time, dt);
       const lit = fig ? 0.95 : eye ? 0.85 : hot ? 0.8 : state === 'idle' ? 0.42 : p.i < LIPS || state !== 'speaking' ? 0.9 * (1 - 0.4 * hush) + 0.1 * hear : 0.28;
       p.a += (lit - p.a) * glow;
-      g.fillStyle = `rgba(${rgb},${p.a * (0.55 + 0.45 * Math.sin(t * 1.3 + p.ph))})`;
-      g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill();
+      put(p.x, p.y, p.s, p.a * (0.55 + 0.45 * Math.sin(t * 1.3 + p.ph)));
     }
+    g.globalAlpha = 1;
     const f3 = performance.now();
     drawSky(now, dt, t);
     const f4 = performance.now();
