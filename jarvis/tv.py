@@ -363,6 +363,8 @@ class TV:
             ok, said = await self._infuse(tv, item["title"], item["type"], season, episode)
             if ok:
                 return said + note
+            if "Infuse è aperto" in said or "ha accettato il link di Infuse" in said:  # Infuse è sullo schermo: non lo si copre con Plex
+                return f"'{item['title']}' c'è in Plex{note}, ma non risulta partito su {tv['name']}: {said}. Non dire che è partito. " + self._describe(tv)
             tried.append(said)
         elif season or episode:
             tried.append("senza Infuse sulla TV non posso scegliere stagione ed episodio")
