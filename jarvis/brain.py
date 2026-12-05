@@ -14,7 +14,7 @@ import anthropic
 from .config import Settings
 from .events import Bus
 from .memory import Memory
-from .tools import CONVERSATION_TOOLS, EXTRA_TOOLS, MAIL_TOOLS, HOUSE_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
+from .tools import CONVERSATION_TOOLS, EXTRA_TOOLS, MAIL_TOOLS, MAIL_WAITING, HOUSE_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
 from .visitors import image_block
 
 log = logging.getLogger("jarvis.brain")
@@ -257,7 +257,7 @@ class Brain:
                     asyncio.create_task(self.on_session_end(old))
             ctx = self._context(text, room, new_session)
             sess.messages.append({"role": "user", "content": [image_block(image), {"type": "text", "text": ctx}] if image else ctx})
-            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(REMINDER_TOOLS if self.tools.reminders else []), *(EXTRA_TOOLS if self.tools.extras else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
+            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *([MAIL_WAITING] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("waiting") else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(REMINDER_TOOLS if self.tools.reminders else []), *(EXTRA_TOOLS if self.tools.extras else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
             try:
                 async for delta in self.run(sess.messages, tools, self.s.model, self.s.effort):
                     yield delta

@@ -6,6 +6,7 @@ Due strade: Gmail con accesso Google (OAuth, permesso di sola lettura; il file l
 
 import base64
 import email
+import email.utils
 import imaplib
 import json
 import re
@@ -18,6 +19,7 @@ from datetime import datetime
 from email.header import decode_header, make_header
 from email.message import Message
 from email.utils import parsedate_to_datetime
+from html import unescape
 from pathlib import Path
 
 from .config import Settings
@@ -212,6 +214,45 @@ class Gmail:
             if when > since:
                 out.append((when, " ".join(head.get("to", "").split()), " ".join(head.get("subject", "").split()), text))
         return out
+
+    _BULK = re.compile(r"no-?reply|do-?not-?reply|nicht-?antworten|mailer|notif|newsletter|bounce|postmaster|^(news|info|hello|billing|invoice|support|service|marketing|team|orders?|shop)@", re.IGNORECASE)
+
+    def _wrote(self, address: str) -> bool:
+        """Gli ha mai scritto? Una richiesta sola per mittente, poi resta in mano."""
+        known = self.__dict__.setdefault("_known", {})
+        if address not in known:
+            known[address] = bool(self._get("messages", [("q", f"in:sent to:{address}"), ("maxResults", "1")]).get("messages"))
+        return known[address]
+
+    def waiting(self, days: int, limit: int = 40) -> list[dict]:
+        """Conversazioni nella posta in arrivo dove l'ultima parola non è sua, da almeno `days` giorni e non più di un mese,
+        scritte da persone a cui lui ha già scritto. Solo intestazioni e l'inizio dell'ultimo messaggio; niente posta in serie."""
+        q = "in:inbox newer_than:30d -category:promotions -category:social -category:forums -in:chats"
+        found = self._get("threads", [("q", q), ("maxResults", str(limit))]).get("threads", [])
+        own = self.address().lower()
+        meta = [("format", "metadata"), *(("metadataHeaders", h) for h in ("From", "Subject", "List-Unsubscribe", "List-Id", "Auto-Submitted", "Precedence"))]
+        with ThreadPoolExecutor(4) as pool:
+            threads = list(pool.map(lambda t: self._get(f"threads/{t['id']}", meta), found))
+        out, now = [], time.time()
+        for thread in threads:
+            msgs = sorted((m for m in thread.get("messages", []) if "DRAFT" not in m.get("labelIds", [])), key=lambda m: int(m.get("internalDate", 0)))
+            if not msgs or "SENT" in msgs[-1].get("labelIds", []):
+                continue
+            last, head = msgs[-1], self._headers(msgs[-1])
+            when = int(last.get("internalDate", 0)) / 1000
+            if not days * 86400 <= now - when <= 30 * 86400:
+                continue
+            name, address = email.utils.parseaddr(_text(head.get("from")))
+            address = address.lower()
+            if not address or address == own or self._BULK.search(address):
+                continue
+            if head.get("list-unsubscribe") or head.get("list-id") or head.get("auto-submitted", "no").lower() != "no" or head.get("precedence", "").lower() in ("bulk", "list", "junk"):
+                continue
+            if not any("SENT" in m.get("labelIds", []) for m in msgs) and not self._wrote(address):
+                continue
+            out.append({"when": when, "name": (name or address)[:60], "address": address, "subject": _text(head.get("subject"))[:120],
+                        "snippet": unescape(last.get("snippet", ""))[:300], "id": last["id"]})
+        return sorted(out, key=lambda r: r["when"])
 
     def read(self, message_id: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{6,32}", message_id):

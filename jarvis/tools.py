@@ -139,6 +139,13 @@ MAIL_READ = _tool(
     ["message_id"],
 )
 MAIL_TOOLS = [MAIL_LIST, MAIL_READ]
+MAIL_WAITING = _tool(
+    "mail_waiting",
+    "Chi aspetta una sua risposta via mail: le persone a cui scrive di solito che gli hanno scritto da qualche giorno senza "
+    "ricevere risposta. Righe 'chi | oggetto | da quanti giorni'. Usalo quando chiede a chi deve rispondere o cosa ha in sospeso.",
+    {},
+    [],
+)
 
 PAPERCLIP_TOOLS = [
     _tool(
@@ -521,13 +528,14 @@ EXTRA_TOOLS = [
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
 
 
 class ToolBox:
     def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory) -> None:
         self.s, self.ha, self.memory = settings, ha, memory
         self.mail = Mail(settings)
+        self.skills = self.waiting = None  # messi dal server: le skill accese e chi aspetta una risposta
         self.mcp = McpHub(settings.data_dir, settings.public_url or "")
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
@@ -763,6 +771,11 @@ class ToolBox:
 
     async def _mail_read(self, message_id: str) -> str:
         return await asyncio.to_thread(self.mail.read, message_id)
+
+    async def _mail_waiting(self) -> str:
+        if not self.skills.on("waiting"):
+            return "la skill «Chi aspetta una tua risposta» è spenta: si accende dalla pagina Skill"
+        return await self.waiting.text()
 
     async def _home_overview(self) -> str:
         return self.ha.overview()

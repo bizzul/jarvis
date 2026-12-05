@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Skill</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(255,255,255,.04); --bad: #ff8f8f; --ok: #5adcc8; --warn: #ffd28a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(980px, 100%); margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 28px; }
+  header b { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; }
+  a { color: var(--dim); text-decoration: none; } a:hover { color: var(--ink); }
+  h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 30px 0 12px; }
+  p.lead { color: var(--dim); margin: 0 0 8px; max-width: 62ch; }
+  button { font: inherit; color: var(--dim); cursor: pointer; border: 1px solid var(--line); background: transparent; }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  button:disabled { cursor: default; opacity: .5; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .item { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+  .item.on { border-color: rgba(90,220,200,.38); }
+  .item.soon { border-style: dashed; background: transparent; }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .top b { font-weight: 600; }
+  .item p { margin: 0; color: var(--dim); font-size: 14px; flex: 1; }
+  .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--dim); }
+  .tag { border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; }
+  .meta .warn { color: var(--warn); } .meta .ok { color: var(--ok); }
+  .sw { flex: none; width: 48px; height: 28px; padding: 0; border-radius: 99px; position: relative; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--dim); transition: transform .15s; }
+  .sw[aria-checked="true"] { background: var(--ok); border-color: var(--ok); }
+  .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--bg); }
+  @media (prefers-reduced-motion: reduce) { .sw::after { transition: none; } }
+  .param { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--dim); border-top: 1px solid var(--line); padding-top: 10px; }
+  .step { display: flex; align-items: center; gap: 8px; color: var(--ink); white-space: nowrap; }
+  .step button { width: 30px; height: 30px; border-radius: 50%; font-size: 18px; line-height: 1; padding: 0; }
+  #err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
+  <h1>Skill</h1>
+  <p class="lead">Le cose che Jarvis fa da solo, una per una. Accendi solo quelle che ti servono: una skill spenta non avvisa, non parla e Jarvis non la usa.</p>
+  <div id="count" class="meta" style="font-size:14px"></div>
+  <div id="err" role="alert"></div>
+  <div id="list"></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const head = () => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) });
+  let all = [];
+
+  async function put(skill, body, lock) {
+    lock.disabled = true;
+    try {
+      const res = await fetch('/v1/skills/' + encodeURIComponent(skill.id), { method: 'PUT', headers: head(), body: JSON.stringify(body) });
+      if (!res.ok) throw new Error('Non sono riuscito a cambiarla (' + res.status + ')');
+      const now = await res.json();
+      if (body.on !== undefined) { now.on = body.on; now.partial = false; }  // Home Assistant conferma un attimo dopo
+      all[all.indexOf(skill)] = now; $('err').textContent = ''; draw();
+    } catch (e) { $('err').textContent = e.message; lock.disabled = false; }
+  }
+
+  function card(s) {
+    const kids = [];
+    if (s.soon) kids.push(el('span', { className: 'tag', textContent: 'In arrivo' }));
+    else {
+      const sw = el('button', { className: 'sw', type: 'button', disabled: !!s.missing });
+      sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', s.on); sw.setAttribute('aria-label', (s.on ? 'Spegni: ' : 'Accendi: ') + s.name);
+      sw.onclick = () => put(s, { on: !s.on }, sw);
+      kids.push(sw);
+    }
+    const meta = [];
+    if (!s.soon) meta.push(el('span', { className: 'tag', textContent: s.where }));
+    if (s.missing) meta.push(el('span', { className: 'warn', textContent: s.missing }));
+    else if (s.partial) meta.push(el('span', { className: 'warn', textContent: 'Accesa solo in parte.' }));
+    else if (s.status && s.on) meta.push(el('span', { className: 'ok', textContent: s.status }));
+    const params = s.on ? s.params.map((p) => {
+      const less = el('button', { type: 'button', textContent: '−', disabled: p.value <= p.min }), more = el('button', { type: 'button', textContent: '+', disabled: p.value >= p.max });
+      less.setAttribute('aria-label', 'Meno: ' + p.label); more.setAttribute('aria-label', 'Più: ' + p.label);
+      less.onclick = () => put(s, { params: { [p.key]: p.value - 1 } }, less); more.onclick = () => put(s, { params: { [p.key]: p.value + 1 } }, more);
+      return el('div', { className: 'param' }, el('span', { textContent: p.label }), el('span', { className: 'step' }, less, el('span', { textContent: p.value + (p.unit ? ' ' + p.unit : '') }), more));
+    }) : [];
+    return el('div', { className: 'item' + (s.soon ? ' soon' : s.on ? ' on' : '') },
+      el('div', { className: 'top' }, el('b', { textContent: s.name }), ...kids), el('p', { textContent: s.about }),
+      ...(meta.length ? [el('div', { className: 'meta' }, ...meta)] : []), ...params);
+  }
+
+  function draw() {
+    const real = all.filter((s) => !s.soon);
+    $('count').textContent = real.filter((s) => s.on).length + ' accese su ' + real.length;
+    const groups = [...new Set(all.map((s) => s.group))];
+    $('list').replaceChildren(...groups.flatMap((g) => [el('h2', { textContent: g }), el('div', { className: 'grid' }, ...all.filter((s) => s.group === g).map(card))]));
+  }
+
+  async function load() {
+    try {
+      const res = await fetch('/v1/skills', { headers: head() });
+      if (!res.ok) throw new Error(res.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
+      all = await res.json(); $('err').textContent = ''; draw();
+    } catch (e) { $('err').textContent = e.message; }
+  }
+  load(); setInterval(() => { if (!document.querySelector('button:disabled.sw, .step button:focus')) load(); }, 60000);
+})();
+</script>
+</body>
+</html>

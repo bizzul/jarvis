@@ -132,6 +132,8 @@ class Routines:
         return sorted(out, key=lambda e: e["leave"])
 
     async def _departures(self) -> None:
+        if not self.bg.tools.skills.on("leave"):
+            return
         if not self.home():
             return
         now = self.brain.now()
@@ -169,6 +171,8 @@ class Routines:
         if ex is None:
             return
         self.memory.set(f"exercise:{now:%Y-%m-%d}", f"{ex[0]:.0f}/{ex[1]:.0f}")  # per il buongiorno di domani
+        if not self.bg.tools.skills.on("coach"):
+            return
         if now.hour < self.s.coach_hour or now.hour >= self.s.quiet_start_hour or not self.home() or self.guests() or ex[0] >= ex[1]:
             return
         if self.bg._may_speak(priority=True) or not self._once("coach"):

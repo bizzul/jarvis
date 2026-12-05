@@ -73,6 +73,7 @@ const pages = [
   ['auto', '/car', [1180, 820]],
   ['impostazioni', '/settings', null],
   ['automazioni', '/automations', null],
+  ['skill', '/skills', null],
   ['memoria', '/memory', null],
   ['mappa dei ricordi', '/map', null],
   ['diario', '/diary', null],

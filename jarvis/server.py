@@ -35,6 +35,8 @@ from .routines import Routines
 from .tools import ToolBox
 from .chats import Chats
 from .sent import Sent
+from .skills import Skills
+from .waiting import Waiting
 from .tts import FILLERS, FILLERS_EARLY, Voice, fill_silences, strip_tags, strip_tags_stream
 from .ui_events import UiBridge
 
@@ -115,6 +117,8 @@ async def lifespan(_: FastAPI):
     glance = Glance(settings, ha, bg)
     chats = bg.chats = Chats(settings, memory)
     sent = bg.sent = Sent(settings, memory, tools.mail, chats)
+    skills = tools.skills = Skills(memory, ha, tools.mail)
+    tools.waiting = Waiting(settings, tools.mail, chats, skills)
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
@@ -909,6 +913,31 @@ async def automation_set(automation_id: str, body: AutomationIn) -> dict:
     if not await state["extras"].automation_set(automation_id, body.on):
         raise HTTPException(404, "automazione non trovata")
     return {"ok": True}
+
+
+@app.get("/skills", include_in_schema=False)
+async def skills_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "skills.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/skills", dependencies=[Depends(auth)])
+async def skills_list() -> list[dict]:
+    """Le cose che Jarvis fa da solo, una per una: accese o spente, e le loro poche scelte."""
+    return state["brain"].tools.skills.listing()
+
+
+class SkillIn(BaseModel):
+    on: bool | None = None
+    params: dict[str, int] | None = None
+
+
+@app.put("/v1/skills/{skill_id}", dependencies=[Depends(auth)])
+async def skill_set(skill_id: str, body: SkillIn) -> dict:
+    skills = state["brain"].tools.skills
+    if not await skills.set(skill_id, body.on, body.params):
+        raise HTTPException(404, "skill non trovata")
+    log.info("skill %s: %s", skill_id, body.model_dump(exclude_none=True))
+    return next(s for s in skills.listing() if s["id"] == skill_id)
 
 
 @app.get("/v1/glance", dependencies=[Depends(auth)])
