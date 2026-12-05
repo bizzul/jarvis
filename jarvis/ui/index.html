@@ -593,7 +593,7 @@
   const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches, BORN = performance.now();
   const P = Array.from({ length: N }, (_, i) => ({
     x: STILL ? R() * W : -W * (0.08 + R() * 0.3), y: STILL ? R() * H : H * (0.72 + R() * 0.3), vx: 0, vy: STILL ? 0 : -H * (0.5 + R() * 0.5),
-    d: STILL ? 0 : BORN + 200 + R() * 1300,
+    d: STILL ? 0 : BORN + 150 + R() * 900,
     hx: (R() + R() + R()) / 1.5 - 1, hy: (R() + R() + R()) / 1.5 - 1,
     ph: R() * TAU, s: 0.7 + R() * 1.5, k: 0.8 + R() * 0.5, off: (R() - 0.5) * 2, a: 0, i,
   }));
@@ -1306,7 +1306,8 @@
       const fig = gz && p.i < LIPS;
       const home = state === 'speaking' && p.i < LIPS && !fig ? 1 - ease((now - miniEnd) / 1300) : 0;  // tornando alla bocca rientra piano
       const eye = eyesOn && p.i < LIPS;
-      const time = eye ? (0.8 - 0.74 * settle) * (1 + (p.k - 1) * (1 - 0.7 * settle)) : fig ? (gz.mini ? 0.34 : gz === tclock ? 0.2 : 0.8 - 0.45 * settle) * p.k : home > 0 ? (0.06 + 0.5 * home) * p.k : hot ? 0.9 * p.k : dust ? 1.7 * p.k : follow * (1 + (p.k - 1) * (state === 'speaking' ? 1 - 0.6 * settle : 1));
+      let time = eye ? (0.8 - 0.74 * settle) * (1 + (p.k - 1) * (1 - 0.7 * settle)) : fig ? (gz.mini ? 0.34 : gz === tclock ? 0.2 : 0.8 - 0.45 * settle) * p.k : home > 0 ? (0.06 + 0.5 * home) * p.k : hot ? 0.9 * p.k : dust ? 1.7 * p.k : follow * (1 + (p.k - 1) * (state === 'speaking' ? 1 - 0.6 * settle : 1));
+      if (now < BORN + 4000) time = Math.min(time, 0.7 * p.k);  // all'arrivo entra deciso, poi torna al suo passo lento
       [p.x, p.vx] = glide(p.x, p.vx, tx, time, dt);
       [p.y, p.vy] = glide(p.y, p.vy, ty, time, dt);
       const lit = fig ? 0.95 : eye ? 0.85 : hot ? 0.8 : state === 'idle' ? 0.42 : p.i < LIPS || state !== 'speaking' ? 0.9 * (1 - 0.4 * hush) + 0.1 * hear : 0.28;
