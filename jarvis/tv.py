@@ -343,16 +343,22 @@ class TV:
         if not await self._wake(tv):
             return self._unreachable(tv)
         player = self._jf_player(tv)
-        if not player:  # l'app non è aperta: Jellyfin vede la TV solo con Swiftfin in primo piano
-            source = next((s for s in self._now(tv)["sources"] if _norm(s) in ("swiftfin", "jellyfin")), None)
-            if not source:
-                return f"su {tv['name']} non trovo l'app Swiftfin (quella di Jellyfin): va installata e collegata al server. Non ho avviato niente"
+        cold = player is None
+        # Swiftfin va portato in primo piano comunque: Jellyfin tiene «collegata» per un po' anche un'app rimasta dietro, che non riproduce
+        source = next((s for s in self._now(tv)["sources"] if _norm(s) in ("swiftfin", "jellyfin")), None)
+        if source and not (self._now(tv)["app"] and self._front(tv, "jellyfin")):
             await self.ha.call_service("media_player", "select_source", {"entity_id": tv["player"], "source": source})
-            await self._until(lambda: self._jf_player(tv) is not None, 30, *self._jf)
+        elif not source and not player:
+            return f"su {tv['name']} non trovo l'app Swiftfin (quella di Jellyfin): va installata e collegata al server. Non ho avviato niente"
+        if not player:  # l'app era chiusa: ci mette un po' a collegarsi al server
+            began = time.time()
+            await self._until(lambda: self._jf_player(tv) is not None, 75, *self._jf)
             player = self._jf_player(tv)
+            log.info("tv: Swiftfin %s dopo %.0f s", "collegato" if player else "non collegato", time.time() - began)
             if not player:
-                return (f"ho aperto Swiftfin su {tv['name']}, ma dopo mezzo minuto Jellyfin non vede ancora la TV come lettore (forse l'app chiede l'utente). "
+                return (f"ho aperto Swiftfin su {tv['name']}, ma dopo più di un minuto Jellyfin non vede ancora la TV come lettore (forse l'app chiede l'utente). "
                         "Non ho avviato niente")
+        await asyncio.sleep(4 if cold else 1.5)  # appena aperta, l'app non ascolta ancora i comandi
         try:
             items = await asyncio.wait_for(self._jf_items(), 60)
         except (RuntimeError, asyncio.TimeoutError) as err:
@@ -383,7 +389,13 @@ class TV:
         except RuntimeError as err:
             return f"Swiftfin su {tv['name']} non ha accettato il comando ({err}). Non è partito niente. " + self._describe(tv)
         on_air = lambda: self._jf_state(player)["state"] in ACTIVE and self._jf_state(player)["media_content_id"] == key  # noqa: E731
-        if await self._until(on_air, 25, player, tv["player"]):
+        if not await self._until(on_air, 12, player, tv["player"]):  # un comando arrivato troppo presto va perso: lo si ripete una volta
+            log.info("tv: Jellyfin, %s non partito al primo comando, riprovo", what)
+            try:
+                await self.ha.call_service("media_player", "play_media", {"entity_id": player, "media_content_type": kind, "media_content_id": key})
+            except RuntimeError as err:
+                log.info("tv: secondo comando rifiutato: %s", err)
+        if await self._until(on_air, 20, player, tv["player"]):
             await asyncio.sleep(4)  # deve restare in riproduzione, non solo passarci
             try:
                 await self.ha.call_service("homeassistant", "update_entity", {"entity_id": [player, tv["player"]]})
