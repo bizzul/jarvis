@@ -184,8 +184,8 @@ class TV:
             return self._front(tv, service) and (now["title"], now["stamp"]) != (before["title"], before["stamp"])
 
         # gli OK servono alla conferma di tvOS e alla scelta del profilo di YouTube e Netflix; in Plex farebbero
-        # partire il titolo che capita sotto il cursore, quindi lì non si preme mai
-        for press in range(0 if inside or not tv["remote"] or service == "plex" else 2 if plays and service != "infuse" else 1):
+        # partire il titolo che capita sotto il cursore e in Infuse aprono la ricerca, quindi lì non si preme mai
+        for press in range(0 if inside or not tv["remote"] or service in ("plex", "infuse") else 2 if plays else 1):
             if await self._until(fresh, 4 if press == 0 else 6, tv["player"]):
                 break
             log.info("tv: nessun segno da %s, premo OK (%d)", tv["name"], press + 1)
@@ -465,7 +465,7 @@ class TV:
             return True, f"partito da Infuse su {tv['name']}: " + self._describe(tv) + ("" if same else f" (chiesto: {what}; controlla che il titolo riportato sia quello)")
         if how == "front":
             return False, f"Infuse è aperto su '{what}' ma non risulta in riproduzione"
-        return False, f"la TV ha accettato il link di Infuse per '{what}' ma non risulta partito (in Infuse il titolo deve essere nella libreria, col server Plex collegato)"
+        return False, f"la TV ha accettato il link di Infuse per '{what}' ma non risulta partito (di solito Infuse mostra la scheda del film con «Cerca»: vuol dire che nella sua libreria quel titolo non è ancora abbinato al catalogo)"
 
     # ---------- App e comandi ----------
 
