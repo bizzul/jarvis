@@ -130,13 +130,19 @@ class Gmail:
         req = urllib.request.Request(
             f"{GMAIL}/{path}?{urllib.parse.urlencode(params)}", headers={"Authorization": f"Bearer {self._token()}"}
         )
-        try:
-            with urllib.request.urlopen(req, timeout=20, context=_SSL) as resp:
-                return json.load(resp)
-        except urllib.error.HTTPError as err:
-            if err.code == 404:
-                return {}
-            raise RuntimeError(f"Gmail {err.code}: {err.read()[:200].decode('utf-8', 'replace')}") from None
+        for wait in (5, 20, 40, 0):  # Google conta le richieste al minuto: se dice di rallentare, si aspetta e si riprova
+            try:
+                with urllib.request.urlopen(req, timeout=20, context=_SSL) as resp:
+                    return json.load(resp)
+            except urllib.error.HTTPError as err:
+                if err.code == 404:
+                    return {}
+                body = err.read()[:300].decode("utf-8", "replace")
+                if wait and (err.code == 429 or (err.code == 403 and re.search(r"quota|rate ?limit", body, re.IGNORECASE))):
+                    time.sleep(wait)
+                    continue
+                raise RuntimeError("Gmail chiede di rallentare: riprova tra qualche minuto" if err.code in (403, 429) and "uota" in body else f"Gmail {err.code}: {body[:200]}") from None
+        return {}
 
     @staticmethod
     def _headers(msg: dict) -> dict[str, str]:
@@ -180,7 +186,7 @@ class Gmail:
             if not page:
                 break
         self._token()
-        with ThreadPoolExecutor(5) as pool:
+        with ThreadPoolExecutor(2) as pool:  # piano: sono tante richieste di fila
             msgs = list(pool.map(lambda m: self._get(f"messages/{m['id']}", [("format", "full")]), found[:limit]))
         out = []
         for msg in msgs:
