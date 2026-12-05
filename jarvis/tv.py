@@ -109,7 +109,7 @@ class TV:
         return {
             "state": s.get("state"), "app": a.get("app_name"), "app_id": a.get("app_id"), "title": a.get("media_title"),
             "series": a.get("media_series_title"), "artist": a.get("media_artist"), "position": a.get("media_position"),
-            "duration": a.get("media_duration"), "volume": a.get("volume_level"), "sources": a.get("source_list") or [],
+            "duration": a.get("media_duration"), "stamp": a.get("media_position_updated_at"), "volume": a.get("volume_level"), "sources": a.get("source_list") or [],
         }
 
     def _describe(self, tv: dict) -> str:
@@ -157,11 +157,35 @@ class TV:
             await self._until(lambda: state() != "standby", 12, tv["player"])
         return state() not in (*GONE, "standby")
 
-    async def _open(self, tv: dict, url: str, service: str, seconds: float = 12) -> bool:
-        """Apre un link sulla TV. Vero se poi in primo piano c'è l'app giusta."""
+    async def _open(self, tv: dict, url: str, service: str, plays: bool) -> str:
+        """Apre un link sulla TV e dice com'è andata: «playing» (l'app giusta sta riproducendo qualcosa di nuovo),
+        «front» (l'app giusta risulta aperta), «sent» (la TV ha accettato il link, ma non riporta altro).
+
+        Quando l'app non è già in primo piano tvOS chiede conferma («Aprire in YouTube?») e alcune app chiedono
+        poi il profilo: lo schermo da qui non si vede, quindi se non parte niente si preme OK, al massimo due volte.
+        La TV dice quale app è aperta solo mentre riproduce qualcosa."""
+        before = self._now(tv)
+        inside = self._front(tv, service) and before["state"] in (*ACTIVE, "paused")  # già dentro l'app: nessuna conferma
         log.info("tv: apro %s su %s", url, tv["name"])
         await self.ha.call_service("media_player", "play_media", {"entity_id": tv["player"], "media_content_type": "url", "media_content_id": url})
-        return await self._until(lambda: self._front(tv, service), seconds, tv["player"])
+
+        def fresh() -> bool:
+            now = self._now(tv)
+            return self._front(tv, service) and (now["title"], now["stamp"]) != (before["title"], before["stamp"])
+
+        for press in range(0 if inside or not tv["remote"] else 2 if plays else 1):
+            if await self._until(fresh, 4 if press == 0 else 6, tv["player"]):
+                break
+            log.info("tv: nessun segno da %s, premo OK (%d)", tv["name"], press + 1)
+            await self.ha.call_service("remote", "send_command", {"entity_id": tv["remote"], "command": ["select"]})
+        if not plays:
+            await self._until(fresh, 4, tv["player"])
+            return "front" if self._front(tv, service) else "sent"
+        if not await self._until(fresh, 12, tv["player"]):
+            return "front" if self._front(tv, service) else "sent"
+        if self._now(tv)["state"] == "paused":  # un OK di troppo può aver messo in pausa
+            await self.ha.call_service("media_player", "media_play", {"entity_id": tv["player"]})
+        return "playing" if await self._until(lambda: self._now(tv)["state"] in ACTIVE, 8, tv["player"]) else "front"
 
     def _front(self, tv: dict, service: str) -> bool:
         name, bundle = APPS[service]
@@ -192,20 +216,26 @@ class TV:
             rows = "\n".join(f"{i}. {r['title']} | {r['channel']} | " + ("in diretta" if r["live"] else _clock(r["duration"]) or "durata ignota") for i, r in enumerate(self.results, 1))
             if not await self._wake(tv):
                 return self._unreachable(tv) + ". Risultati trovati comunque:\n" + rows
-            shown = await self._open(tv, "https://www.youtube.com/results?search_query=" + quote_plus(query), "youtube")
-            head = f"YouTube è aperto su {tv['name']} con la ricerca di '{query}'" if shown else f"ho chiesto a {tv['name']} di aprire YouTube sulla ricerca, ma l'app non risulta in primo piano"
-            return head + ". Non vedo lo schermo: questi sono i risultati che ho trovato io, numerati (play con index per avviarne uno):\n" + rows
+            try:
+                await self._open(tv, "youtube://results?search_query=" + quote_plus(query), "youtube", False)
+            except RuntimeError as err:
+                return f"{tv['name']} non ha accettato la ricerca su YouTube ({err}). Risultati trovati comunque:\n" + rows
+            return (f"ho mandato a {tv['name']} la ricerca di '{query}' su YouTube e la TV l'ha accettata; da qui non vedo lo schermo, quindi non posso confermare che la "
+                    "lista sia visibile. Questi sono i risultati che ho trovato io, numerati (play con index per avviarne uno):\n" + rows)
         if not 1 <= index <= len(self.results):
             return "numero non valido: fai prima una ricerca (search), poi scegli un numero della lista" if not self.results else f"scegli un numero da 1 a {len(self.results)}"
         video = self.results[index - 1]
         if not await self._wake(tv):
             return self._unreachable(tv)
-        opened = await self._open(tv, f"youtube://watch/{video['id']}", "youtube")
-        if not opened:
-            return f"ho chiesto a {tv['name']} di aprire su YouTube '{video['title']}', ma YouTube non risulta in primo piano. " + self._describe(tv)
-        if await self._until(lambda: self._now(tv)["state"] in ACTIVE, 15, tv["player"]):
-            return f"partito su {tv['name']}: {video['title']} ({video['channel']}). " + self._describe(tv)
-        return f"YouTube si è aperto su {tv['name']} sul video '{video['title']}', ma non risulta in riproduzione (può servire un tasto sul telecomando). " + self._describe(tv)
+        try:
+            how = await self._open(tv, f"youtube://watch/{video['id']}", "youtube", True)
+        except RuntimeError as err:
+            return f"{tv['name']} non ha accettato il video '{video['title']}': {err}"
+        if how == "playing":
+            return f"partito su {tv['name']}. " + self._describe(tv) + f" (chiesto: {video['title']}; se il titolo è diverso è la pubblicità prima del video)"
+        if how == "front":
+            return f"YouTube è aperto su {tv['name']} sul video '{video['title']}', ma non risulta in riproduzione. " + self._describe(tv)
+        return f"ho mandato a {tv['name']} il video '{video['title']}' e la TV l'ha accettato, ma non risulta partito: YouTube può essere fermo sulla scelta del profilo, da fare col telecomando. " + self._describe(tv)
 
     # ---------- Netflix ----------
 
@@ -216,16 +246,18 @@ class TV:
             return await self._app(tv, "Netflix")
         if not await self._wake(tv):
             return self._unreachable(tv)
-        if number:
-            if not await self._open(tv, f"https://www.netflix.com/title/{number.group()}", "netflix"):
-                return f"ho chiesto a {tv['name']} di aprire quel titolo su Netflix, ma Netflix non risulta in primo piano. " + self._describe(tv)
-            if await self._until(lambda: self._now(tv)["state"] in ACTIVE, 12, tv["player"]):
-                return f"Netflix è partito su {tv['name']}. " + self._describe(tv)
-            return f"Netflix è aperto su {tv['name']} sulla pagina del titolo, ma non risulta in riproduzione: può chiedere il profilo o il tasto play. " + self._describe(tv)
-        if not await self._open(tv, "https://www.netflix.com/search?q=" + quote(query), "netflix"):
-            return f"ho chiesto a {tv['name']} di aprire Netflix sulla ricerca di '{query}', ma Netflix non risulta in primo piano. " + self._describe(tv)
-        return (f"Netflix è aperto su {tv['name']}; ho chiesto la ricerca di '{query}'. Da qui non vedo il catalogo di Netflix e non posso scegliere né avviare "
-                "il titolo: va scelto col telecomando (se Netflix chiede il profilo, la ricerca può non comparire). Non dire che il titolo è partito.")
+        try:
+            if number:
+                how = await self._open(tv, f"https://www.netflix.com/title/{number.group()}", "netflix", True)
+                if how == "playing":
+                    return f"Netflix è partito su {tv['name']}. " + self._describe(tv)
+                return (f"ho mandato a {tv['name']} quel titolo di Netflix e la TV l'ha accettato, ma non risulta in riproduzione: Netflix di solito si ferma sulla scelta del "
+                        "profilo o sulla pagina del titolo, e lì serve il telecomando. " + self._describe(tv))
+            await self._open(tv, "https://www.netflix.com/search?q=" + quote(query), "netflix", False)
+        except RuntimeError as err:
+            return f"{tv['name']} non ha accettato il link di Netflix ({err}). Non ho aperto niente"
+        return (f"ho mandato a {tv['name']} Netflix con la ricerca di '{query}' e la TV l'ha accettato. Da qui non vedo lo schermo né il catalogo di Netflix: non posso scegliere "
+                "né avviare il titolo, va scelto col telecomando (se Netflix chiede il profilo, la ricerca può non comparire). Non dire che il titolo è partito.")
 
     # ---------- Plex ----------
 
@@ -287,8 +319,7 @@ class TV:
             except RuntimeError as err:
                 return f"non sono riuscito ad aprire Plex su {tv['name']}: {err}"
             if not await self._until(lambda: self._plex_player(tv) is not None, 30, *self._plex):
-                opened = "Plex è aperto sulla TV" if self._front(tv, "plex") else "Plex non risulta nemmeno aperto sulla TV"
-                return (f"{opened}, ma Home Assistant non vede l'app Plex di {tv['name']} come lettore (l'integrazione Plex di Home Assistant deve essere collegata al server, "
+                return (f"ho chiesto a {tv['name']} di aprire Plex, ma Home Assistant non vede l'app Plex di {tv['name']} come lettore (l'integrazione Plex di Home Assistant deve essere collegata al server, "
                         f"e nell'app Plex va lasciata attiva l'opzione per farsi comandare da altri dispositivi). Non ho avviato '{query}'")
         player = self._plex_player(tv)
         assert player
@@ -342,9 +373,7 @@ class TV:
         if not source:
             return f"su {tv['name']} non trovo l'app '{app}'. App installate: " + (", ".join(sources) or "nessuna riportata da Home Assistant")
         await self.ha.call_service("media_player", "select_source", {"entity_id": tv["player"], "source": source})
-        if await self._until(lambda: _norm(str(self._now(tv)["app"] or "")) == _norm(source), 12, tv["player"]):
-            return f"{source} è aperta su {tv['name']}"
-        return f"ho chiesto a {tv['name']} di aprire {source}, ma non risulta in primo piano. " + self._describe(tv)
+        return f"ho chiesto a {tv['name']} di aprire {source} e la TV ha accettato; da qui non vedo lo schermo (la TV dice quale app è aperta solo mentre riproduce qualcosa)"
 
     async def _command(self, tv: dict, action: str, volume: int | None) -> str:
         now = self._now(tv)
