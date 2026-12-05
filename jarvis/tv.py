@@ -177,7 +177,8 @@ class TV:
             now = self._now(tv)
             return self._front(tv, service) and (now["title"], now["stamp"]) != (before["title"], before["stamp"])
 
-        for press in range(0 if inside or not tv["remote"] else 2 if plays else 1):
+        # il secondo OK serve alla scelta del profilo di YouTube e Netflix; in Plex aprirebbe un titolo a caso
+        for press in range(0 if inside or not tv["remote"] else 2 if plays and service != "plex" else 1):
             if await self._until(fresh, 4 if press == 0 else 6, tv["player"]):
                 break
             log.info("tv: nessun segno da %s, premo OK (%d)", tv["name"], press + 1)
