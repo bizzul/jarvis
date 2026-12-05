@@ -1132,12 +1132,14 @@
 
   // Diagnosi delle animazioni: gli ultimi 600 fotogrammi (distanza dal precedente e tempo di disegno). Il server può
   // chiederne il riassunto con un evento «ui» { perf: true }, per capire dove una pagina scatta senza doverla toccare.
-  const PERF = { gap: new Float32Array(600), js: new Float32Array(600), n: 0, back: 0, kind: '', turn: null, turns: [] };  // turns: i cambi di figura
+  const PERF = { gap: new Float32Array(600), js: new Float32Array(600), n: 0, back: 0, kind: '', turn: null, turns: [], sec: [0, 0, 0, 0], beat: 0, lag: 0, busy: 0, free: 0 };
+  setInterval(() => { const b = performance.now(); if (PERF.beat) PERF.lag = Math.max(PERF.lag, b - PERF.beat); PERF.beat = b; }, 8);  // battito: se salta, è la pagina a essere occupata  // turns: i cambi di figura
   function perfReport() {
     const n = Math.min(PERF.n, 600), gaps = [...PERF.gap.slice(0, n)].sort((a, b) => a - b), js = [...PERF.js.slice(0, n)].sort((a, b) => a - b);
     const at = (l, p) => +(l[Math.min(l.length - 1, Math.floor(l.length * p))] || 0).toFixed(1);
     const body = { frames: PERF.n, gap50: at(gaps, 0.5), gap95: at(gaps, 0.95), gap99: at(gaps, 0.99), gapMax: at(gaps, 1), slow: gaps.filter((x) => x > 25).length,
       js50: at(js, 0.5), js95: at(js, 0.95), jsMax: at(js, 1), w: W, h: H, dpr: devicePixelRatio, state, eyes: !!eyes, music, film, sky: sky.wx + '/' + sky.tod,
+      parts: PERF.sec.map((x) => (x / Math.max(1, PERF.n)).toFixed(2)).join(' logica / ') + ' cielo (fondo, puntini in mezzo)', busy: PERF.busy, free: PERF.free,
       turns: PERF.turns.map((x) => `${x.to} ${x.n}f lenti${x.slow} max${x.max}`).join(' | '), vis: document.visibilityState, framed: self !== top, kiosk: KIOSK, calm, ua: navigator.userAgent.slice(0, 160) };
     fetch('/v1/debug/perf', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify(body) }).catch(() => {});
   }
@@ -1146,11 +1148,13 @@
   function frame(now) {
     const f0 = performance.now(), seen = !document.hidden && now - PERF.back > 1500;  // diagnosi: solo a pagina visibile
     if (document.hidden) PERF.back = now + 1e9; else if (PERF.back > now) PERF.back = now;
+    PERF.lag = 0;
     if (seen) {
       PERF.gap[PERF.n % 600] = now - prev;
       const kind = state + '/' + (gz ? gz.name : eyesOn ? (film ? 'popcorn' : 'occhi') : '-');
       if (kind !== PERF.kind) { PERF.kind = kind; PERF.turn = { to: kind, n: 0, slow: 0, max: 0, until: now + 2500 }; PERF.turns.push(PERF.turn); if (PERF.turns.length > 12) PERF.turns.shift(); }
       const tr = PERF.turn; if (tr && now < tr.until) { tr.n++; if (now - prev > 25) tr.slow++; tr.max = Math.max(tr.max, Math.round(now - prev)); }
+      if (now - prev > 25 && PERF.n > 30) { if (PERF.lag > (now - prev) * 0.6) PERF.busy++; else PERF.free++; }  // fotogramma in ritardo: pagina occupata, o libera e in attesa dello schermo
     }
     const dt = Math.min((now - prev) / 1000, 0.05), t = now / 1000; prev = now;
 
@@ -1226,6 +1230,7 @@
     for (let c = 0; c < 3; c++) tint[c] += (goal[c] - tint[c]) * mix;
     const rgb = `${tint[0] | 0},${tint[1] | 0},${tint[2] | 0}`;
 
+    const f1 = performance.now();
     g.globalCompositeOperation = 'source-over';
     g.fillStyle = 'rgba(6,8,12,0.3)';  // scia leggera
     g.fillRect(0, 0, W, H);
@@ -1251,6 +1256,7 @@
       if (star.t >= star.life) star = null;
     }
 
+    const f2 = performance.now();
     const settle = ease((now - changed) / 1700), glow = 1 - Math.exp(-dt * 2.4);
     const follow = SOFT[state][0] + (SOFT[state][1] - SOFT[state][0]) * settle;
     const touch = calm ? 0 : ease(1 - (now - ptr.at) / 1500), reach = M * 0.17;
@@ -1273,8 +1279,10 @@
       g.fillStyle = `rgba(${rgb},${p.a * (0.55 + 0.45 * Math.sin(t * 1.3 + p.ph))})`;
       g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill();
     }
+    const f3 = performance.now();
     drawSky(now, dt, t);
-    if (seen) PERF.js[PERF.n++ % 600] = performance.now() - f0;
+    const f4 = performance.now();
+    if (seen) { PERF.js[PERF.n++ % 600] = f4 - f0; PERF.sec[0] += f1 - f0; PERF.sec[1] += f2 - f1; PERF.sec[2] += f3 - f2; PERF.sec[3] += f4 - f3; }
     requestAnimationFrame(frame);
   }
   gest('hello');  // saluto: all'apertura i puntini si raccolgono in una J
