@@ -91,14 +91,15 @@ class Deadlines:
             if new:
                 log.info("pacchi e scadenze: %d mail lette in casa", new)
             parcels, bills = self.items()
-            self.skills.status["parcels"] = (f"{len(parcels)} pacchi in arrivo, {len(bills)} da pagare." if parcels or bills else "Niente in arrivo, niente da pagare.")
+            self.skills.status["parcels"] = (f"{len(parcels)} {'pacco' if len(parcels) == 1 else 'pacchi'} in arrivo, {len(bills)} da pagare." if parcels or bills else "Niente in arrivo, niente da pagare.")
 
     def items(self) -> tuple[list[dict], list[dict]]:
         """(pacchi ancora in viaggio, fatture ancora da pagare), per data. Di ogni pacco o fattura conta l'ultima mail."""
         last: dict[tuple, dict] = {}
         for item in sorted(self._load().values(), key=lambda i: i["at"]):
-            if item["kind"] != "none":
-                last[(item["kind"], item["who"].lower(), item["ref"] or item["what"].lower())] = item
+            if item["kind"] != "none":  # stesso numero d'ordine = stesso pacco, anche se una mail è del negozio e una del corriere
+                key = (item["kind"], item["ref"] or f"{item['who']} {item['what']}".lower())
+                last[key] = {**item, "date": item["date"] or last.get(key, {}).get("date", "")}  # la data detta da una mail prima resta
         today, now = f"{date.today()}", time.time()
         parcels = [i for i in last.values() if i["kind"] == "parcel" and not i["done"] and now - i["at"] < 10 * 86400 and (not i["date"] or i["date"] >= today)]
         bills = [i for i in last.values() if i["kind"] == "bill" and not i["done"]
