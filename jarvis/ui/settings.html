@@ -44,6 +44,11 @@
   ul.tools label { display: grid; grid-template-columns: 20px 1fr; gap: 4px 10px; align-items: start; color: var(--ink); font-size: 14px; cursor: pointer; }
   ul.tools input { height: 18px; width: 18px; margin: 2px 0 0; padding: 0; accent-color: var(--ok); }
   ul.tools small { grid-column: 2; color: var(--dim); font-size: 13px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 38px; }
+  .tile { height: auto; padding: 14px; text-align: left; display: grid; gap: 4px; border-radius: 14px; background: var(--card); }
+  .tile:hover { background: rgba(255,255,255,.08); }
+  .tile b { font-weight: 600; } .tile small { color: var(--dim); font-size: 13px; }
+  .tile.on small { color: var(--ok); }
   .steps { margin: 10px 0 12px; padding-left: 20px; font-size: 14px; }
   .steps li { margin-bottom: 6px; }
   .empty { color: var(--dim); text-align: center; padding: 26px 0; }
@@ -58,6 +63,11 @@
 <body>
 <main>
   <header><b>Jarvis</b><a href="/">← Torna a Jarvis</a></header>
+  <h1>Collegamenti</h1>
+  <p class="lead">Tocca una cosa per collegarla a Jarvis: fai il login, dai il permesso e torni qui.</p>
+  <div class="tiles" id="tiles"></div>
+  <span id="tileErr" class="bad" role="alert"></span>
+
   <h1>Quanto parla</h1>
   <p class="lead">Quanto si dilunga Jarvis quando risponde. Vale da subito, a voce e per iscritto; se gli chiedi tu di spiegare, lo fa comunque.</p>
   <div class="card">
@@ -70,7 +80,7 @@
     <span id="talkErr" class="bad" role="alert"></span>
   </div>
 
-  <h1 style="margin-top:38px">Servizi collegati</h1>
+  <h1 id="servizi" style="margin-top:38px">Servizi collegati</h1>
   <p class="lead">Collega server MCP: i loro strumenti diventano cose che Jarvis sa fare. Puoi spegnere i singoli strumenti che non vuoi.</p>
 
   <div id="list"></div>
@@ -132,7 +142,7 @@
   <div id="guestList"></div>
 
   <h1 id="posta" style="margin-top:38px">Posta</h1>
-  <p class="lead">Jarvis può leggere le tue caselle Gmail e Google Workspace quando glielo chiedi, anche più d'una insieme. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
+  <p class="lead">Jarvis può leggere le tue caselle quando glielo chiedi, anche più d'una insieme: Gmail e Google Workspace con il login Google, le altre con indirizzo e password. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
   <div class="card" id="gm" aria-live="polite">
     <div class="row"><b id="gmState">Carico…</b><span id="gmErr" class="bad" role="alert"></span></div>
     <div id="gmSetup" hidden style="margin-top:14px">
@@ -151,10 +161,17 @@
       </form>
     </div>
     <ul class="tools" id="gmBoxes" style="margin-top:12px"></ul>
-    <div class="row" id="gmActions" hidden style="margin-top:14px"><button class="primary" id="gmLink">Collega Gmail</button><button id="gmChange">Cambia client</button></div>
+    <div class="row" id="gmActions" style="margin-top:14px"><button class="primary" id="gmLink">Collega Gmail</button><button id="imOpen">Collega un'altra posta</button><button id="gmChange" class="quiet">Cambia client Google</button></div>
+    <form class="add" id="imForm" hidden style="margin-top:16px">
+      <p class="lead full" style="margin:0">Per le caselle che non sono di Google. Molti servizi (iCloud, Yahoo, Outlook) vogliono una «password per le app» al posto di quella normale. La password resta sul server di casa.</p>
+      <label class="full">Indirizzo<input id="imAddress" type="email" autocomplete="off" spellcheck="false" required></label>
+      <label class="full">Password<input id="imPassword" type="password" autocomplete="off" required></label>
+      <label class="full">Server IMAP (se lo lasci vuoto provo imap. più il dominio)<input id="imHost" autocomplete="off" spellcheck="false" placeholder="imap.esempio.ch"></label>
+      <div class="full row"><button class="primary" id="imGo">Collega</button><button type="button" id="imCancel">Annulla</button></div>
+    </form>
   </div>
 
-  <h1 style="margin-top:38px">WhatsApp</h1>
+  <h1 id="whatsapp" style="margin-top:38px">WhatsApp</h1>
   <p class="lead">Jarvis può imparare a conoscerti dalle tue chat. Le riceve soltanto: non scrive, non segna niente come letto e non risulta online, quindi le notifiche continuano ad arrivarti. Il testo lo legge solo il modello che gira in casa; tra i ricordi finiscono poche frasi su di te, che puoi correggere o togliere. Gruppi, foto e vocali restano fuori.</p>
   <div class="card" id="wa" aria-live="polite">
     <div class="row"><b id="waState">Carico…</b><span id="waErr" class="bad" role="alert"></span></div>
@@ -259,7 +276,7 @@
   }
 
   // ---------- Posta ----------
-  let gmEdit = false;
+  let gmEdit = false, gmData = null;
   async function gm() {
     let d;
     try { d = await api('GET', '/v1/google'); } catch (e) { $('gmState').textContent = 'Non disponibile'; return; }
@@ -272,19 +289,66 @@
       const li = document.createElement('li'), row = document.createElement('div'), off = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Scollega' });
       row.className = 'row';
       const name = Object.assign(document.createElement('span'), { className: 'grow', textContent: b.address });
-      if (b.error) name.append(Object.assign(document.createElement('small'), { className: 'bad', textContent: ' · va ricollegata' }));
-      off.onclick = gmDo(async () => { if (confirm('Scollegare ' + b.address + '? Jarvis non potrà più leggerla.')) await api('POST', '/v1/google/unlink', { address: b.address }); });
-      row.append(name, off); li.append(row); return li;
+      name.append(Object.assign(document.createElement('small'), { className: b.error ? 'bad' : '', style: b.error ? '' : 'color:var(--dim)', textContent: b.error ? ' · non si riesce a leggere: ' + (b.kind === 'gmail' ? 'va ricollegata' : b.error) : b.kind === 'gmail' ? ' · login Google' : ' · IMAP' }));
+      off.onclick = gmDo(async () => { if (confirm('Scollegare ' + b.address + '? Jarvis non potrà più leggerla.')) await api('POST', b.kind === 'gmail' ? '/v1/google/unlink' : '/v1/mail/imap/unlink', { address: b.address }); });
+      row.append(name); if (b.removable) row.append(off); li.append(row); return li;
     }));
     $('gmSetup').hidden = !setup;
     $('gmRedirect').value = d.redirect || '';
-    $('gmActions').hidden = !d.client || gmEdit;
-    $('gmLink').textContent = boxes.length ? 'Collega un\'altra casella' : 'Collega Gmail';
+    $('gmLink').hidden = $('gmChange').hidden = !d.client || gmEdit;
+    $('gmLink').textContent = boxes.some((b) => b.kind === 'gmail') ? 'Collega un\'altra Gmail' : 'Collega Gmail';
+    gmData = d; tiles();
   }
   const gmDo = (fn) => async (e) => { e.preventDefault(); $('gmErr').textContent = ''; try { await fn(); await gm(); } catch (err) { $('gmErr').textContent = err.message; } };
   $('gmClient').onsubmit = gmDo(async () => { await api('PUT', '/v1/google/client', { client_id: $('gmId').value, client_secret: $('gmSecret').value }); $('gmSecret').value = ''; gmEdit = false; });
-  $('gmLink').onclick = gmDo(async () => { location.href = (await api('POST', '/v1/google/start', { back: location.origin })).url; });
+  $('gmLink').onclick = (e) => gmStart(e);
   $('gmChange').onclick = gmDo(async () => { gmEdit = true; });
+  const gmStart = gmDo(async () => { location.href = (await api('POST', '/v1/google/start', { back: location.origin })).url; });
+  $('imOpen').onclick = (e) => { e.preventDefault(); $('imForm').hidden = false; $('imAddress').focus(); };
+  $('imCancel').onclick = () => { $('imForm').hidden = true; $('imForm').reset(); };
+  $('imForm').onsubmit = async (e) => {
+    e.preventDefault(); $('gmErr').textContent = ''; $('imGo').disabled = true; $('imGo').textContent = 'Provo l\'accesso…';
+    try { await api('POST', '/v1/mail/imap', { address: $('imAddress').value, password: $('imPassword').value, host: $('imHost').value }); $('imForm').reset(); $('imForm').hidden = true; }
+    catch (err) { $('gmErr').textContent = err.message; }
+    $('imGo').disabled = false; $('imGo').textContent = 'Collega'; gm();
+  };
+
+  // ---------- Collegamenti: un bottone per cosa ----------
+  const PRESETS = [['linear', 'Linear', 'https://mcp.linear.app/mcp'], ['notion', 'Notion', 'https://mcp.notion.com/mcp'], ['supabase', 'Supabase', 'https://mcp.supabase.com/mcp']];
+  let mcpData = null, waData = null;
+  const go = (id) => { const n = document.getElementById(id); n.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  async function connect(name, url) {
+    $('tileErr').textContent = '';
+    try {
+      await api('POST', '/v1/mcp', { name, url, auth: 'auto', back: location.origin });
+      for (let i = 0; i < 40; i++) {   // il servizio dice dove fare il login: appena lo sa, ci si va
+        await new Promise((r) => setTimeout(r, 700));
+        const me = ((await api('GET', '/v1/mcp')).servers || []).find((x) => x.name === name);
+        if (!me) break;
+        if (me.status === 'authorize' && me.auth_url) { if (me.paste) break; location.href = me.auth_url; return; }
+        if (me.status === 'ok' || me.status === 'error') break;
+      }
+    } catch (err) { $('tileErr').textContent = err.message; }
+    await refresh(true); go('servizi');
+  }
+  function tiles() {
+    const boxes = (gmData && gmData.accounts) || [], servers = (mcpData && mcpData.servers) || [];
+    const gmail = boxes.filter((b) => b.kind === 'gmail').length, imap = boxes.filter((b) => b.kind === 'imap').length;
+    const linked = waData && (waData.state === 'open' || waData.state === 'closed');
+    const all = [
+      ['Gmail', gmail ? (gmail === 1 ? 'Una casella' : gmail + ' caselle') : gmData && !gmData.client ? 'Da preparare' : 'Login Google', gmail, (e) => (gmData && gmData.client ? gmStart(e) : go('posta'))],
+      ['Altra posta', imap ? (imap === 1 ? 'Una casella' : imap + ' caselle') : 'Indirizzo e password', imap, (e) => { go('posta'); $('imOpen').onclick(e); }],
+      ['WhatsApp', linked ? 'Collegato' : 'Con il telefono', linked, () => go('whatsapp')],
+      ...PRESETS.map(([name, label, url]) => { const me = servers.find((x) => x.name === name || x.url === url); return [label, me ? (me.status === 'ok' ? 'Collegato' : me.status === 'authorize' ? 'Serve il login' : me.status === 'error' ? 'Errore' : 'Collegamento…') : 'Login', me && me.status === 'ok', () => (me ? go('servizi') : connect(name, url))]; }),
+      ['Altro servizio', 'Indirizzo MCP', false, () => { go('add'); $('name').focus({ preventScroll: true }); }],
+    ];
+    $('tiles').replaceChildren(...all.map(([label, note, on, act]) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'tile' + (on ? ' on' : '') });
+      b.append(Object.assign(document.createElement('b'), { textContent: label }), Object.assign(document.createElement('small'), { textContent: note }));
+      b.onclick = act; return b;
+    }));
+  }
+  tiles();
   $('gmCopy').onclick = async () => { $('gmRedirect').select(); try { await navigator.clipboard.writeText($('gmRedirect').value); $('gmCopy').textContent = 'Copiato'; } catch { document.execCommand('copy'); } };
   gm();
 
@@ -296,6 +360,7 @@
     let d;
     try { d = await api('GET', '/v1/whatsapp'); } catch (e) { $('waState').textContent = 'Non disponibile'; return; }
     d.chats = d.chats || [];
+    waData = d; tiles();
     const linked = d.state === 'open' || d.state === 'closed';
     $('waState').textContent = (WA[d.state] || d.state) + (linked && d.name ? ' come ' + d.name : '');
     $('waState').className = linked ? 'ok' : '';
@@ -368,7 +433,11 @@
       el('span', { className: 'pill ' + tone, textContent: label }),
     ));
     if (s.status === 'error') c.append(el('p', { className: 'msg bad', textContent: s.error || 'Collegamento non riuscito.' }));
-    if (s.status === 'authorize') {
+    if (s.status === 'authorize' && !s.paste) {
+      const login = el('button', { className: 'primary', textContent: 'Fai il login', type: 'button' });
+      login.onclick = () => { location.href = s.auth_url; };
+      c.append(el('div', { className: 'row', style: 'margin-top:12px' }, login));
+    } else if (s.status === 'authorize') {
       const paste = el('input', { placeholder: 'Incolla qui l’indirizzo della pagina finale', className: 'grow', autocomplete: 'off' });
       paste.setAttribute('aria-label', 'Indirizzo della pagina finale');
       const done = el('button', { className: 'primary', textContent: 'Conferma', type: 'button' });
@@ -407,6 +476,7 @@
     try { data = await api('GET', '/v1/mcp'); } catch (e) { $('err').textContent = e.message; return; }
     const key = JSON.stringify(data);
     const typing = document.activeElement && $('list').contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox';
+    mcpData = data; tiles();
     if (key === last || (typing && !force)) return;   // non ridisegnare mentre incolli l'indirizzo
     last = key;
     $('list').replaceChildren(...(data.servers.length ? data.servers.map(card) : [el('div', { className: 'card empty', textContent: 'Nessun servizio collegato.' })]));
@@ -423,7 +493,7 @@
     $('err').textContent = '';
     $('go').disabled = true;
     try {
-      await api('POST', '/v1/mcp', { name: $('name').value, url: $('url').value, auth: $('auth').value, user: $('user').value, secret: $('secret').value });
+      await api('POST', '/v1/mcp', { name: $('name').value, url: $('url').value, auth: $('auth').value, user: $('user').value, secret: $('secret').value, back: location.origin });
       $('add').reset(); $('auth').onchange();
       await refresh(true);
     } catch (err) { $('err').textContent = err.message; }

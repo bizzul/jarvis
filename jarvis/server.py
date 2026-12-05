@@ -656,6 +656,12 @@ def _ui_build() -> int:
     return int(_UI_PAGE.stat().st_mtime)
 
 
+@app.get("/privacy", include_in_schema=False)
+async def privacy_page() -> FileResponse:
+    """Chi è e cosa fa dei dati questa installazione: pubblica, la chiede Google per l'accesso alla posta."""
+    return FileResponse(Path(__file__).parent / "ui" / "privacy.html", headers={"Cache-Control": "max-age=3600"})
+
+
 @app.get("/", include_in_schema=False)
 async def ui() -> FileResponse:
     return FileResponse(_UI_PAGE, headers={"Cache-Control": "no-cache"})
@@ -992,11 +998,45 @@ class GoogleStart(BaseModel):
     back: str = ""
 
 
+class GoogleUnlink(BaseModel):
+    address: str
+
+
+def _back(value: str) -> str:
+    """La pagina a cui tornare dopo un login fatto altrove: solo un indirizzo semplice, senza percorso."""
+    return value if re.fullmatch(r"https?://[\w.\-]+(:\d+)?", value) else ""
+
+
 @app.get("/v1/google", dependencies=[Depends(auth)])
 async def google_get() -> dict:
-    boxes = state["brain"].tools.mail.boxes()
-    errors = await asyncio.gather(*(asyncio.to_thread(g.check) for g in boxes.values()))  # permesso tolto da Google, scaduto
-    return {"client": bool(google.client()), "redirect": google.redirect, "accounts": [{"address": a, "error": e[:200]} for a, e in zip(boxes, errors)]}
+    mail = state["brain"].tools.mail
+    boxes = mail.boxes()
+    errors = await asyncio.gather(*(asyncio.to_thread(b.check) for b in boxes.values()))  # permesso tolto, password cambiata
+    return {"client": bool(google.client()), "redirect": google.redirect, "accounts": [{**row, "error": e[:200]} for row, e in zip(mail.listing(), errors)]}
+
+
+class ImapIn(BaseModel):
+    address: str
+    password: str
+    host: str = ""
+
+
+@app.post("/v1/mail/imap", dependencies=[Depends(auth)])
+async def imap_add(body: ImapIn) -> dict:
+    """Una casella con indirizzo e password: prima si prova l'accesso, poi si mette da parte."""
+    try:
+        address = await asyncio.to_thread(state["brain"].tools.mail.add_imap, body.address, body.password, body.host)
+    except (ValueError, RuntimeError) as err:
+        raise HTTPException(400, str(err)) from None
+    log.info("una casella IMAP collegata dalla pagina delle impostazioni")
+    return {"ok": True, "address": address}
+
+
+@app.post("/v1/mail/imap/unlink", dependencies=[Depends(auth)])
+async def imap_unlink(body: GoogleUnlink) -> dict:
+    if not state["brain"].tools.mail.remove_imap(body.address):
+        raise HTTPException(404, "casella non collegata")
+    return {"ok": True}
 
 
 @app.put("/v1/google/client", dependencies=[Depends(auth)])
@@ -1010,17 +1050,16 @@ async def google_client(body: GoogleClient) -> dict:
 
 @app.post("/v1/google/start", dependencies=[Depends(auth)])
 async def google_start(body: GoogleStart) -> dict:
-    back = body.back if re.fullmatch(r"https?://[\w.\-]+(:\d+)?", body.back) else ""
     try:
-        return {"url": google.start(back)}
+        return {"url": google.start(_back(body.back))}
     except ValueError as err:
         raise HTTPException(400, str(err)) from None
 
 
-def _google_page(title: str, text: str, back: str) -> HTMLResponse:
+def _google_page(title: str, text: str, back: str, where: str = "posta") -> HTMLResponse:
     import html
 
-    link = f'<p><a style="color:#9db4ff" href="{html.escape(back)}/settings#posta">Torna alle impostazioni</a></p>' if back else "<p>Puoi chiudere questa scheda e tornare a Jarvis.</p>"
+    link = f'<p><a style="color:#9db4ff" href="{html.escape(back)}/settings#{where}">Torna alle impostazioni</a></p>' if back else "<p>Puoi chiudere questa scheda e tornare a Jarvis.</p>"
     return HTMLResponse(
         '<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jarvis</title>'
         '<body style="font:17px system-ui;margin:3em auto;max-width:34em;padding:0 1.2em;background:#0b0d12;color:#e8eaf0">'
@@ -1047,10 +1086,6 @@ async def google_callback(state_: str = Query("", alias="state"), code: str = ""
     state["brain"].tools.mail.reset()
     log.info("una casella Gmail collegata dalla pagina delle impostazioni")
     return RedirectResponse(f"{back}/settings#posta", 303) if back else _google_page("Gmail collegata", "Jarvis ora può leggere la posta, in sola lettura.", "")
-
-
-class GoogleUnlink(BaseModel):
-    address: str
 
 
 @app.post("/v1/google/unlink", dependencies=[Depends(auth)])
@@ -1173,6 +1208,7 @@ class McpAdd(BaseModel):
     auth: str = "auto"  # auto (libero oppure accesso nel browser) | bearer | basic
     user: str = ""
     secret: str = ""
+    back: str = ""
 
 
 class McpCallback(BaseModel):
@@ -1207,8 +1243,27 @@ async def mcp_add(body: McpAdd) -> dict:
         headers = {"Authorization": "Bearer " + body.secret.strip()} if body.auth == "bearer" else {
             "Authorization": "Basic " + base64.b64encode(f"{body.user.strip()}:{body.secret.strip()}".encode()).decode()
         }
-    state["mcp"].add(name, url, headers)
+    state["mcp"].add(name, url, headers, _back(body.back))
     return {"ok": True}
+
+
+@app.get("/v1/mcp/callback")
+async def mcp_return(request: Request, state_: str = Query("", alias="state"), code: str = "", error: str = "") -> Response:
+    """Qui un servizio riporta il browser dopo il login. Niente token: vale solo per un collegamento
+    partito dalle impostazioni e ancora in attesa (lo `state`, usabile una volta)."""
+    entry = state["mcp"].returned(state_)
+    if not entry:
+        return _google_page("Collegamento scaduto", "Riparti dal bottone nelle impostazioni.", "", "servizi")
+    back = entry.back
+    if error or not code:
+        state["mcp"].remove(entry.name)
+        return _google_page("Servizio non collegato", "Hai annullato l'accesso." if error == "access_denied" else f"Il servizio ha risposto: {error[:80] or 'nessun codice'}.", back, "servizi")
+    try:
+        state["mcp"].finish(entry.name, str(request.url))
+    except ValueError as err:
+        return _google_page("Servizio non collegato", str(err)[:300], back, "servizi")
+    log.info("servizio %s: login fatto dalla pagina delle impostazioni", entry.name)
+    return RedirectResponse(f"{back}/settings#servizi", 303) if back else _google_page("Login fatto", "Jarvis sta finendo il collegamento.", "", "servizi")
 
 
 @app.post("/v1/mcp/{name}/callback", dependencies=[Depends(auth)])

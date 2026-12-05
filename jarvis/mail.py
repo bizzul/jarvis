@@ -182,87 +182,65 @@ class Gmail:
         )
 
 
-class Mail:
-    def __init__(self, settings: Settings) -> None:
-        self.s = settings
-        self._gmail: dict[Path, Gmail] = {}
+class Imap:
+    """Una casella IMAP con utente e password (o «password per le app»). Si apre in sola lettura."""
 
-    def boxes(self) -> dict[str, Gmail]:
-        """Le caselle Gmail collegate, per indirizzo. Si rilegge ogni volta: una casella appena collegata c'è subito."""
-        files = token_files(self.s.data_dir)
-        self._gmail = {path: self._gmail.get(path) or Gmail(path) for path in files.values()}
-        return {address: self._gmail[path] for address, path in files.items()}
-
-    def reset(self) -> None:
-        """Dopo un collegamento o uno scollegamento: niente resta in mano dal permesso di prima."""
-        self._gmail = {}
-
-    @property
-    def enabled(self) -> bool:
-        return bool(token_files(self.s.data_dir)) or bool(self.s.mail_user and self.s.mail_password)
+    def __init__(self, host: str, user: str, password: str) -> None:
+        self.host, self.user, self.password = host, user, password
 
     def _open(self) -> imaplib.IMAP4_SSL:
-        box = imaplib.IMAP4_SSL(self.s.mail_host, 993, timeout=20)
-        box.login(self.s.mail_user, self.s.mail_password)
+        try:
+            box = imaplib.IMAP4_SSL(self.host, 993, timeout=20, ssl_context=_SSL)
+        except OSError as err:
+            raise RuntimeError(f"il server {self.host} non risponde ({type(err).__name__})") from None
+        try:
+            box.login(self.user, self.password)
+        except imaplib.IMAP4.error:
+            box.shutdown()
+            raise RuntimeError("accesso rifiutato: controlla indirizzo e password. Con Gmail, iCloud, Yahoo e simili serve una «password per le app».") from None
         box.select("INBOX", readonly=True)
         return box
 
-    def list(self, query: str = "", unread_only: bool = True, limit: int = 10, account: str = "") -> str:
-        """Righe 'id | data | mittente | oggetto', dal più recente. Con più caselle: 'id | data | casella | mittente | oggetto'."""
-        boxes = self.boxes()
-        if boxes:
-            want = account.strip().lower()
-            chosen = {a: g for a, g in boxes.items() if want in a} if want else boxes
-            if not chosen:
-                return f"nessuna casella collegata con «{account}». Collegate: {', '.join(boxes)}"
-            limit = max(1, min(limit, 25))
-            rows, down = [], []
-            for address, gmail in chosen.items():
-                try:
-                    rows += gmail.rows(query, unread_only, limit, address if len(boxes) > 1 else "")
-                except RuntimeError as err:  # una casella col permesso tolto non nasconde le altre
-                    if len(chosen) == 1:
-                        raise
-                    down.append(f"({address} non si riesce a leggere: {err})")
-            rows.sort(key=lambda r: -r[0])
-            return NOTICE + ("\n".join([r for _, r in rows[:limit]] + down) or "nessun messaggio")
-        box = self._open()
+    def check(self) -> str:
         try:
-            if "gmail" in self.s.mail_host:  # ricerca con la sintassi di Gmail
+            self._open().logout()
+            return ""
+        except (RuntimeError, OSError, imaplib.IMAP4.error) as err:
+            return str(err)
+
+    def rows(self, query: str, unread_only: bool, limit: int, box: str = "") -> list[tuple[int, str]]:
+        conn = self._open()
+        try:
+            if "gmail" in self.host:  # ricerca con la sintassi di Gmail
                 raw = " ".join(x for x in ("in:inbox", "is:unread" if unread_only else "", query) if x)
-                _, data = box.uid("SEARCH", None, "X-GM-RAW", '"' + raw.replace("\\", "").replace('"', "") + '"')
+                _, data = conn.uid("SEARCH", None, "X-GM-RAW", '"' + raw.replace("\\", "").replace('"', "") + '"')
             else:
                 criteria = ["UNSEEN"] if unread_only else ["ALL"]
                 if query:
-                    criteria += ["TEXT", '"' + query.replace('"', "") + '"']
-                _, data = box.uid("SEARCH", None, *criteria)
+                    criteria += ["TEXT", '"' + query.replace("\\", "").replace('"', "") + '"']
+                _, data = conn.uid("SEARCH", None, *criteria)
             uids = data[0].split()[-max(1, min(limit, 25)) :][::-1]
             rows = []
             for uid in uids:
-                _, parts = box.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                _, parts = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
                 head = email.message_from_bytes(parts[0][1])
                 try:
-                    when = parsedate_to_datetime(head["Date"]).strftime("%d/%m %H:%M")
+                    sent = parsedate_to_datetime(head["Date"])
+                    when, stamp = sent.astimezone().strftime("%d/%m %H:%M"), int(sent.timestamp() * 1000)
                 except Exception:  # noqa: BLE001
-                    when = "?"
-                rows.append(f"{uid.decode()} | {when} | {_text(head['From'])[:60]} | {_text(head['Subject'])[:120]}")
-            return NOTICE + ("\n".join(rows) or "nessun messaggio")
+                    when, stamp = "?", 0
+                mid, where = (f"{box}:{uid.decode()}", f"{box} | ") if box else (uid.decode(), "")
+                rows.append((stamp, f"{mid} | {when} | {where}{_text(head['From'])[:60]} | {_text(head['Subject'])[:120]}"))
+            return rows
         finally:
-            box.logout()
+            conn.logout()
 
     def read(self, message_id: str) -> str:
-        boxes = self.boxes()
-        if boxes:
-            address, _, mid = message_id.strip().rpartition(":")
-            gmail = boxes.get(address.lower()) if address else next(iter(boxes.values())) if len(boxes) == 1 else None
-            if not gmail:
-                raise ValueError("id non valido: usa quello restituito da mail_list, con la casella davanti")
-            return gmail.read(mid)
         if not message_id.isdigit():
             raise ValueError("id non valido: usa quello restituito da mail_list")
-        box = self._open()
+        conn = self._open()
         try:
-            _, parts = box.uid("FETCH", message_id, "(BODY.PEEK[])")
+            _, parts = conn.uid("FETCH", message_id, "(BODY.PEEK[])")
             if not parts or parts[0] is None:
                 return "messaggio non trovato"
             msg = email.message_from_bytes(parts[0][1])
@@ -274,4 +252,109 @@ class Mail:
                 + "\n" + _body(msg)[:6000]
             )
         finally:
-            box.logout()
+            conn.logout()
+
+
+class Mail:
+    """Tutte le caselle collegate, lette insieme: Gmail con l'accesso Google, le altre via IMAP."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.s = settings
+        self.dir = Path(settings.data_dir) / "imap"
+        self._gmail: dict[Path, Gmail] = {}
+
+    def _imap_files(self) -> dict[str, tuple[Path, dict]]:
+        out = {}
+        for path in sorted(self.dir.glob("*.json")):
+            try:
+                data = json.loads(path.read_text())
+                out[str(data["address"]).lower()] = (path, data)
+            except (OSError, ValueError, KeyError):
+                continue
+        return out
+
+    def boxes(self) -> dict[str, Gmail | Imap]:
+        """Le caselle collegate, per indirizzo. Si rilegge ogni volta: una casella appena collegata c'è subito."""
+        files = token_files(self.s.data_dir)
+        self._gmail = {path: self._gmail.get(path) or Gmail(path) for path in files.values()}
+        out: dict[str, Gmail | Imap] = {address: self._gmail[path] for address, path in files.items()}
+        for address, (_, data) in self._imap_files().items():
+            out.setdefault(address, Imap(data["host"], data.get("user") or address, data["password"]))
+        if self.s.mail_user and self.s.mail_password:  # quella scritta nel file .env
+            out.setdefault(self.s.mail_user.lower(), Imap(self.s.mail_host, self.s.mail_user, self.s.mail_password))
+        return out
+
+    def listing(self) -> list[dict]:
+        """Per la pagina delle impostazioni: mai password né permessi."""
+        pages = self._imap_files()
+        return [
+            {"address": a, "kind": "gmail" if isinstance(b, Gmail) else "imap", "removable": isinstance(b, Gmail) or a in pages}
+            for a, b in self.boxes().items()
+        ]
+
+    def add_imap(self, address: str, password: str, host: str = "") -> str:
+        """Prova l'accesso e, se va, mette da parte la casella. Blocca: va chiamata fuori dal ciclo."""
+        address, host = address.strip().lower(), (host or "").strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}", address):
+            raise ValueError("Indirizzo non valido.")
+        host = host or "imap." + address.split("@")[1]
+        if not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", host):
+            raise ValueError("Il server IMAP va scritto come nome, per esempio imap.esempio.ch")
+        if not password:
+            raise ValueError("Manca la password.")
+        if address in self.boxes():
+            raise ValueError("Questa casella è già collegata.")
+        Imap(host, address, password)._open().logout()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        path = self.dir / (re.sub(r"[^a-z0-9@._-]", "_", address)[:120] + ".json")
+        path.touch(0o600)
+        path.chmod(0o600)
+        path.write_text(json.dumps({"address": address, "host": host, "user": address, "password": password}))
+        return address
+
+    def remove_imap(self, address: str) -> bool:
+        found = self._imap_files().get(address.strip().lower())
+        if found:
+            found[0].unlink(missing_ok=True)
+        return bool(found)
+
+    def reset(self) -> None:
+        """Dopo un collegamento o uno scollegamento: niente resta in mano dal permesso di prima."""
+        self._gmail = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(token_files(self.s.data_dir)) or bool(self._imap_files()) or bool(self.s.mail_user and self.s.mail_password)
+
+    def list(self, query: str = "", unread_only: bool = True, limit: int = 10, account: str = "") -> str:
+        """Righe 'id | data | mittente | oggetto', dal più recente. Con più caselle: 'id | data | casella | mittente | oggetto'."""
+        boxes = self.boxes()
+        if not boxes:
+            return "nessuna casella collegata"
+        want = account.strip().lower()
+        chosen = {a: b for a, b in boxes.items() if want in a} if want else boxes
+        if not chosen:
+            return f"nessuna casella collegata con «{account}». Collegate: {', '.join(boxes)}"
+        limit = max(1, min(limit, 25))
+        many = len(boxes) > 1
+
+        def one(item: tuple[str, Gmail | Imap]) -> list[tuple[int, str]] | str:
+            try:
+                return item[1].rows(query, unread_only, limit, item[0] if many else "")
+            except (RuntimeError, OSError, imaplib.IMAP4.error) as err:  # una casella che non va non nasconde le altre
+                if len(chosen) == 1:
+                    raise RuntimeError(str(err)) from None
+                return f"({item[0]} non si riesce a leggere: {err})"
+
+        with ThreadPoolExecutor(4) as pool:
+            got = list(pool.map(one, chosen.items()))
+        rows = sorted((r for g in got if not isinstance(g, str) for r in g), key=lambda r: -r[0])
+        return NOTICE + ("\n".join([r for _, r in rows[:limit]] + [g for g in got if isinstance(g, str)]) or "nessun messaggio")
+
+    def read(self, message_id: str) -> str:
+        boxes = self.boxes()
+        address, _, mid = message_id.strip().rpartition(":")
+        box = boxes.get(address.lower()) if address else next(iter(boxes.values())) if len(boxes) == 1 else None
+        if not box:
+            raise ValueError("id non valido: usa quello restituito da mail_list, con la casella davanti")
+        return box.read(mid)

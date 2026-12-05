@@ -53,6 +53,12 @@ class Entry:
         self.found: list = []  # tutti gli strumenti offerti dal server
         self.pending: asyncio.Future | None = None
         self.task: asyncio.Task | None = None
+        self.back = ""  # la pagina da cui è partito il collegamento: ci si torna dopo il login
+
+    @property
+    def redirect(self) -> str:
+        """Dove il servizio rimanda il browser dopo il login: quello con cui il client è stato registrato."""
+        return self.data.get("redirect") or REDIRECT
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,7 +91,7 @@ class Entry:
                 server_url=self.data["url"],
                 client_metadata=OAuthClientMetadata(
                     client_name="Jarvis",
-                    redirect_uris=[REDIRECT],
+                    redirect_uris=[self.redirect],
                     grant_types=["authorization_code", "refresh_token"],
                     response_types=["code"],
                 ),
@@ -115,7 +121,7 @@ class Entry:
         kind = "oauth" if "oauth" in self.data else "token" if self.data.get("headers") else "libero"
         return {
             "name": self.name, "url": self.data.get("url", ""), "auth": kind,
-            "status": self.status, "error": self.error, "auth_url": self.auth_url,
+            "status": self.status, "error": self.error, "auth_url": self.auth_url, "paste": self.redirect == REDIRECT,
             "tools": [
                 {"name": t.name, "description": (t.description or t.title or "").strip()[:240], "on": t.name not in off}
                 for t in self.found
@@ -174,8 +180,10 @@ def _explain(err: BaseException) -> str:
 class McpHub:
     """Tutti i server configurati: elenco strumenti all'avvio, chiamate su richiesta."""
 
-    def __init__(self, data_dir: str) -> None:
+    def __init__(self, data_dir: str, public_url: str = "") -> None:
         self.dir = Path(data_dir) / "mcp"
+        # con un indirizzo pubblico https il login torna da solo su Jarvis; senza, si incolla l'indirizzo finale
+        self.redirect = public_url.rstrip("/") + "/v1/mcp/callback" if public_url.startswith("https://") else REDIRECT
         self.entries: dict[str, Entry] = {}
         self.tools: list[dict] = []  # definizioni per Claude: cambiano solo quando cambi le impostazioni
         self._route: dict[str, tuple[Entry, str]] = {}
@@ -226,12 +234,13 @@ class McpHub:
     def public(self) -> list[dict]:
         return [e.public() for e in self.entries.values()]
 
-    def add(self, name: str, url: str, headers: dict | None = None) -> None:
+    def add(self, name: str, url: str, headers: dict | None = None, back: str = "") -> None:
         """Collega un server in sottofondo. Se chiede l'accesso OAuth lo stato diventa
         "authorize" con l'indirizzo da aprire, e si aspetta `finish`."""
         self.remove(name)
         entry = self.entries[name] = Entry(self.dir / f"{name}.json")
-        entry.data = {"url": url, **({"headers": headers} if headers else {})}
+        entry.data = {"url": url, **({"headers": headers} if headers else {"redirect": self.redirect})}
+        entry.back = back
         entry.task = asyncio.create_task(self._connect(entry, new=True))
 
     def reconnect(self, name: str) -> None:
@@ -268,6 +277,13 @@ class McpHub:
         entry.pending.set_result(AuthorizationCodeResult(
             code=query["code"][0], state=query.get("state", [None])[0], iss=query.get("iss", [None])[0]
         ))
+
+    def returned(self, state: str) -> Entry | None:
+        """Il collegamento in attesa a cui appartiene un ritorno dal login (lo riconosce dallo `state`)."""
+        for entry in self.entries.values():
+            if state and entry.pending and not entry.pending.done() and parse_qs(urlparse(entry.auth_url).query).get("state") == [state]:
+                return entry
+        return None
 
     def set_off(self, name: str, off: list[str]) -> None:
         entry = self.entries[name]

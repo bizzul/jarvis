@@ -503,7 +503,7 @@ class ToolBox:
     def __init__(self, settings: Settings, ha: HomeAssistant, memory: Memory) -> None:
         self.s, self.ha, self.memory = settings, ha, memory
         self.mail = Mail(settings)
-        self.mcp = McpHub(settings.data_dir)
+        self.mcp = McpHub(settings.data_dir, settings.public_url or "")
         self.paperclip = Paperclip(settings)
         self.visitors = Visitors(settings, ha)
         self.travel = Travel(ha, memory)

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis · Privacy</title>
+<style>
+  body { margin: 0; background: #06080c; color: #e8edf5; font: 17px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width: min(680px, 100%); margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 6px; } h2 { font-size: 18px; margin: 32px 0 6px; }
+  p, li { color: #c3cbd8; } small { color: #7c8798; } a { color: #e8edf5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Jarvis: norme sulla privacy</h1>
+  <small>Ultimo aggiornamento: 5 dicembre 2026</small>
+
+  <p>Jarvis è un assistente di casa privato. Questa installazione è usata solo dal suo proprietario e dalle persone di casa: non è un servizio aperto al pubblico e non ha altri utenti.</p>
+
+  <h2>Quali dati usa</h2>
+  <ul>
+    <li><b>Posta Gmail</b>, in sola lettura (permesso <code>gmail.readonly</code>): elenco e testo dei messaggi, solo quando il proprietario lo chiede. Jarvis non può inviare, cancellare, modificare né segnare come letti i messaggi.</li>
+    <li>I dati della casa e le conversazioni del proprietario con l'assistente.</li>
+  </ul>
+
+  <h2>Come li usa</h2>
+  <p>I dati servono soltanto a rispondere alle richieste del proprietario, per esempio «ho posta nuova?». Il testo dei messaggi letti viene passato al modello di intelligenza artificiale che formula la risposta (Anthropic, tramite la sua API) e non viene usato per addestrare modelli, per pubblicità o per profilazione.</p>
+
+  <h2>Dove stanno</h2>
+  <p>Jarvis gira su un server nella casa del proprietario. Il permesso di accesso a Gmail è conservato lì, in un file protetto. I messaggi non vengono copiati né archiviati: si leggono al momento della richiesta.</p>
+
+  <h2>Condivisione</h2>
+  <p>I dati non vengono venduti, ceduti o condivisi con terzi, salvo il passaggio al modello descritto sopra, necessario per rispondere.</p>
+
+  <h2>Dati ricevuti dalle API di Google</h2>
+  <p>L'uso e il trasferimento delle informazioni ricevute dalle API di Google rispettano le <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Norme sui dati utente dei servizi API di Google</a>, compresi i requisiti di uso limitato.</p>
+
+  <h2>Togliere l'accesso</h2>
+  <p>Il proprietario può scollegare una casella in qualsiasi momento dalle impostazioni di Jarvis, oppure dalla pagina <a href="https://myaccount.google.com/permissions" rel="noopener">Accesso di terze parti</a> del proprio account Google. Scollegando, il permesso viene revocato e cancellato dal server.</p>
+
+  <h2>Contatti</h2>
+  <p>Per domande rivolgersi al proprietario di questa installazione.</p>
+
+  <h2>In short (English)</h2>
+  <p>Jarvis is a private, single-household home assistant. It reads Gmail in read-only mode solely to answer its owner's requests. Data is not sold, shared, or used for advertising or model training. Use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements. Access can be revoked at any time.</p>
+</main>
+</body>
+</html>
