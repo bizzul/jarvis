@@ -18,6 +18,8 @@ from datetime import datetime, timedelta
 from .travel import Travel
 
 log = logging.getLogger("jarvis.routines")
+# App dell'Apple TV da cui si guardano film e serie (YouTube, Twitch e la TV in diretta no).
+FILM_APPS = {"infuse", "netflix", "plex", "swiftfin", "jellyfin", "disney+", "prime video", "tv", "playsuisse", "stremio"}
 
 # A ogni notifica sul telefono si può rispondere scrivendo: la riga torna a Jarvis (reminders.py).
 REPLY = {"action": "JARVIS_REPLY", "title": "Rispondi a Jarvis", "behavior": "textInput", "textInputButtonTitle": "Invia", "textInputPlaceholder": "Scrivi a Jarvis…"}
@@ -182,7 +184,7 @@ class Routines:
 
     # ---------- Uscita, rientro, letto ----------
 
-    def now_playing(self) -> dict:
+    def now_playing(self) -> dict:  # «kind»: video se è un film o una serie (l'Apple TV dice solo da quale app)
         """La musica (o altro) in riproduzione adesso, per il mini player sui display."""
         best = None
         for eid, s in self.ha.states.items():
@@ -204,7 +206,7 @@ class Routines:
             updated = time.time()
         return {
             "state": "playing", "entity": eid, "title": str(a.get("media_title")), "artist": str(a.get("media_artist") or ""),
-            "kind": "video" if str(a.get("media_content_type") or "") in ("movie", "video", "tvshow", "episode") else "music",
+            "kind": "video" if str(a.get("media_content_type") or "") in ("movie", "tvshow", "episode") or str(a.get("app_name") or "").lower() in FILM_APPS else "music",
             "album": str(a.get("media_album_name") or ""), "where": str(a.get("source") or self.ha.entity_area.get(eid) or a.get("friendly_name") or ""),
             "duration": a.get("media_duration") or 0, "position": a.get("media_position") or 0, "updated": updated,
             "art": pic if pic.startswith("http") else (f"/v1/media/art?e={eid}&v={abs(hash(pic)) % 100000}" if pic else ""),
