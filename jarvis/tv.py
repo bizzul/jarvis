@@ -397,11 +397,13 @@ class TV:
         key = (kind, _norm(title))
         if key in self._ids:
             return self._ids[key]
+        dated = re.fullmatch(r"(.+?)\s*\((\d{4})\)\s*", title)  # in Plex molti titoli hanno l'anno: «The Matrix (1999)»
+        title, year = (dated.group(1), dated.group(2)) if dated else (title, "")
         found = None
         async with net.session(12) as http:
             if self.tmdb_key:
                 bearer = "." in self.tmdb_key  # la chiave lunga («token di lettura») va nell'intestazione, quella corta nell'indirizzo
-                params = {"query": title, "language": "it-IT", **({} if bearer else {"api_key": self.tmdb_key})}
+                params = {"query": title, "language": "it-IT", **({"year": year} if year else {}), **({} if bearer else {"api_key": self.tmdb_key})}
                 async with http.get(f"https://api.themoviedb.org/3/search/{'movie' if kind == 'movie' else 'tv'}", params=params,
                                     headers={"Authorization": f"Bearer {self.tmdb_key}"} if bearer else {}) as resp:
                     if resp.status >= 400:
@@ -423,7 +425,7 @@ class TV:
                     async with http.get(api, params={"action": "wbgetentities", "ids": "|".join(h["id"] for h in hits), "props": "claims", "format": "json"}, headers=agent) as resp:
                         entities = (await resp.json()).get("entities") or {}
                     prop = "P4947" if kind == "movie" else "P4983"
-                    for h in hits:
+                    for h in sorted(hits, key=lambda h: not (year and year in str(h.get("description") or ""))):  # prima quello dell'anno giusto
                         claim = (entities.get(h["id"], {}).get("claims") or {}).get(prop)
                         if claim:
                             found = (int(claim[0]["mainsnak"]["datavalue"]["value"]), str(h.get("label") or title))
@@ -457,7 +459,7 @@ class TV:
         now = self._now(tv)
         if how == "playing":
             said = _norm(" ".join(str(x) for x in (now["title"], now["series"], now["artist"]) if x))
-            same = bool(said) and any(_norm(t) and (_norm(t) in said or said in _norm(t)) for t in (title, label))
+            same = bool(said) and any(_norm(t) and (_norm(t) in said or said in _norm(t)) for t in (re.sub(r"\s*\(\d{4}\)\s*$", "", title), label))
             return True, f"partito da Infuse su {tv['name']}: " + self._describe(tv) + ("" if same else f" (chiesto: {what}; controlla che il titolo riportato sia quello)")
         if how == "front":
             return False, f"Infuse è aperto su '{what}' ma non risulta in riproduzione"
