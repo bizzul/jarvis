@@ -658,6 +658,30 @@ async def voices() -> list[dict]:
         raise HTTPException(502, str(err)) from None
 
 
+_PERF: list[dict] = []  # diagnosi delle animazioni: le ultime risposte delle pagine aperte
+
+
+@app.post("/v1/debug/perf/ask", dependencies=[Depends(auth)])
+async def perf_ask() -> dict:
+    """Chiede a tutte le pagine aperte come stanno andando le animazioni; le risposte si leggono con GET /v1/debug/perf."""
+    _PERF.clear()
+    state["brain"].bus.publish({"type": "ui", "perf": True})
+    return {"ok": True}
+
+
+@app.post("/v1/debug/perf", dependencies=[Depends(auth)])
+async def perf_put(request: Request) -> dict:
+    body = await request.json()
+    if isinstance(body, dict) and len(_PERF) < 20:
+        _PERF.append({"from": request.client.host if request.client else "", "at": time.time(), **{str(k)[:20]: v for k, v in list(body.items())[:30] if isinstance(v, (int, float, str, bool))}})
+    return {"ok": True}
+
+
+@app.get("/v1/debug/perf", dependencies=[Depends(auth)])
+async def perf_get() -> list[dict]:
+    return _PERF
+
+
 _UI_PAGE = Path(__file__).parent / "ui" / "index.html"
 
 

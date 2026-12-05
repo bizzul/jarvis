@@ -926,6 +926,7 @@
     if (d.build) { if (build && d.build !== build) return location.reload(); build = d.build; }
     if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); setTimeout(wxNow, 1500); }
     if (d.sync) synced = true;
+    if (d.perf) perfReport();
     if (d.sign) sign(d.sign);
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
     if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
@@ -1129,8 +1130,21 @@
   }
   if (params.has('sky')) skySet('', '');
 
+  // Diagnosi delle animazioni: gli ultimi 600 fotogrammi (distanza dal precedente e tempo di disegno). Il server può
+  // chiederne il riassunto con un evento «ui» { perf: true }, per capire dove una pagina scatta senza doverla toccare.
+  const PERF = { gap: new Float32Array(600), js: new Float32Array(600), n: 0 };
+  function perfReport() {
+    const n = Math.min(PERF.n, 600), gaps = [...PERF.gap.slice(0, n)].sort((a, b) => a - b), js = [...PERF.js.slice(0, n)].sort((a, b) => a - b);
+    const at = (l, p) => +(l[Math.min(l.length - 1, Math.floor(l.length * p))] || 0).toFixed(1);
+    const body = { frames: PERF.n, gap50: at(gaps, 0.5), gap95: at(gaps, 0.95), gap99: at(gaps, 0.99), gapMax: at(gaps, 1), slow: gaps.filter((x) => x > 25).length,
+      js50: at(js, 0.5), js95: at(js, 0.95), jsMax: at(js, 1), w: W, h: H, dpr: devicePixelRatio, state, eyes: !!eyes, music, film, sky: sky.wx + '/' + sky.tod,
+      vis: document.visibilityState, framed: self !== top, kiosk: KIOSK, calm, ua: navigator.userAgent.slice(0, 160) };
+    fetch('/v1/debug/perf', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify(body) }).catch(() => {});
+  }
+
   let prev = performance.now();
   function frame(now) {
+    const f0 = performance.now(); PERF.gap[PERF.n % 600] = now - prev;  // diagnosi: quanto dista dal fotogramma prima
     const dt = Math.min((now - prev) / 1000, 0.05), t = now / 1000; prev = now;
 
     // avanzamento del parlato
@@ -1253,6 +1267,7 @@
       g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill();
     }
     drawSky(now, dt, t);
+    PERF.js[PERF.n++ % 600] = performance.now() - f0;
     requestAnimationFrame(frame);
   }
   gest('hello');  // saluto: all'apertura i puntini si raccolgono in una J
