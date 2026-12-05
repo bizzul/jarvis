@@ -41,6 +41,9 @@ LOOK = (
 )
 
 
+_WATCHED = ("door", "window", "opening", "garage_door", "motion", "occupancy", "smoke", "moisture", "gas", "carbon_monoxide")
+
+
 class House:
     def __init__(self, routines, tools) -> None:
         self.r, self.tools = routines, tools
@@ -637,12 +640,16 @@ class House:
     # ---------- Manutenzione e riepilogo ----------
 
     def maintenance(self) -> list[str]:
-        out, old = [], time.time() - 3 * 86400
+        skills = self.tools.skills  # le soglie si scelgono sulla scheda «Salute della casa»
+        low, days = (skills.param("health", "battery"), skills.param("health", "days")) if skills else (15, 3)
+        out, old = [], time.time() - days * 86400
         if (litter := self.r._number(self.s.litter_entity)) is not None and litter >= 80:
             out.append(f"lettiera del gatto piena all'{litter:.0f}%")
         if (seen := self._litter_seen()) is not None and seen > 36:
             out.append(f"la lettiera del gatto non si collega da {seen / 24:.0f} giorni")
         gone: dict[str, int] = {}
+        stuck: list[str] = []
+        updates: list[str] = []
         for eid, s in self.ha.states.items():
             a, dom = s.get("attributes", {}), eid.split(".")[0]
             name = a.get("friendly_name") or eid
@@ -650,19 +657,34 @@ class House:
                 continue
             if dom == "sensor" and a.get("device_class") == "battery" and "battery_ac" not in eid and "energy_site" not in eid:
                 try:
-                    if float(s["state"]) < 15:
+                    if float(s["state"]) < low:
                         out.append(f"batteria di {name.replace(' Battery', '')} al {float(s['state']):.0f}%")
                 except ValueError:
                     pass
-            elif dom in ("light", "cover", "climate", "lock", "camera", "media_player", "fan") and s.get("state") == "unavailable":
+            elif s.get("state") == "unavailable" and (
+                dom in ("light", "cover", "climate", "lock", "camera", "media_player", "fan")
+                or (dom == "binary_sensor" and a.get("device_class") in _WATCHED) or (dom == "sensor" and a.get("device_class") in ("temperature", "humidity"))
+            ):
                 try:
                     if datetime.fromisoformat(s["last_changed"]).timestamp() < old:
                         room = self.ha.entity_area.get(eid, "senza stanza")
                         gone[room] = gone.get(room, 0) + 1
                 except (KeyError, ValueError):
                     pass
+            elif dom == "sensor" and a.get("device_class") in ("temperature", "humidity") and s.get("state") not in ("unknown", "unavailable"):
+                try:  # un termometro che dà lo stesso identico valore da giorni di solito è fermo
+                    if datetime.fromisoformat(s["last_updated"]).timestamp() < old:
+                        stuck.append(name)
+                except (KeyError, ValueError):
+                    pass
+            elif dom == "update" and s.get("state") == "on":
+                updates.append(re.sub(r"\s*(firmware|software update|update)$", "", name, flags=re.IGNORECASE))
         if gone:
-            out.append("dispositivi che non rispondono da più di tre giorni: " + ", ".join(f"{n} in {room}" for room, n in sorted(gone.items(), key=lambda x: -x[1])))
+            out.append(f"dispositivi e sensori che non rispondono da più di {days} giorni: " + ", ".join(f"{n} in {room}" for room, n in sorted(gone.items(), key=lambda x: -x[1])))
+        if stuck:
+            out.append(f"sensori fermi sullo stesso valore da più di {days} giorni: " + ", ".join(sorted(stuck)[:5]) + (f" e altri {len(stuck) - 5}" if len(stuck) > 5 else ""))
+        if updates:
+            out.append(f"{len(updates)} aggiornamenti da installare: " + ", ".join(sorted(updates)[:6]) + (f" e altri {len(updates) - 6}" if len(updates) > 6 else ""))
         return out
 
     async def _weekly(self) -> None:

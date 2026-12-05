@@ -51,8 +51,10 @@ SKILLS: tuple[Skill, ...] = (
     Skill("sleep", "Giornata", "Sonno della settimana", "La domenica mattina ti dice com'è andato il sonno della settimana.", flag=True),
     Skill("ideas", "Giornata", "Proposte di routine", "Una volta a settimana propone una routine nuova, da ciò che ripeti spesso.", flag=True),
     Skill("health", "Casa", "Salute della casa",
-          "Il sabato mattina: batterie scariche, dispositivi che non rispondono da giorni, lettiera piena, manutenzioni da fare.",
-          flag=True, automations=("jarvis_manutenzioni",)),
+          "Il sabato mattina: batterie scariche, dispositivi e sensori che non rispondono o sono fermi da giorni, aggiornamenti da installare, "
+          "lettiera piena, manutenzioni da fare.",
+          flag=True, automations=("jarvis_manutenzioni",),
+          params=(Param("battery", "Batteria scarica sotto il", 15, 5, 40, "%"), Param("days", "Fermo o muto da più di", 3, 1, 14, "giorni"))),
     Skill("guard", "Casa", "Guardia", "Avvisa se c'è una persona fuori di notte, o in sala quando la casa è vuota.",
           automations=("jarvis_guardia_notturna", "jarvis_sala_persona_casa_vuota")),
     Skill("arrival", "Casa", "Rientro a casa", "Quando rientri accende la luce dell'ingresso e rimanda l'aspirapolvere alla base.",
