@@ -74,10 +74,15 @@ class TV:
             if player and player in self.ha.states:
                 name = str(self.ha.states[player].get("attributes", {}).get("friendly_name") or player)
                 tvs.append({"name": name, "player": player, "remote": d.get("remote"), "room": self.ha.entity_area.get(player, "")})
-        tvs.sort(key=lambda t: self.ha.states[t["player"]].get("state") in GONE)  # prima quelle che Home Assistant raggiunge
+        tvs.sort(key=self._rank)  # prima quelle che Home Assistant raggiunge
         self._tvs = tvs
         self._plex = [e["entity_id"] for e in registry if e.get("platform") == "plex" and e["entity_id"].startswith("media_player.") and not e.get("disabled_by")]
         self._read = time.time()
+
+    def _rank(self, tv: dict) -> int:
+        """0 accesa, 1 spenta ma collegata, 2 mai raggiunta (una vecchia voce rimasta in Home Assistant)."""
+        state = self.ha.states.get(tv["player"], {}).get("state")
+        return 2 if state in (None, "unknown", "unavailable") else 1 if state == "off" else 0
 
     def _pick(self, where: str) -> dict | str:
         """La TV chiesta per nome o stanza; senza indicazioni quella della stanza da cui parla, o l'unica che c'è."""
@@ -88,7 +93,7 @@ class TV:
         for word in ("appletv", "apple", "tv", "televisione", "tele"):
             want = want.replace(word, "") if want != word else ""
         if want:
-            for t in sorted(self._tvs, key=lambda t: self._now(t)["state"] in GONE):  # prima quelle collegate
+            for t in sorted(self._tvs, key=self._rank):  # prima quelle collegate
                 keys = (_norm(t["name"]), _norm(t["room"]))
                 if any(k and (want in k or k in want) for k in keys):
                     return t
@@ -98,7 +103,7 @@ class TV:
         here = [t for t in self._tvs if self.room and _norm(t["room"]) == _norm(self.room)]
         if len(here) == 1:
             return here[0]
-        live = [t for t in self._tvs if self._now(t)["state"] not in GONE]
+        live = [t for t in self._tvs if self._rank(t) < 2]
         if len(self._tvs) == 1 or len(live) == 1:
             return (live or self._tvs)[0]
         return f"su quale TV? Ci sono: {names}"
