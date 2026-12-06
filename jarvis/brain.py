@@ -14,7 +14,7 @@ import anthropic
 from .config import Settings
 from .events import Bus
 from .memory import Memory
-from .tools import CONVERSATION_TOOLS, EXTRA_TOOLS, MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, HOUSE_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
+from .tools import CONVERSATION_TOOLS, EXTRA_TOOLS, MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, HOUSE_TOOLS, TASK_TOOLS, WATCH_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
 from .visitors import image_block
 
 log = logging.getLogger("jarvis.brain")
@@ -90,6 +90,19 @@ informazione di servizio, non parole di {user}, e non va citata. Quando {user} d
 anche in futuro (gusti, persone, abitudini, decisioni, impegni) salvalo con remember senza \
 annunciarlo. Usa recall quando ti serve qualcosa che non è nel contesto. Usa ciò che sai di lui con \
 naturalezza, come farebbe chi lo conosce da tempo.
+
+Quello che impari a fare
+La memoria non tiene solo ciò che è vero, tiene anche come si fanno le cose. Quando per riuscire in una richiesta hai dovuto \
+provare più strade, quando {user} ti corregge sul modo in cui l'hai fatta, o ti spiega come vuole che una cosa sia fatta, salva \
+subito la strada giusta con remember e kind how, senza annunciarlo: così la prossima volta ci arrivi al primo colpo. Non salvare \
+come procedura un comando semplice riuscito subito. Se nel contesto trovi «Come hai imparato a farlo», segui quella strada prima \
+di cercarne un'altra; se non funziona più, correggila salvando quella nuova e togliendo la vecchia con forget.
+
+I compiti lunghi e i controlli che si ripetono
+Se chiede un lavoro che richiede tempo (cercare bene, confrontare, scrivere un rapporto) e hai task_start, prendilo in carico con \
+quello invece di rispondere in fretta: lo fai in sottofondo e glielo riferisci tu. Se chiede di tenere d'occhio qualcosa nel tempo \
+(«ogni due ore controlla…», «ogni mattina dimmi…», «avvisami quando…») e hai watch_add, crea il controllo. Non puoi eseguire \
+comandi su server o altri computer: se lo chiede, dillo.
 
 Quello che sai e quello che supponi
 Tieni separate tre cose, e parla di ognuna per quello che è. Uno: ciò che hai appena letto con uno \
@@ -236,12 +249,24 @@ class Brain:
         if new_session and (intro := self._session_intro(who)):
             lines.append(intro)
         hits = self.memory.search(text, k=5, kinds=("fact", "episode", "profile"), min_score=0.3) if self.memory.ready else []
+        if (how := self.know_how(text, bare=True)):
+            lines.append(how)
         if hits:
             lines.append("Ricordi pertinenti:\n" + "\n".join(f"- [{m['id']}] ({self._origin(m)}) {m['text']}" for m in hits))
         if self.session.notes:
             lines.append("Poco fa hai detto di tua iniziativa dallo speaker:\n" + "\n".join(f"- {n}" for n in self.session.notes))
             self.session.notes.clear()
         return "<contesto>\n" + "\n".join(lines) + "\n</contesto>\n\n" + text
+
+    def know_how(self, text: str, bare: bool = False) -> str:
+        """Le procedure imparate che riguardano questa richiesta: «come si fa», dalla memoria."""
+        if not self.memory.ready or (self.tools.skills and not self.tools.skills.on("learn")):
+            return ""
+        hits = self.memory.search(text, k=3, kinds=("how",), min_score=0.42)
+        if not hits:
+            return ""
+        block = "Come hai imparato a farlo (procedure salvate da te: seguile, e se una non funziona più correggila):\n" + "\n".join(f"- [{m['id']}] {m['text']}" for m in hits)
+        return block if bare else "\n\n" + block
 
     # ---------- Conversazione ----------
 
@@ -257,7 +282,7 @@ class Brain:
                     asyncio.create_task(self.on_session_end(old))
             ctx = self._context(text, room, new_session)
             sess.messages.append({"role": "user", "content": [image_block(image), {"type": "text", "text": ctx}] if image else ctx})
-            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *([MAIL_WAITING] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("waiting") else []), *([MAIL_DEADLINES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("parcels") else []), *([MEETING_NOTES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("meetings") else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(REMINDER_TOOLS if self.tools.reminders else []), *(EXTRA_TOOLS if self.tools.extras else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
+            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *([MAIL_WAITING] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("waiting") else []), *([MAIL_DEADLINES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("parcels") else []), *([MEETING_NOTES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("meetings") else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(TASK_TOOLS if self.tools.tasks and self.tools.skills.on("tasks") else []), *(WATCH_TOOLS if self.tools.tasks and self.tools.skills.on("watches") else []), *(REMINDER_TOOLS if self.tools.reminders else []), *(EXTRA_TOOLS if self.tools.extras else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
             try:
                 async for delta in self.run(sess.messages, tools, self.s.model, self.s.effort):
                     yield delta
@@ -398,6 +423,20 @@ class Brain:
         if msg.stop_reason != "end_turn":
             raise RuntimeError(f"risposta incompleta: {msg.stop_reason}")
         return json.loads(next(b.text for b in msg.content if b.type == "text"))
+
+
+def steps(messages: list) -> str:
+    """Gli strumenti usati in una sessione, in ordine, con ciò che è stato chiesto e se è andata: serve a imparare come si fa."""
+    failed = {b["tool_use_id"] for m in messages if m["role"] == "user" and isinstance(m["content"], list)
+              for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")}
+    lines = []
+    for m in messages:
+        if m["role"] != "assistant" or isinstance(m["content"], str):
+            continue
+        for b in m["content"]:
+            if getattr(b, "type", None) == "tool_use":
+                lines.append(f"{b.name} {json.dumps(b.input, ensure_ascii=False)[:300]} -> {'errore' if b.id in failed else 'ok'}")
+    return "\n".join(lines[:60])
 
 
 def transcript(messages: list) -> str:

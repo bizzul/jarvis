@@ -906,6 +906,8 @@ class House:
                 continue
             try:
                 await self._jobs()
+                if self.tools.tasks:
+                    await self.tools.tasks.tick()
                 if n == 1:
                     await self._cat_count()
                     await self.r._guard(self.trends.backfill())

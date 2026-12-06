@@ -64,7 +64,7 @@
   const $ = (id) => document.getElementById(id);
   let token = '';
   try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
-  const KIND = { profile: 'Su di te', fact: 'Fatti', habit: 'Abitudini', summary: 'Conversazioni', episode: 'Conversazioni', old: 'Messi da parte' };
+  const KIND = { profile: 'Su di te', fact: 'Fatti', habit: 'Abitudini', how: 'Come si fa', summary: 'Conversazioni', episode: 'Conversazioni', old: 'Messi da parte' };
   const SOURCE = { said: 'detto da te', inferred: 'dedotto', chat: 'dedotto dalle chat', mail: 'dedotto dalla posta', '': 'dedotto' };
   let all = [];
 

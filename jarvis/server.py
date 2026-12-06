@@ -36,6 +36,7 @@ from .tools import ToolBox
 from .chats import Chats
 from .sent import Sent
 from .skills import Skills
+from .tasks import Tasks
 from .waiting import Waiting
 from .deadlines import Deadlines
 from .meetings import Meetings
@@ -123,6 +124,8 @@ async def lifespan(_: FastAPI):
     tools.waiting = Waiting(settings, tools.mail, chats, skills)
     tools.deadlines = Deadlines(settings, memory, tools.mail, chats, skills)
     tools.meetings = Meetings(settings, memory, tools.mail, chats, skills)
+    tools.tasks = Tasks(house, skills)
+    bg._learned()
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
@@ -916,6 +919,38 @@ class AutomationIn(BaseModel):
 async def automation_set(automation_id: str, body: AutomationIn) -> dict:
     if not await state["extras"].automation_set(automation_id, body.on):
         raise HTTPException(404, "automazione non trovata")
+    return {"ok": True}
+
+
+@app.get("/tasks", include_in_schema=False)
+async def tasks_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "tasks.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/tasks", dependencies=[Depends(auth)])
+async def tasks_list() -> dict:
+    """Compiti lunghi (rapporti) e controlli ricorrenti."""
+    return state["brain"].tools.tasks.page()
+
+
+@app.get("/v1/tasks/{task_id}", dependencies=[Depends(auth)])
+async def task_get(task_id: int) -> dict:
+    if not (found := state["brain"].tools.tasks.report(task_id)):
+        raise HTTPException(404, "compito non trovato")
+    return found
+
+
+@app.delete("/v1/tasks/{task_id}", dependencies=[Depends(auth)])
+async def task_delete(task_id: int) -> dict:
+    if not state["brain"].tools.tasks.forget(task_id):
+        raise HTTPException(404, "compito non trovato, o ancora in corso")
+    return {"ok": True}
+
+
+@app.delete("/v1/watches/{watch_id}", dependencies=[Depends(auth)])
+async def watch_delete(watch_id: int) -> dict:
+    if state["brain"].tools.tasks.unwatch(watch_id) != "tolto":
+        raise HTTPException(404, "controllo non trovato")
     return {"ok": True}
 
 

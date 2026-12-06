@@ -16,6 +16,7 @@ from .media import Music, Video
 from .tv import TV
 from .paperclip import Paperclip
 from .travel import Travel
+from .tasks import TASK_REPORT
 from .visitors import Visitors
 from .memory import Memory
 
@@ -74,10 +75,12 @@ REMEMBER = _tool(
     "remember",
     "Salva nella memoria a lungo termine qualcosa che varrà anche in futuro: preferenze, fatti personali, "
     "decisioni, promemoria. Scrivi una frase completa e autosufficiente, con la data se è un impegno. Non salvare "
-    "come impegno una domanda, un'ipotesi o un calcolo tuo.",
+    "come impegno una domanda, un'ipotesi o un calcolo tuo. Con kind=how salvi invece come si fa una cosa: la strada che ha "
+    "funzionato dopo dei tentativi, o il modo in cui lui vuole che sia fatta. Scrivila come una ricetta per te stesso, che inizia "
+    "con «Per …:» e nomina strumenti, entità esatte, ordine dei passi e l'errore da evitare. La prossima volta ti arriverà nel contesto.",
     {
         "text": {"type": "string"},
-        "kind": {"type": "string", "enum": ["profile", "fact"]},
+        "kind": {"type": "string", "enum": ["profile", "fact", "how"]},
         "said": {"type": "boolean", "description": "true se l'ha detto lui in modo esplicito; false se è una tua deduzione o un tuo calcolo."},
     },
     ["text", "kind", "said"],
@@ -539,10 +542,52 @@ EXTRA_TOOLS = [
         ["room"],
     ),
 ]
+TASK_TOOLS = [
+    _tool(
+        "task_start",
+        "Prende un compito lungo da fare in sottofondo, mentre lui fa altro: una ricerca in rete fatta bene, un confronto tra prodotti o "
+        "soluzioni, un rapporto, un piano da preparare con fonti. Usalo quando chiede «cerca…», «confronta…», «scrivimi un rapporto su…», "
+        "«informati su…», «studiami…», e ogni volta che per rispondere bene servirebbero molte ricerche: per una domanda semplice rispondi "
+        "subito con web_search. A lavoro finito gli dici tu l'esito, e il rapporto resta nella pagina «Compiti». Chi farà il lavoro non "
+        "ricorderà questa conversazione e avrà solo la ricerca in rete: in what scrivi tutto ciò che serve. Non può toccare la casa né "
+        "eseguire comandi su altri computer.",
+        {
+            "what": {"type": "string", "description": "L'appunto completo: cosa vuole sapere e perché, cosa conta per lui (prezzo, misure, paese, "
+                     "marche che ha già, ciò che ha escluso), i dati di casa che servono, e che forma deve avere la risposta."},
+            "title": {"type": "string", "description": "Titolo corto: 'Confronto pompe di calore'."},
+        },
+        ["what"],
+    ),
+    _tool("task_list", "I compiti lunghi degli ultimi giorni: in corso, finiti, e cosa gli hai detto alla fine.", {}, []),
+    _tool("task_read", "Il rapporto completo di un compito finito, per rispondere alle sue domande su quel lavoro.", {"task_id": {"type": "integer"}}, ["task_id"]),
+]
+WATCH_TOOLS = [
+    _tool(
+        "watch_add",
+        "Crea un controllo che si ripete e che fai da solo: «ogni due ore controlla…», «ogni mattina alle 8 dimmi…», «tienimi d'occhio… "
+        "fino a domenica», «avvisami quando il prezzo scende sotto…». A ogni giro guardi (casa in sola lettura, memoria, ricerca in rete) e "
+        "parli solo se c'è qualcosa da dirgli. Non è per un'azione da ripetere in casa (quella è routine_add, che vive in Home Assistant), "
+        "né per una volta sola (check_later o schedule_add). Chi farà il controllo non ricorderà questa conversazione: in what scrivi tutto. "
+        "Se il nome esiste già, lo sostituisce.",
+        {
+            "name": {"type": "string", "description": "Nome breve: 'Prezzo del pellet'."},
+            "what": {"type": "string", "description": "L'appunto completo: cosa guardare e dove, quale valore o novità conta, e quando parlare: "
+                     "«dillo ogni volta» oppure «parla solo se…»."},
+            "every_minutes": {"type": "number", "description": "Ogni quanti minuti (minimo 15). In alternativa ad at."},
+            "at": {"type": "string", "description": "A che ora, HH:MM locale, per un controllo al giorno. In alternativa a every_minutes."},
+            "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "description": "Solo con at. Vuoto = tutti i giorni."},
+            "entity_id": {"type": "array", "items": {"type": "string"}, "description": "Le entità di casa da guardare, se le conosci."},
+            "until": {"type": "string", "description": "Fino a quando, AAAA-MM-GG HH:MM. Vuoto = finché non lo toglie."},
+        },
+        ["name", "what"],
+    ),
+    _tool("watch_list", "I controlli ricorrenti attivi, con l'ultima cosa detta.", {}, []),
+    _tool("watch_remove", "Toglie un controllo ricorrente.", {"watch_id": {"type": "integer"}}, ["watch_id"]),
+]
 CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, SPEAK, CHECK_REPORT)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, *TASK_TOOLS, *WATCH_TOOLS, TASK_REPORT, SPEAK, CHECK_REPORT)}
 
 
 class ToolBox:
@@ -556,6 +601,8 @@ class ToolBox:
         self.travel = Travel(ha, memory)
         self.live = None  # Live: video in diretta e voce al campanello (lo collega il server)
         self.house = None  # House: lo collega il server
+        self.tasks = None  # Tasks: compiti lunghi e controlli ricorrenti (lo collega il server)
+        self.task_out: dict | None = None  # l'esito del compito lungo in corso
         self.report: tuple[str, float] | None = None  # l'esito dell'ultimo controllo fatto più tardi
         self.friend = None  # Friend: ritratto e fili aperti (lo collega Background)
         self.reminders = None  # Reminders: lo collega il server
@@ -611,6 +658,31 @@ class ToolBox:
     async def _check_report(self, say: str = "", again_minutes: float = 0) -> str:
         self.report = (say, min(max(float(again_minutes or 0), 0), 240))
         return "ok"
+
+    def _skill_off(self, skill_id: str) -> str:
+        return "" if self.tasks and self.skills.on(skill_id) else "questa skill è spenta: si accende nella pagina Skill"
+
+    async def _task_start(self, what: str, title: str = "") -> str:
+        return self._skill_off("tasks") or self.tasks.start(what, title)
+
+    async def _task_list(self) -> str:
+        return self._skill_off("tasks") or self.tasks.listing()
+
+    async def _task_read(self, task_id: int) -> str:
+        return self._skill_off("tasks") or self.tasks.read(task_id)
+
+    async def _task_report(self, title: str, say: str, report: str) -> str:
+        self.task_out = {"title": title, "say": say, "report": report}
+        return "ok"
+
+    async def _watch_add(self, name: str, what: str, every_minutes: float = 0, at: str = "", days: list[str] | None = None, entity_id: list[str] | None = None, until: str = "") -> str:
+        return self._skill_off("watches") or self.tasks.watch(name, what, every_minutes, at, days, entity_id, until)
+
+    async def _watch_list(self) -> str:
+        return self._skill_off("watches") or self.tasks.watch_listing()
+
+    async def _watch_remove(self, watch_id: int) -> str:
+        return self._skill_off("watches") or self.tasks.unwatch(watch_id)
 
     async def _reminder_add(self, text: str, when: str, places: list[str] | None = None) -> str:
         return await self.reminders.add(text, when, places)
@@ -838,10 +910,10 @@ class ToolBox:
         return f"salvato (id {await asyncio.to_thread(self.memory.add, text, kind, 'said' if said else 'inferred')})"
 
     async def _recall(self, query: str) -> str:
-        hits = await asyncio.to_thread(self.memory.search, query, 8, ("profile", "fact", "habit", "episode"), 0.25)  # non quelli messi da parte
+        hits = await asyncio.to_thread(self.memory.search, query, 8, ("profile", "fact", "habit", "episode", "how"), 0.25)  # non quelli messi da parte
         origin = {"said": "detto da lui", "observed": "abitudine osservata"}
         return "\n".join(
-            f"[{m['id']}] ({'riassunto automatico' if m['kind'] == 'episode' else origin.get(m.get('source', ''), 'dedotto, non confermato')}, "
+            f"[{m['id']}] ({'procedura imparata' if m['kind'] == 'how' else 'riassunto automatico' if m['kind'] == 'episode' else origin.get(m.get('source', ''), 'dedotto, non confermato')}, "
             f"{time.strftime('%d/%m/%Y', time.localtime(m['updated']))}) {m['text']}" for m in hits
         ) or "nessun ricordo pertinente"
 

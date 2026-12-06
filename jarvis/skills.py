@@ -53,6 +53,15 @@ SKILLS: tuple[Skill, ...] = (
     Skill("coach", "Giornata", "Movimento", "Nel pomeriggio ti ricorda di muoverti se l'anello dell'esercizio è ancora indietro.", flag=True),
     Skill("sleep", "Giornata", "Sonno della settimana", "La domenica mattina ti dice com'è andato il sonno della settimana.", flag=True),
     Skill("ideas", "Giornata", "Proposte di routine", "Una volta a settimana propone una routine nuova, da ciò che ripeti spesso.", flag=True),
+    Skill("learn", "Autonomia", "Impara come si fa",
+          "Quando per riuscire in una cosa servono più tentativi, o lo correggi, Jarvis si scrive la strada giusta e la volta dopo la segue. "
+          "Le procedure imparate stanno nella pagina Memoria, tipo «Come si fa»: lì le puoi leggere, correggere e togliere.", flag=True),
+    Skill("tasks", "Autonomia", "Compiti lunghi",
+          "«Cerca, confronta, scrivimi un rapporto»: ci lavora in sottofondo con la ricerca in rete, ti dice l'esito a voce e lascia il rapporto "
+          "nella pagina Compiti. Non tocca la casa e non legge la posta.", flag=True),
+    Skill("watches", "Autonomia", "Controlli ricorrenti",
+          "«Ogni due ore controlla…», «ogni mattina dimmi…»: guarda da solo a intervalli, in sola lettura, e parla solo se c'è qualcosa da dire. "
+          "Si vedono e si tolgono nella pagina Compiti.", flag=True),
     Skill("health", "Casa", "Salute della casa",
           "Il sabato mattina: batterie scariche, dispositivi e sensori che non rispondono o sono fermi da giorni, aggiornamenti da installare, "
           "lettiera piena, manutenzioni da fare.",

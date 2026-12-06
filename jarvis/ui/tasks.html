@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Compiti</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(255,255,255,.04); --bad: #ff8f8f; --ok: #5adcc8; --warn: #ffd28a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(980px, 100%); margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 28px; }
+  header b { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; }
+  a { color: var(--dim); text-decoration: none; } a:hover { color: var(--ink); }
+  h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 30px 0 12px; }
+  p.lead { color: var(--dim); margin: 0 0 8px; max-width: 62ch; }
+  button { font: inherit; color: var(--dim); cursor: pointer; border: 1px solid var(--line); background: transparent; }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  button:disabled { cursor: default; opacity: .5; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .item { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+  .item.on { border-color: rgba(90,220,200,.38); }
+  .item.soon { border-style: dashed; background: transparent; }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .top b { font-weight: 600; }
+  .item p { margin: 0; color: var(--dim); font-size: 14px; flex: 1; }
+  .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--dim); }
+  .tag { border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; }
+  .meta .warn { color: var(--warn); } .meta .ok { color: var(--ok); }
+  .sw { flex: none; width: 48px; height: 28px; padding: 0; border-radius: 99px; position: relative; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--dim); transition: transform .15s; }
+  .sw[aria-checked="true"] { background: var(--ok); border-color: var(--ok); }
+  .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--bg); }
+  @media (prefers-reduced-motion: reduce) { .sw::after { transition: none; } }
+  .param { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--dim); border-top: 1px solid var(--line); padding-top: 10px; }
+  .step { display: flex; align-items: center; gap: 8px; color: var(--ink); white-space: nowrap; }
+  .step button { width: 30px; height: 30px; border-radius: 50%; font-size: 18px; line-height: 1; padding: 0; }
+  #err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
+  .row { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 14px 18px; margin-bottom: 10px; }
+  .row .top b { font-weight: 600; }
+  .row p { margin: 6px 0 0; color: var(--dim); font-size: 14px; }
+  .row .meta { margin-top: 8px; }
+  .row button.x, .row button.open { border-radius: 99px; padding: 3px 12px; font-size: 13px; flex: none; }
+  .row button.open { color: var(--ink); }
+  .report { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.55; }
+  .report a { color: var(--ok); }
+  .empty { color: var(--dim); font-size: 14px; }
+  .run { color: var(--warn); } .fail { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
+  <h1>Compiti</h1>
+  <p class="lead">Quello che Jarvis fa da solo quando la conversazione è finita: i controlli che ripete e i rapporti che ha scritto. Si chiedono a voce: «ogni mattina alle otto dimmi…», «cercami e confronta…».</p>
+  <div id="err" role="alert"></div>
+  <h2>Controlli ricorrenti</h2>
+  <div id="watches"></div>
+  <h2>Rapporti</h2>
+  <div id="tasks"></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const head = () => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) });
+  const day = (ts) => new Date(ts * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const open = new Map();  // rapporti aperti: id → testo
+  let data = { watches: [], tasks: [] };
+
+  async function call(method, path) {
+    const res = await fetch(path, { method, headers: head() });
+    if (!res.ok) throw new Error(res.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
+    return res.json();
+  }
+  const guard = (fn) => async () => { try { await fn(); $('err').textContent = ''; } catch (e) { $('err').textContent = e.message; } };
+
+  function linked(text) {  // il testo così com'è, con gli indirizzi https resi cliccabili
+    const box = el('div', { className: 'report' });
+    for (const part of String(text || '').split(/(https:\/\/[^\s)\]>»"']+)/)) {
+      if (/^https:\/\//.test(part)) box.append(el('a', { href: part, textContent: part, target: '_blank', rel: 'noopener noreferrer' }));
+      else box.append(part);
+    }
+    return box;
+  }
+
+  function watchRow(w) {
+    const x = el('button', { className: 'x', type: 'button', textContent: 'Togli' });
+    x.setAttribute('aria-label', 'Togli il controllo: ' + w.name);
+    x.onclick = guard(async () => { x.disabled = true; await call('DELETE', '/v1/watches/' + w.id); await load(); });
+    const meta = [el('span', { className: 'tag', textContent: w.when }), el('span', { textContent: 'prossimo: ' + day(w.next) })];
+    if (w.until) meta.push(el('span', { textContent: 'fino al ' + day(w.until) }));
+    if (w.runs) meta.push(el('span', { textContent: w.runs === 1 ? 'fatto 1 volta' : 'fatto ' + w.runs + ' volte' }));
+    return el('div', { className: 'row' }, el('div', { className: 'top' }, el('b', { textContent: w.name }), x), el('p', { textContent: w.what }),
+      ...(w.said ? [el('p', { textContent: 'Ultima cosa detta (' + day(w.last) + '): ' + w.said })] : []), el('div', { className: 'meta' }, ...meta));
+  }
+
+  function taskRow(t) {
+    const kids = [];
+    if (t.status === 'done') {
+      const b = el('button', { className: 'open', type: 'button', textContent: open.has(t.id) ? 'Chiudi' : 'Leggi' });
+      b.setAttribute('aria-expanded', open.has(t.id));
+      b.onclick = guard(async () => { if (open.has(t.id)) open.delete(t.id); else open.set(t.id, (await call('GET', '/v1/tasks/' + t.id)).report); draw(); });
+      kids.push(b);
+    }
+    if (t.status !== 'run') {
+      const x = el('button', { className: 'x', type: 'button', textContent: 'Elimina' });
+      x.setAttribute('aria-label', 'Elimina il rapporto: ' + t.title);
+      x.onclick = guard(async () => { if (!confirm('Eliminare «' + t.title + '»?')) return; await call('DELETE', '/v1/tasks/' + t.id); open.delete(t.id); await load(); });
+      kids.push(x);
+    }
+    const state = t.status === 'run' ? el('span', { className: 'run', textContent: 'In corso…' }) : t.status === 'fail' ? el('span', { className: 'fail', textContent: 'Non riuscito' }) : el('span', { className: 'ok', textContent: 'Finito ' + day(t.done) });
+    const row = el('div', { className: 'row', id: 't' + t.id }, el('div', { className: 'top' }, el('b', { textContent: t.title }), el('span', { style: 'display:flex;gap:8px' }, ...kids)),
+      el('p', { textContent: t.say || t.what }), el('div', { className: 'meta' }, state, el('span', { textContent: 'chiesto ' + day(t.asked) })));
+    if (open.has(t.id)) row.append(linked(open.get(t.id)));
+    return row;
+  }
+
+  function draw() {
+    $('watches').replaceChildren(...(data.watches.length ? data.watches.map(watchRow) : [el('div', { className: 'empty', textContent: 'Nessun controllo attivo.' })]));
+    $('tasks').replaceChildren(...(data.tasks.length ? data.tasks.map(taskRow) : [el('div', { className: 'empty', textContent: 'Nessun rapporto ancora.' })]));
+  }
+
+  async function load() { const got = await call('GET', '/v1/tasks'); data = { watches: got.watches || [], tasks: got.tasks || [] }; draw(); }
+
+  guard(async () => {
+    await load();
+    const want = Number(location.hash.slice(1));  // dalla notifica: apre subito quel rapporto
+    if (want && data.tasks.some((t) => t.id === want && t.status === 'done')) { open.set(want, (await call('GET', '/v1/tasks/' + want)).report); draw(); $('t' + want)?.scrollIntoView(); }
+  })();
+  setInterval(guard(load), 30000);
+})();
+</script>
+</body>
+</html>

@@ -7,7 +7,7 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta
 
-from .brain import Brain, transcript
+from .brain import Brain, steps, transcript
 from .config import Settings
 from .ha import HomeAssistant
 from .memory import Memory
@@ -24,6 +24,7 @@ ARCHIVE_SCHEMA = {
     "properties": {
         "summary": {"type": "string"},
         "profile": {"type": "array", "items": {"type": "string"}},
+        "how": {"type": "array", "items": {"type": "string"}},
         "facts": {
             "type": "array",
             "items": {
@@ -34,7 +35,7 @@ ARCHIVE_SCHEMA = {
             },
         },
     },
-    "required": ["summary", "profile", "facts"],
+    "required": ["summary", "profile", "facts", "how"],
     "additionalProperties": False,
 }
 PROPOSAL_SCHEMA = {
@@ -161,10 +162,12 @@ class Background:
         text = transcript(messages)
         if len(text) < 80:
             return
+        learn, done = self.tools.skills is None or self.tools.skills.on("learn"), steps(messages)
+        used = f"<strumenti_usati>\n{done}\n</strumenti_usati>\n\n" if learn and done else ""
         try:
             data = await self.brain.ask_json(
                 f"Questa è una conversazione vocale appena conclusa tra {self.s.user_name} e Jarvis, il suo "
-                f"assistente di casa ({self.brain.now():%d/%m/%Y %H:%M}).\n\n<conversazione>\n{text}\n</conversazione>\n\n"
+                f"assistente di casa ({self.brain.now():%d/%m/%Y %H:%M}).\n\n<conversazione>\n{text}\n</conversazione>\n\n{used}"
                 "Prepara ciò che Jarvis deve ricordare in futuro:\n"
                 "- summary: due o tre frasi, con la data, su cosa si è parlato, a che punto è rimasto il "
                 "ragionamento e cosa resta aperto. Distingui ciò che ha detto lui da ciò che ha stimato o proposto "
@@ -178,6 +181,12 @@ class Background:
                 "partenza, meteo, stato della casa), le domande e le ipotesi («quanto ci vuole per...», «e se "
                 "andassi...»), ciò che vale solo per oggi. Chiedere quanto ci vuole per arrivare in un posto non "
                 "significa avere un appuntamento lì. Nel dubbio lascia fuori. Vuoto se non c'è nulla.\n"
+                "- how: come si fa una cosa, da riusare la prossima volta. Solo in tre casi: Jarvis ha dovuto fare più tentativi prima di "
+                f"riuscire (si vede dagli errori negli strumenti usati), oppure {self.s.user_name} lo ha corretto sul modo in cui l'ha fatta, oppure "
+                "gli ha spiegato come vuole che sia fatta. Ognuna è una ricetta autosufficiente che inizia con «Per …:» e dice la strada che ha "
+                "funzionato, con gli strumenti e le entità esatte, e l'errore da non ripetere. Niente per un comando riuscito al primo colpo, "
+                "niente che riguardi solo oggi. Quasi sempre è vuoto"
+                + ("." if learn else ": qui lascialo sempre vuoto.") + "\n"
                 "Non includere comandi di routine alla casa.",
                 ARCHIVE_SCHEMA,
             )
@@ -189,7 +198,16 @@ class Background:
             await asyncio.to_thread(self.memory.add, t, "profile", "said")
         for f in data["facts"]:
             await asyncio.to_thread(self.memory.add, f["text"], "fact", "said" if f["said"] else "inferred")
-        log.info("sessione archiviata: %d profile, %d fact", len(data["profile"]), len(data["facts"]))
+        hows = data.get("how", []) if learn else []
+        for h in hows[:3]:
+            await asyncio.to_thread(self.memory.add, h, "how", "inferred")
+        self._learned()
+        log.info("sessione archiviata: %d profile, %d fact, %d how", len(data["profile"]), len(data["facts"]), len(hows))
+
+    def _learned(self) -> None:
+        if self.tools.skills is not None:
+            n = len(self.memory.list("how", 500))
+            self.tools.skills.status["learn"] = "Nessuna procedura imparata finora." if not n else "1 procedura imparata." if n == 1 else f"{n} procedure imparate."
 
     # ---------- Abitudini ----------
 
