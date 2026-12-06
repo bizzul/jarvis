@@ -445,6 +445,11 @@ class LocalMusic:
             self._covers[key] = found
         return self._covers[key]
 
+    def card_art(self, picture: str) -> str:
+        """Se l'immagine che la cassa mostra è una copertina data da qui, l'indirizzo da cui la pagina la può leggere."""
+        t = self._track()
+        return f"/v1/local/art/{t['id']}" if t and picture and picture == self._covers.get(t["album_id"] or t["id"]) else ""
+
     # ---------- Comandi ----------
 
     async def run(self, action: str, query: str = "", kind: str = "any", artist: str = "", where: str = "", volume: int | None = None) -> str:
