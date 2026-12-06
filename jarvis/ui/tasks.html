@@ -93,6 +93,7 @@
     x.setAttribute('aria-label', 'Togli il controllo: ' + w.name);
     x.onclick = guard(async () => { x.disabled = true; await call('DELETE', '/v1/watches/' + w.id); await load(); });
     const meta = [el('span', { className: 'tag', textContent: w.when }), el('span', { textContent: 'prossimo: ' + day(w.next) })];
+    if (w.by) meta.push(el('span', { className: 'tag', textContent: w.by }));
     if (w.until) meta.push(el('span', { textContent: 'fino al ' + day(w.until) }));
     if (w.runs) meta.push(el('span', { textContent: w.runs === 1 ? 'fatto 1 volta' : 'fatto ' + w.runs + ' volte' }));
     return el('div', { className: 'row' }, el('div', { className: 'top' }, el('b', { textContent: w.name }), x), el('p', { textContent: w.what }),

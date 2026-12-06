@@ -61,6 +61,7 @@ SKILLS: tuple[Skill, ...] = (
           "nella pagina Compiti. Non tocca la casa e non legge la posta.", flag=True),
     Skill("watches", "Autonomia", "Controlli ricorrenti",
           "«Ogni due ore controlla…», «ogni mattina dimmi…»: guarda da solo a intervalli, in sola lettura, e parla solo se c'è qualcosa da dire. "
+          "Se bastano i sensori di casa lo fa il modello sul Mac mini, senza costi; Claude serve solo per ciò che sta in rete. "
           "Si vedono e si tolgono nella pagina Compiti.", flag=True),
     Skill("health", "Casa", "Salute della casa",
           "Il sabato mattina: batterie scariche, dispositivi e sensori che non rispondono o sono fermi da giorni, aggiornamenti da installare, "
