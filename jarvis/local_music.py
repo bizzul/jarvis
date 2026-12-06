@@ -529,7 +529,24 @@ class LocalMusic:
             return ""
         if not self._base and lib.get("tracks"):
             await self.stream(lib["tracks"][0]["id"])  # da qui si impara l'indirizzo di Jellyfin
-        return f"{self._base}/Items/{item_id}/Images/Primary?maxWidth=400" if self._base else ""
+        if not self._base:
+            return ""
+        key = "cover:" + item_id
+        if key not in self._covers:  # l'album senza copertina prende quella dentro il suo primo brano
+            first = next((x["id"] for x in lib.get("tracks", []) if x["album_id"] == item_id), "")
+            found = ""
+            for item in filter(None, (item_id, first)):
+                url = f"{self._base}/Items/{item}/Images/Primary?maxWidth=400"
+                try:
+                    async with self.ha._session.get(url) as resp:  # noqa: SLF001
+                        if resp.status == 200:
+                            found = url
+                            break
+                except Exception as err:  # noqa: BLE001 - senza copertina la scheda resta vuota
+                    log.info("musica di casa: copertina non letta: %r", err)
+                    break
+            self._covers[key] = found
+        return self._covers[key]
 
     def now(self) -> dict | None:
         """Per il mini player delle pagine: il brano di casa che suona su una cassa (alcune casse non dicono il titolo a Home Assistant)."""
