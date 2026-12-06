@@ -67,6 +67,7 @@ class LocalMusic:
         self._web_error = ""
         self._watch: asyncio.Task | None = None
         self._base = ""  # indirizzo di Jellyfin, letto dal primo brano
+        self._covers: dict[str, str] = {}  # album -> indirizzo della copertina (vuoto = non c'è)
 
     # ---------- Libreria ----------
 
@@ -273,12 +274,12 @@ class LocalMusic:
         except (RuntimeError, asyncio.TimeoutError) as err:
             self.state = "idle"
             return f"Jellyfin non dà il brano: {err}"
-        cover = self.art(t["id"])
+        cover = await self.art(t["id"])
         if target["kind"] == "web":
             self._seen.clear()
             self.state = "playing"
             self._send(target, play={"id": t["id"], "title": t["title"], "artist": t["artist"], "album": t["album"], "position": round(position, 1),
-                                     "src": f"/v1/local/audio/{t['id']}?k={self.key}", "art": f"/v1/local/art/{t['id']}", "where": target["name"]})
+                                     "src": f"/v1/local/audio/{t['id']}?k={self.key}", "art": f"/v1/local/art/{t['id']}" if cover else "", "where": target["name"]})
             try:
                 await asyncio.wait_for(self._seen.wait(), 12)
             except asyncio.TimeoutError:
@@ -293,7 +294,8 @@ class LocalMusic:
             self.state = "idle"
             return f"{target['name']} non è raggiungibile da Home Assistant (spenta o fuori rete)"
         data = {"entity_id": entity, "media_content_id": url, "media_content_type": mime,
-                "extra": {"title": t["title"], "thumb": cover, "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], "images": [{"url": cover}]}}}
+                "extra": {"title": t["title"], **({"thumb": cover} if cover else {}),
+                          "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], **({"images": [{"url": cover}]} if cover else {})}}}
         for attempt in (1, 2):
             try:
                 await self.ha.call_service("media_player", "play_media", data)
@@ -421,10 +423,27 @@ class LocalMusic:
         self._base = url.split("/Audio/", 1)[0] if "/Audio/" in url else self._base
         return url.replace("/universal?", "/stream?static=true&", 1), str(out.get("mime_type") or "audio/mpeg")
 
-    def art(self, track_id: str) -> str:
-        """L'indirizzo della copertina di un brano in coda (quella dell'album, se c'è)."""
+    async def art(self, track_id: str) -> str:
+        """L'indirizzo della copertina di un brano in coda: quella dell'album, se no del brano, se no la foto dell'artista."""
         t = next((t for t in self.queue if t["id"] == track_id), None)
-        return f"{self._base}/Items/{t['album_id'] or t['id']}/Images/Primary?maxWidth=500" if t and self._base else ""
+        if not t or not self._base:
+            return ""
+        key = t["album_id"] or t["id"]
+        if key not in self._covers:
+            artist = next((a["id"] for a in (self._lib or {}).get("artists", []) if a["title"] == t["artist"]), "")
+            found = ""
+            for item in filter(None, (t["album_id"], t["id"], artist)):
+                url = f"{self._base}/Items/{item}/Images/Primary?maxWidth=500"
+                try:
+                    async with self.ha._session.get(url) as resp:  # noqa: SLF001 - la stessa sessione http, senza il token di Home Assistant
+                        if resp.status == 200:
+                            found = url
+                            break
+                except Exception as err:  # noqa: BLE001 - senza copertina si suona lo stesso
+                    log.info("musica di casa: copertina non letta: %r", err)
+                    break
+            self._covers[key] = found
+        return self._covers[key]
 
     # ---------- Comandi ----------
 

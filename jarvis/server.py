@@ -492,7 +492,7 @@ async def local_report(body: LocalReportIn) -> dict:
 @app.get("/v1/local/art/{track_id}", dependencies=[Depends(auth)])
 async def local_art(track_id: str) -> Response:
     """La copertina di un brano in coda, presa da Jellyfin."""
-    url = state["brain"].tools.local.art(track_id)
+    url = await state["brain"].tools.local.art(track_id)
     if not url:
         raise HTTPException(404, "nessuna copertina")
     async with state["ha"]._session.get(url) as resp:  # noqa: SLF001
