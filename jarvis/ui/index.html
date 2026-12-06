@@ -1671,7 +1671,8 @@
   addEventListener('pointerdown', () => { if (!localTrack) { localBox.muted = true; localBox.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='; localBox.play().catch(() => {}).finally(() => { if (!localTrack) { localBox.pause(); localBox.removeAttribute('src'); } localBox.muted = false; }); } }, { once: true });
 
   async function mediaNow() {
-    try { const r = await fetch('/v1/media/now', { headers: auth() }); if (r.ok) media(await r.json()); } catch {}
+    if (localTrack) return localCard(localBox.paused ? 'paused' : 'playing');  // questa pagina sta suonando la musica di casa: il cartellino è il suo
+    try { const r = await fetch('/v1/media/now', { headers: auth() }); if (r.ok && !localTrack) media(await r.json()); } catch {}
   }
 
   // ---------- Chi suona al campanello ----------

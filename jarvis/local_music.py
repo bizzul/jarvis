@@ -54,6 +54,7 @@ class LocalMusic:
         self.has_display = lambda room: False  # c'è un display a parete collegato in quella stanza? (lo collega il server)
         self.key = secrets.token_urlsafe(18)  # chi ha questa chiave può ascoltare i brani in coda (la pagina di Jarvis)
         self._file = Path(data_dir) / "local_music.json"
+        self._session_file = Path(data_dir) / "local_music_session.json"
         self._lib: dict | None = None
         self._building: asyncio.Task | None = None
         self._speakers: list[dict] = []
@@ -68,6 +69,28 @@ class LocalMusic:
         self._watch: asyncio.Task | None = None
         self._base = ""  # indirizzo di Jellyfin, letto dal primo brano
         self._covers: dict[str, str] = {}  # album -> indirizzo della copertina (vuoto = non c'è)
+        self.restore()
+
+    # ---------- Ciò che suona resta anche se Jarvis si riavvia ----------
+
+    def _save(self) -> None:
+        try:
+            self._session_file.write_text(json.dumps({"key": self.key, "queue": self.queue, "index": self.index, "target": self.target, "state": self.state,
+                                                      "pos": self._pos, "at": self._at, "dur": self._dur, "base": self._base}, ensure_ascii=False))
+        except OSError as err:
+            log.info("musica di casa: coda non salvata: %s", err)
+
+    def restore(self) -> None:
+        """Dopo un riavvio: la coda, dove suonava e la chiave con cui la pagina sta leggendo il brano."""
+        try:
+            d = json.loads(self._session_file.read_text())
+        except (OSError, ValueError):
+            return
+        if not d.get("queue") or d.get("state") == "idle" or not d.get("target"):
+            return
+        self.key, self.queue, self.index, self.target, self.state = d["key"], d["queue"], int(d["index"]), d["target"], d["state"]
+        self._pos, self._at, self._dur, self._base = float(d.get("pos") or 0), float(d.get("at") or 0), float(d.get("dur") or 0), str(d.get("base") or "")
+        log.info("musica di casa: ripresa la coda di prima del riavvio (%d brani, su %s)", len(self.queue), self.target["name"])
 
     # ---------- Libreria ----------
 
@@ -128,6 +151,8 @@ class LocalMusic:
 
     def warm(self) -> None:
         """Carica la libreria salvata e, se manca o ha più di un giorno, la rilegge in sottofondo."""
+        if self.target and self.target["kind"] == "cast" and self.state != "idle" and self._track() and self._watch is None:
+            self._watch = asyncio.create_task(self._follow(self._track()["id"]))  # dopo un riavvio: si torna a seguire la cassa
         if self._lib is None and self._file.exists():
             try:
                 self._lib = json.loads(self._file.read_text())
@@ -172,8 +197,8 @@ class LocalMusic:
     # ---------- Dove ----------
 
     async def speakers(self) -> list[dict]:
-        """Le casse Chromecast che Home Assistant conosce (rilette ogni cinque minuti)."""
-        if self._speakers and time.time() - self._read < 300:
+        """Le casse Chromecast che Home Assistant conosce (rilette ogni minuto), prima quelle raggiungibili."""
+        if self._speakers and time.time() - self._read < 60:
             return self._speakers
         try:
             registry = await self.ha.command("config/entity_registry/list") or []
@@ -185,6 +210,8 @@ class LocalMusic:
             eid = e["entity_id"]
             if e.get("platform") == "cast" and not e.get("disabled_by") and eid.startswith("media_player.") and eid in self.ha.states:
                 out.append({"kind": "cast", "entity": eid, "name": str(self.ha.states[eid].get("attributes", {}).get("friendly_name") or eid), "room": str(self.ha.entity_area.get(eid) or "")})
+        # l'Onkyo cambia nome a ogni riavvio del suo Chromecast e in Home Assistant resta anche quello vecchio, spento per sempre: prima le casse vive
+        out.sort(key=lambda sp: self.ha.states.get(sp["entity"], {}).get("state") in (None, "unavailable"))
         self._speakers, self._read = out, time.time()
         return out
 
@@ -357,6 +384,7 @@ class LocalMusic:
                     if a.get("media_content_id"):  # la cassa suona altro: non è più affare nostro
                         log.info("musica di casa: %s ora suona altro, lascio la coda", self.target["entity"])
                         self.state = "idle"
+                        self._save()
                         return
                     continue
                 if state == "buffering":
@@ -365,6 +393,7 @@ class LocalMusic:
                 if not ended:  # fermata a metà da qualcuno (telecomando, app): non si riparte da soli
                     log.info("musica di casa: fermata a metà brano su %s", self.target["entity"])
                     self.state = "idle"
+                    self._save()
                     return
                 await self._advance(+1)
                 return
@@ -374,6 +403,12 @@ class LocalMusic:
             log.warning("musica di casa: controllo della cassa interrotto: %r", err)
 
     async def _advance(self, step: int) -> str:
+        try:
+            return await self._step(step)
+        finally:
+            self._save()
+
+    async def _step(self, step: int) -> str:
         if not 0 <= self.index + step < len(self.queue):
             self.state = "idle"
             if self.target and self.target["kind"] == "web":
@@ -415,8 +450,10 @@ class LocalMusic:
             self._web_error = error or "errore del lettore"
             self._seen.set()
         elif state in ("playing", "paused"):
-            self.state = state
+            changed, self.state = self.state != state, state
             self._seen.set()
+            if changed:
+                self._save()
         elif state == "ended":
             asyncio.create_task(self._advance(+1))
 
@@ -461,10 +498,17 @@ class LocalMusic:
     # ---------- Comandi ----------
 
     async def run(self, action: str, query: str = "", kind: str = "any", artist: str = "", where: str = "", volume: int | None = None) -> str:
+        try:
+            return await self._run(action, query, kind, artist, where, volume)
+        finally:
+            self._save()
+
+    async def _run(self, action: str, query: str, kind: str, artist: str, where: str, volume: int | None) -> str:
         if not self.ha.connected:
             return "Home Assistant non è collegato"
         if action == "devices":
-            return "casse: " + ", ".join(self._label(s) for s in await self.speakers()) + "; oppure la pagina di Jarvis (where = pagina)"
+            alive = [s for s in await self.speakers() if self.ha.states.get(s["entity"], {}).get("state") not in (None, "unavailable")]
+            return "casse raggiungibili: " + ", ".join(self._label(s) for s in alive) + "; oppure la pagina di Jarvis (where = pagina)"
         if action == "status":
             return self.describe()
         if action == "search":
