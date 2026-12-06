@@ -43,7 +43,7 @@ NEAR_METERS = 300  # entro questa distanza da un negozio parte la notifica
 AGAIN_HOURS = 6  # la stessa categoria non avvisa di nuovo prima di così
 PLACES_DAYS = 30  # ogni quanto si rileggono le sedi
 IMAGE_MAX = 3_000_000
-UA = "jarvis-home/0.1"
+UA = "Mozilla/5.0 (compatible; jarvis-home/0.1)"  # si presenta per quello che è: un programma di casa, non un browser
 
 
 def _public(url: str) -> bool:
