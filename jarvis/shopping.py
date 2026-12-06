@@ -89,6 +89,8 @@ class Shopping:
         self.dir.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(Path(self.s.data_dir) / "shopping.db", check_same_thread=False)
         self._db.executescript(SCHEMA)
+        if "remote" not in [c[1] for c in self._db.execute("PRAGMA table_info(items)")]:
+            self._db.execute("ALTER TABLE items ADD COLUMN remote TEXT NOT NULL DEFAULT ''")  # foto che il negozio non lascia scaricare: la carica la pagina
         self._lock = threading.Lock()
         self.ha.listeners.append(self._on_state)
         self._status()
@@ -150,6 +152,9 @@ class Shopping:
                                    (name, " ".join(str(note).split())[:200], str(quantity).strip()[:40], category, link[:500], time.time()))
             self._db.commit()
         photo = await self._picture(cur.lastrowid, image_url.strip(), link)
+        if not photo and image_url.strip().startswith("https://"):  # il negozio non la dà a un programma: la mostrerà il telefono, dal sito
+            self._q("UPDATE items SET remote=? WHERE id=?", (image_url.strip()[:600], cur.lastrowid))
+            photo = True
         self._status()
         shops = CATEGORIES[category][1]
         return (f"messo in lista ({CATEGORIES[category][0]}), numero {cur.lastrowid}: {name}" + (", con la foto" if photo else ", senza foto (non sono riuscito a prenderla)")
@@ -177,10 +182,10 @@ class Shopping:
         return f"{'tolto dalla lista' if remove else 'segnato come comprato'}: {rows[0][0]}"
 
     def page(self) -> dict:
-        rows = self._q("SELECT id, name, qty, note, category, link, image, created FROM items WHERE done=0 ORDER BY id")
+        rows = self._q("SELECT id, name, qty, note, category, link, image, created, remote FROM items WHERE done=0 ORDER BY id")
         groups = []
         for key, (label, shops) in CATEGORIES.items():
-            items = [{"id": r[0], "name": r[1], "qty": r[2], "note": r[3], "link": r[5], "image": f"/v1/shopping/{r[0]}/image" if r[6] else "", "created": r[7]} for r in rows if r[4] == key]
+            items = [{"id": r[0], "name": r[1], "qty": r[2], "note": r[3], "link": r[5], "image": f"/v1/shopping/{r[0]}/image" if r[6] else "", "remote": r[8], "created": r[7]} for r in rows if r[4] == key]
             if items:
                 groups.append({"key": key, "name": label, "shops": shops, "items": items})
         return {"groups": groups, "on": self.skills.on("shopping")}

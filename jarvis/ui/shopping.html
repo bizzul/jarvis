@@ -68,6 +68,11 @@
       if (pics.has(it.id)) show(pics.get(it.id));
       else fetch(it.image, { headers: head() }).then((r) => r.ok ? r.blob() : null).then((b) => { if (b) { pics.set(it.id, URL.createObjectURL(b)); show(pics.get(it.id)); } }).catch(() => {});
     }
+    else if (/^https:\/\//.test(it.remote || '')) {  // il negozio non lascia scaricare la foto a Jarvis: la prende il telefono dal sito
+      const img = el('img', { alt: '', referrerPolicy: 'no-referrer', loading: 'lazy' });
+      img.onload = () => { pic.className = 'pic'; pic.replaceChildren(img); };
+      img.src = it.remote;
+    }
     const box = el('div', { className: 'item' }, pic, el('b', { textContent: it.name }));
     if (it.qty) box.append(el('p', { className: 'qty', textContent: it.qty }));
     if (it.note) box.append(el('p', { textContent: it.note }));
