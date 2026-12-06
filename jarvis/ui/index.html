@@ -225,6 +225,7 @@
   .kiosk #clock { display: block; }
   /* fuori dal kiosk (telefono, computer): gli stessi dati, più piccoli, sotto la scritta Jarvis */
   .info #clock { display: block; top: calc(max(18px, env(safe-area-inset-top)) + 30px); left: 22px; font-size: clamp(20px, 2.4vw, 28px); }
+  .car #clock { font-size: clamp(24px, 2.8vw, 34px); }  /* in auto si legge di sfuggita: un po' più grande */
   #wx { display: none; align-items: center; gap: .4em; margin-top: 5px; font-size: .56em; font-weight: 400; letter-spacing: .04em; opacity: .9; }
   #wx.on { display: flex; }
   /* segni di casa: lavatrice finita, tariffa, auto carica... sotto il meteo, per qualche minuto */
@@ -364,7 +365,7 @@
   const CAR = location.pathname === '/car' || params.has('car');  // schermo dell'auto: bottoni grandi al posto della barra
   if (CAR) document.body.classList.add('car');
   if (KIOSK) { document.body.classList.add('kiosk'); navigator.wakeLock?.request('screen').catch(() => {}); }
-  const INFO = !KIOSK && !CAR;  // telefono e computer: ora, meteo e dati di casa come sugli schermi fissi
+  const INFO = !KIOSK;  // telefono, computer e auto: ora, meteo e dati di casa come sugli schermi fissi
   if (INFO) document.body.classList.add('info');
   if (KIOSK || INFO) {  // l'ora, aggiornata allo scoccare di ogni minuto
     const tick = () => { const d = new Date(); $('clock').firstChild.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); $('clock').children[1].textContent = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); setTimeout(tick, 60050 - d.getSeconds() * 1000 - d.getMilliseconds()); };
@@ -389,7 +390,8 @@
     clearTimeout(stuckTimer);  // i tre puntini non restano per sempre: se la risposta non arriva (server riavviato a metà) si torna in quiete
     if (s === 'thinking') stuckTimer = setTimeout(() => { if (state === 'thinking' && !speech.text) { hold = false; setState('idle'); } }, 90000);
     clearTimeout(fadeTimer);  // le frasi non restano lì per sempre: in kiosk, e ovunque quando lo scambio è avvenuto altrove, dopo un po' di quiete se ne vanno
-    if ((KIOSK || elsewhere) && s === 'idle') fadeTimer = setTimeout(() => { if (state === 'idle') { setText($('heard'), ''); sayNote(''); } }, FADE_MS);
+    // Sulla pagina dove si è parlato restano un po' di più, in proporzione a quanto c'è da leggere (al massimo un minuto e mezzo).
+    if (s === 'idle') fadeTimer = setTimeout(() => { if (state === 'idle') { setText($('heard'), ''); sayNote(''); } }, KIOSK || elsewhere ? FADE_MS : Math.min(90000, FADE_MS + (speech.text || '').length * 70));
   }
 
   // ---------- Testi in dissolvenza ----------
