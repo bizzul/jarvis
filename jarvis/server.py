@@ -654,7 +654,7 @@ async def events(kiosk: bool = False, room: str = "") -> StreamingResponse:
         try:
             yield ": connesso\n\n"
             # timer in corso, meteo e sottovoce, per chi si collega adesso
-            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build()})
+            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build(), "tariff": state["house"].tariff_badge()})
             if cur := state["live"].now():  # un video in diretta già aperto altrove: lo ritrova anche chi arriva adesso
                 yield _sse("live", cur)
             while True:

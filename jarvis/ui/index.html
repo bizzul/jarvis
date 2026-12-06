@@ -954,12 +954,26 @@
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
     setTimeout(() => { el.classList.remove('on'); setTimeout(() => el.remove(), 1400); }, Math.max(5000, +d.ms || 600000));
   }
+  function pin(key, icon, text) {  // un segno che resta finché vale (tariffa alta); testo vuoto lo toglie
+    const box = $('signs'); if (!box) return;
+    let el = [...box.children].find(x => x.dataset.pin === key);
+    text = String(text || '').slice(0, 40);
+    if (!text) { if (el) { el.classList.remove('on'); setTimeout(() => el.remove(), 1400); } return; }
+    if (!el) {
+      el = document.createElement('div'); el.dataset.pin = key;
+      box.prepend(el);
+      requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+    }
+    el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SIGN[icon] || SIGN.bolt) + '</svg>';
+    el.append(text);
+  }
   function ui(d) {
     if (d.build) { if (build && d.build !== build) return location.reload(); build = d.build; }
     if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); setTimeout(wxNow, 1500); }
     if (d.sync) synced = true;
     if (d.perf) perfReport();
     if (d.sign) sign(d.sign);
+    if (d.tariff !== undefined) pin('tariff', 'bolt', d.tariff);
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
     if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
       const names = d.timers.map((t) => String(t.name || '').trim().toLowerCase());

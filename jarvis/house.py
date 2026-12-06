@@ -101,11 +101,13 @@ class House:
             return
         if (app := next(((n, a) for n, a in self.s.appliances.items() if entity_id in (a.get("state"), a.get("progress"))), None)):
             await self._appliance(app[0], app[1], old["state"], new["state"])
+        elif entity_id == self.s.tariff_next_entity:
+            self.brain.bus.publish({"type": "ui", "tariff": self.tariff_badge()})  # l'ora del cambio arriva dopo lo stato
         elif entity_id == self.s.tariff_entity:
+            self.brain.bus.publish({"type": "ui", "tariff": self.tariff_badge()})
             if new["state"] == "bassa":
                 self._sign("bolt", "Tariffa bassa")
             elif new["state"] == "alta":
-                self._sign("bolt", "Tariffa alta")
                 if any((self._watts(e) or 0) > 1000 for e in self.s.extra_power_entities.values()):
                     await self._say("È iniziata la tariffa alta e l'auto sta ancora caricando.")
         elif entity_id == self.s.car_charging_entity and new["state"] == "complete" and self._car_home():
@@ -511,6 +513,17 @@ class House:
         if full and today:
             out += " Cambi di oggi: " + ", ".join(today) + ". Gli orari cambiano di giorno in giorno."
         return out
+
+    def tariff_badge(self) -> str:
+        """Il segno fisso sugli schermi finché la tariffa è alta; vuoto quando è bassa."""
+        if self.r._state(self.s.tariff_entity) != "alta":
+            return ""
+        now = self.brain.now()
+        try:
+            nxt = datetime.fromisoformat(self.r._state(self.s.tariff_next_entity)).astimezone(now.tzinfo)
+        except ValueError:
+            nxt = None
+        return f"Tariffa alta fino alle {nxt:%H:%M}" if nxt and now < nxt < now + timedelta(hours=20) else "Tariffa alta"
 
     async def _appliance(self, name: str, app: dict, old: str, new: str) -> None:
         if "state" in app:
