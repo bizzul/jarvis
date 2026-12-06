@@ -62,6 +62,15 @@
   #tube .row b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14.5px; font-weight: 500; line-height: 1.25; }
   #tube .row span { display: block; margin-top: 3px; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tube .row em { font-style: normal; color: #ff8a76; }
+  #tube .picks.plain .row { grid-template-columns: 22px 1fr; padding: 11px 8px; }
+  #tube .picks.covers { width: min(760px, 94vw); }
+  #tube .picks .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+  #tube .card { position: relative; display: block; padding: 8px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  #tube .card:hover, #tube .card:focus-visible { background: rgba(255,255,255,.07); outline: none; }
+  #tube .card img, #tube .card .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #15161a; }
+  #tube .card i { position: absolute; top: 14px; left: 14px; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: rgba(4,6,10,.72); font-style: normal; font-size: 12.5px; line-height: 22px; text-align: center; font-variant-numeric: tabular-nums; }
+  #tube .card b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; font-size: 13.5px; font-weight: 500; line-height: 1.25; }
+  #tube .card span { display: block; margin-top: 2px; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tube .screen { width: min(94vw, calc(82vh * 16 / 9)); }
   #tube .screen iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 14px; background: #000; box-shadow: 0 24px 70px rgba(0,0,0,.7); }
   #tube .screen p { margin: 10px 46px 0 4px; font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1450,7 +1459,7 @@
     const image = photo || undefined; photoSet('');
     interrupt();
     const my = turn, ctl = asking = new AbortController();
-    mine = true; elsewhere = false;
+    mine = true; elsewhere = false; pickNext();
     setText($('heard'), shown || text);
     setState('thinking'); resetSpeech(!written); speech.written = written;  // a una richiesta scritta risponde solo per iscritto, e non riapre il microfono
     if (DEMO) return demoReply();
@@ -1515,7 +1524,7 @@
             if (event === 'satellite') { satellite(data.state); continue; }
             if (data.client === CLIENT) continue;
             if (old(event, data)) continue;
-            if (event === 'user') { mine = false; elsewhere = true; setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
+            if (event === 'user') { pickNext(); mine = false; elsewhere = true; setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
             else if (event === 'delta') feed(data.text);
             else if (event === 'ui') ui(data);
             else if (event === 'visitor') visitor(data);
@@ -1525,6 +1534,7 @@
             else if (event === 'media') { if (!localTrack) media(data); }
             else if (event === 'local') local(data);
             else if (event === 'video') video(data);
+            else if (event === 'pick') pick(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
             else if (event === 'say') { mine = false; elsewhere = true; setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
           } catch (err) { console.warn('evento', event, err); }
@@ -1544,6 +1554,8 @@
     clearTimeout(tubeTimer);
     const el = tube;
     if (!el) return;
+    picking = false;
+    for (const img of el.querySelectorAll('.card img')) if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
     tube = null; el.classList.remove('on');
     el.querySelector('iframe')?.remove();  // subito: l'audio si ferma all'istante
     setTimeout(() => el.remove(), 500);
@@ -1575,6 +1587,34 @@
     });
     tubeTimer = setTimeout(tubeClose, 120000);  // nessuno sceglie: la lista se ne va
   }
+  // Scelte: evento «pick». Schede numerate (con copertina, se c'è); toccarne una equivale a dire la sua frase.
+  let picking = false;
+  function pick(d) {
+    const key = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (d.for ? d.for !== CLIENT : !(DEMO || (KIOSK && (!d.room || !ROOM || key(d.room) === key(ROOM))))) return;  // non è per questa pagina
+    if (d.close) { if (picking) tubeClose(); return; }
+    const items = Array.isArray(d.items) ? d.items.filter((x) => x && x.title) : [];
+    if (items.length < 2) return;
+    const covers = items.some((x) => x.image);
+    const box = tubeOpen('list picks ' + (covers ? 'covers' : 'plain')), h = document.createElement('h2'), grid = document.createElement('div');
+    picking = true;
+    h.textContent = d.title || 'Scegli'; box.append(h);
+    if (covers) { grid.className = 'grid'; box.append(grid); }
+    items.forEach((it, n) => {
+      const el = document.createElement('button'), num = document.createElement('i'), b = document.createElement('b'), s = document.createElement('span');
+      el.type = 'button'; num.textContent = n + 1; b.textContent = it.title; s.textContent = it.sub || '';
+      if (covers) {
+        const img = new Image(); img.alt = ''; img.className = 'ph'; el.className = 'card';
+        if (it.image && it.image.startsWith('/v1/') && !DEMO) fetch(it.image, { headers: auth() }).then((r) => r.ok ? r.blob() : null).then((bl) => { if (bl && el.isConnected) img.src = URL.createObjectURL(bl); }).catch(() => {});
+        el.append(img, num, b, s); grid.append(el);
+      } else {
+        const txt = document.createElement('div'); el.className = 'row'; txt.append(b, s); el.append(num, txt); box.append(el);
+      }
+      el.onclick = () => { tubeClose(); send(it.say || it.title); };
+    });
+    tubeTimer = setTimeout(tubeClose, 120000);  // nessuno sceglie: le schede se ne vanno
+  }
+  function pickNext() { if (picking) { clearTimeout(tubeTimer); tubeTimer = setTimeout(() => { if (picking) tubeClose(); }, 7000); } }  // ha scelto a voce: le schede hanno finito
   function tubePlay(v) {
     live?.stop();  // il microfono aperto sentirebbe il video
     const box = tubeOpen('screen'), f = document.createElement('iframe'), p = document.createElement('p');

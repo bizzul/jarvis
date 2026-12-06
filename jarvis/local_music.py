@@ -48,6 +48,7 @@ def _score(query: str, title: str) -> float:
 
 class LocalMusic:
     def __init__(self, ha: HomeAssistant, bus: Bus, data_dir: str) -> None:
+        self.picks = None  # Picks: le scelte sullo schermo (lo collega il server)
         self.ha, self.bus = ha, bus
         self.origin = ""  # pagina che ha fatto la richiesta in corso; vuoto = speaker di casa
         self.room = ""  # stanza da cui arriva la richiesta in corso
@@ -496,6 +497,38 @@ class LocalMusic:
             self._covers[key] = found
         return self._covers[key]
 
+    async def _albums(self, artist: str) -> str:
+        """Gli album di un artista: sullo schermo con le copertine (se c'è uno schermo), e in elenco per Jarvis."""
+        self.warm()
+        lib = self._lib
+        if not artist:
+            return "manca l'artista di cui mostrare gli album (artist)"
+        if not lib:
+            return "sto ancora leggendo la libreria di casa (un paio di minuti, solo la prima volta): riprova tra poco"
+        by = max(lib["artists"], key=lambda a: _score(artist, a["title"]), default=None)
+        if not by or _score(artist, by["title"]) < 0.72:
+            near = difflib.get_close_matches(artist.lower(), [a["title"].lower() for a in lib["artists"]], 4, 0.5)
+            return f"nella musica di casa non trovo l'artista '{artist}'" + (f". Simili: {', '.join(near)}" if near else "")
+        albums = [a for a in lib["albums"] if a["artist"] == by["title"]]
+        if not albums:
+            return f"di {by['title']} non ci sono album nella musica di casa"
+        count = {a["id"]: sum(1 for t in lib["tracks"] if t["album_id"] == a["id"]) for a in albums}
+        rows = "\n".join(f"{n}. {a['title']} ({count[a['id']]} brani)" for n, a in enumerate(albums, 1))
+        if self.picks and len(albums) > 1:
+            items = [{"title": a["title"], "sub": f"{count[a['id']]} brani", "image": f"/v1/local/cover/{a['id']}",
+                      "say": f"Metti l'album {a['title']} di {by['title']} dalla musica di casa"} for a in albums]
+            return f"Album di {by['title']} nella musica di casa. " + self.picks.show(f"{by['title']} · album", items)
+        return f"Album di {by['title']} nella musica di casa:\n{rows}"
+
+    async def cover(self, item_id: str) -> str:
+        """L'indirizzo della copertina di un album (o della foto di un artista) della libreria."""
+        lib = self._lib or {}
+        if not any(x["id"] == item_id for x in (*lib.get("albums", []), *lib.get("artists", []))):
+            return ""
+        if not self._base and lib.get("tracks"):
+            await self.stream(lib["tracks"][0]["id"])  # da qui si impara l'indirizzo di Jellyfin
+        return f"{self._base}/Items/{item_id}/Images/Primary?maxWidth=400" if self._base else ""
+
     def now(self) -> dict | None:
         """Per il mini player delle pagine: il brano di casa che suona su una cassa (alcune casse non dicono il titolo a Home Assistant)."""
         t = self._track()
@@ -525,6 +558,8 @@ class LocalMusic:
             return "casse raggiungibili: " + ", ".join(self._label(s) for s in alive) + "; oppure la pagina di Jarvis (where = pagina)"
         if action == "status":
             return self.describe()
+        if action == "albums":
+            return await self._albums(artist.strip() or query.strip())
         if action == "search":
             found = await self._find(query, kind, artist)
             return found if isinstance(found, str) else f"c'è: {found[1]}"

@@ -42,6 +42,7 @@ from .waiting import Waiting
 from .deadlines import Deadlines
 from .meetings import Meetings
 from .tts import FILLERS, FILLERS_EARLY, Voice, fill_silences, strip_tags, strip_tags_stream
+from .pick import Picks
 from .ui_events import UiBridge
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -66,6 +67,7 @@ async def lifespan(_: FastAPI):
     ui_bridge = tools.ui = UiBridge(ha, brain.bus, settings.data_dir)
     tools.video = Video(brain.bus)
     tools.local = LocalMusic(ha, brain.bus, settings.data_dir)
+    tools.picks = tools.local.picks = Picks(brain.bus, tools.video)
     tools.local.has_display = lambda room: bool(tools.video.displays.get("".join(c for c in room.lower() if c.isalnum())))
     hush = brain.hush = Hush(settings, ha, brain.bus, brain.now)
 
@@ -487,6 +489,18 @@ async def local_report(body: LocalReportIn) -> dict:
     """La pagina che suona la musica di casa dice a che punto è."""
     state["brain"].tools.local.report(body.client, body.id, body.state, body.position, body.duration, body.error[:120])
     return {"ok": True}
+
+
+@app.get("/v1/local/cover/{item_id}", dependencies=[Depends(auth)])
+async def local_cover(item_id: str) -> Response:
+    """La copertina di un album della libreria, per le schede di scelta."""
+    url = await state["brain"].tools.local.cover(item_id)
+    if not url:
+        raise HTTPException(404, "nessuna copertina")
+    async with state["ha"]._session.get(url) as resp:  # noqa: SLF001
+        if resp.status >= 400:
+            raise HTTPException(404, "nessuna copertina")
+        return Response(await resp.read(), media_type=resp.headers.get("Content-Type", "image/jpeg"), headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.get("/v1/local/art/{track_id}", dependencies=[Depends(auth)])
