@@ -16,7 +16,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from . import net
 from .reminders import meters
@@ -89,8 +89,11 @@ class Shopping:
         self.dir.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(Path(self.s.data_dir) / "shopping.db", check_same_thread=False)
         self._db.executescript(SCHEMA)
-        if "remote" not in [c[1] for c in self._db.execute("PRAGMA table_info(items)")]:
+        have = [c[1] for c in self._db.execute("PRAGMA table_info(items)")]
+        if "remote" not in have:
             self._db.execute("ALTER TABLE items ADD COLUMN remote TEXT NOT NULL DEFAULT ''")  # foto che il negozio non lascia scaricare: la carica la pagina
+        if "approx" not in have:
+            self._db.execute("ALTER TABLE items ADD COLUMN approx INTEGER NOT NULL DEFAULT 0")  # foto indicativa: un prodotto simile, non proprio quello
         self._lock = threading.Lock()
         self.ha.listeners.append(self._on_state)
         self._status()
@@ -140,7 +143,16 @@ class Shopping:
 
     # ---------- Strumenti ----------
 
-    async def add(self, name: str, category: str, note: str = "", quantity: str = "", image_url: str = "", link: str = "") -> str:
+    async def _similar(self, item_id: int, words: str) -> bool:
+        """Foto indicativa: la prima immagine che una ricerca con queste parole dà su un sito che si lascia leggere."""
+        words = " ".join(re.findall(r"[\w,.]+", words))[:80]
+        for site in self.s.shopping_photo_search if words else []:
+            if await self._picture(item_id, "", site.replace("{q}", quote(words))):
+                self._q("UPDATE items SET approx=1 WHERE id=?", (item_id,))
+                return True
+        return False
+
+    async def add(self, name: str, category: str, note: str = "", quantity: str = "", image_url: str = "", link: str = "", search: str = "") -> str:
         name = " ".join(str(name).split())[:140]
         if not name:
             return "manca il nome dell'articolo"
@@ -154,16 +166,18 @@ class Shopping:
         photo = await self._picture(cur.lastrowid, image_url.strip(), link)
         if not photo and image_url.strip().startswith("https://"):  # il negozio non la dà a un programma: forse la mostra il telefono, dal sito
             self._q("UPDATE items SET remote=? WHERE id=?", (image_url.strip()[:600], cur.lastrowid))
+        similar = not photo and await self._similar(cur.lastrowid, search or name)
         self._status()
         shops = CATEGORIES[category][1]
-        return (f"messo in lista ({CATEGORIES[category][0]}), numero {cur.lastrowid}: {name}" + (", con la foto" if photo else ", ma SENZA foto: quel sito non la lascia scaricare. Cerca la pagina dello stesso prodotto (o di uno uguale) su un altro "
-                   f"sito, per esempio obi.ch, e passala a shop_photo con item_id {cur.lastrowid}; se non va nemmeno così, diglielo")
+        return (f"messo in lista ({CATEGORIES[category][0]}), numero {cur.lastrowid}: {name}" + (", con la foto" if photo else ", con una foto indicativa (un prodotto simile, non proprio quello: diglielo in due parole)" if similar
+                   else ", senza foto: non sono riuscito a prenderla, diglielo")
                 + (f". Lo avviso quando passa vicino a: {', '.join(shops)}." if shops else ". Per questa categoria non c'è un avviso vicino ai negozi."))
 
     async def photo(self, item_id: int, image_url: str = "", link: str = "") -> str:
         if not self._q("SELECT 1 FROM items WHERE id=? AND done=0", (item_id,)):
             return "non trovo questo articolo in lista"
         if await self._picture(item_id, image_url.strip(), link.strip() if link.strip().startswith("https://") else ""):
+            self._q("UPDATE items SET approx=0 WHERE id=?", (item_id,))
             return "foto salvata"
         return "nemmeno da qui la foto si lascia scaricare: l'articolo resta in lista senza foto"
 
@@ -189,10 +203,10 @@ class Shopping:
         return f"{'tolto dalla lista' if remove else 'segnato come comprato'}: {rows[0][0]}"
 
     def page(self) -> dict:
-        rows = self._q("SELECT id, name, qty, note, category, link, image, created, remote FROM items WHERE done=0 ORDER BY id")
+        rows = self._q("SELECT id, name, qty, note, category, link, image, created, remote, approx FROM items WHERE done=0 ORDER BY id")
         groups = []
         for key, (label, shops) in CATEGORIES.items():
-            items = [{"id": r[0], "name": r[1], "qty": r[2], "note": r[3], "link": r[5], "image": f"/v1/shopping/{r[0]}/image" if r[6] else "", "remote": r[8], "created": r[7]} for r in rows if r[4] == key]
+            items = [{"id": r[0], "name": r[1], "qty": r[2], "note": r[3], "link": r[5], "image": f"/v1/shopping/{r[0]}/image" if r[6] else "", "remote": r[8], "approx": bool(r[9]), "created": r[7]} for r in rows if r[4] == key]
             if items:
                 groups.append({"key": key, "name": label, "shops": shops, "items": items})
         return {"groups": groups, "on": self.skills.on("shopping")}

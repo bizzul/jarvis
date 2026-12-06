@@ -495,8 +495,9 @@ SHOP_TOOLS = [
             "note": {"type": "string", "description": "A cosa serve o cosa controllare in negozio, in poche parole."},
             "image_url": {"type": "string", "description": "Indirizzo https dell'immagine del prodotto, preso dalla ricerca. Non inventarlo."},
             "link": {"type": "string", "description": "Indirizzo https della pagina del prodotto, preso dalla ricerca. Non inventarlo."},
+            "search": {"type": "string", "description": "Due o quattro parole con cui si cerca questo prodotto in un negozio, in italiano: 'viti cartongesso 3,9 x 25'. Serve a trovare una foto se quella del prodotto non si lascia scaricare."},
         },
-        ["name", "category"],
+        ["name", "category", "search"],
     ),
     _tool("shop_photo", "Aggiunge o cambia la foto di un articolo della lista «Da comprare», da un'altra pagina o immagine trovata in rete. "
           "Usalo quando shop_add dice che la foto non è stata presa.",
@@ -717,10 +718,10 @@ class ToolBox:
             return "musica di casa non disponibile"
         return await self.local.run(action, query, kind, artist, where, volume)
 
-    async def _shop_add(self, name: str, category: str, quantity: str = "", note: str = "", image_url: str = "", link: str = "") -> str:
+    async def _shop_add(self, name: str, category: str, quantity: str = "", note: str = "", image_url: str = "", link: str = "", search: str = "") -> str:
         if self.shopping is None:
             return "lista «Da comprare» non disponibile"
-        return await self.shopping.add(name, category, note, quantity, image_url, link)
+        return await self.shopping.add(name, category, note, quantity, image_url, link, search)
 
     async def _shop_photo(self, item_id: int, image_url: str = "", link: str = "") -> str:
         return await self.shopping.photo(item_id, image_url, link) if self.shopping else "lista «Da comprare» non disponibile"

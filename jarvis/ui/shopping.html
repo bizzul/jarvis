@@ -74,6 +74,7 @@
       img.src = it.remote;
     }
     const box = el('div', { className: 'item' }, pic, el('b', { textContent: it.name }));
+    if (it.approx) box.append(el('p', { className: 'more', textContent: 'Foto indicativa: un prodotto simile' }));
     if (it.qty) box.append(el('p', { className: 'qty', textContent: it.qty }));
     if (it.note) box.append(el('p', { textContent: it.note }));
     if (/^https:\/\//.test(it.link || '')) box.append(el('a', { className: 'more', href: it.link, target: '_blank', rel: 'noopener noreferrer', textContent: 'Pagina del prodotto →' }));
