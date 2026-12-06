@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
+from yarl import URL
+
 from . import net
 from .reminders import meters
 
@@ -62,9 +64,9 @@ async def _get(sess, url: str):
     for _ in range(4):
         if not await asyncio.to_thread(_public, url):
             return None
-        resp = await sess.get(url, headers={"User-Agent": UA}, allow_redirects=False)
+        resp = await sess.get(URL(url, encoded=True), headers={"User-Agent": UA}, allow_redirects=False)  # l'indirizzo così com'è: riscritto (%2C → ,) certi siti rinviano all'infinito
         if resp.status in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
-            url = str(resp.url.join(type(resp.url)(resp.headers["Location"])))
+            url = str(URL(url, encoded=True).join(URL(resp.headers["Location"], encoded=True)))
             resp.release()
             continue
         return resp
