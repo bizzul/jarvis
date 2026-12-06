@@ -47,6 +47,7 @@
   <div id="list"></div>
 </main>
 <script>
+(() => {
   const $ = (id) => document.getElementById(id);
   let token = '';
   try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
@@ -91,6 +92,7 @@
   }
   guard(load)();
   addEventListener('visibilitychange', () => { if (!document.hidden) guard(load)(); });
+})();
 </script>
 </body>
 </html>
