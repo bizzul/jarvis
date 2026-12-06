@@ -67,6 +67,7 @@ async def lifespan(_: FastAPI):
     ui_bridge = tools.ui = UiBridge(ha, brain.bus, settings.data_dir)
     tools.video = Video(brain.bus)
     tools.local = LocalMusic(ha, brain.bus, settings.data_dir)
+    tools.local.wake = settings.speaker_wake
     tools.picks = tools.local.picks = tools.tv.picks = Picks(brain.bus, tools.video)
     tools.local.has_display = lambda room: bool(tools.video.displays.get("".join(c for c in room.lower() if c.isalnum())))
     hush = brain.hush = Hush(settings, ha, brain.bus, brain.now)

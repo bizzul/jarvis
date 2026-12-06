@@ -48,6 +48,7 @@ def _score(query: str, title: str) -> float:
 
 class LocalMusic:
     def __init__(self, ha: HomeAssistant, bus: Bus, data_dir: str) -> None:
+        self.wake: dict[str, str] = {}  # entità -> indirizzo delle casse che si accendono dalla rete (lo dà il server)
         self.picks = None  # Picks: le scelte sullo schermo (lo collega il server)
         self.ha, self.bus = ha, bus
         self.origin = ""  # pagina che ha fatto la richiesta in corso; vuoto = speaker di casa
@@ -290,6 +291,27 @@ class LocalMusic:
     def _send(self, target: dict, **event: object) -> None:
         self.bus.publish({"type": "local", "for": target["for"], "room": target["room"], **event})
 
+    async def _wake(self, entity: str) -> bool:
+        """Accende una cassa in standby (l'Onkyo, via eISCP) e aspetta che Home Assistant la veda. Vero se è comparsa."""
+        host = self.wake.get(entity)
+        if not host:
+            return False
+        try:
+            data = b"!1PWR01\r"
+            _, writer = await asyncio.wait_for(asyncio.open_connection(host, 60128), 4)
+            writer.write(b"ISCP" + (16).to_bytes(4, "big") + len(data).to_bytes(4, "big") + b"\x01\x00\x00\x00" + data)
+            await writer.drain()
+            await asyncio.sleep(0.5)
+            writer.close()
+        except (OSError, asyncio.TimeoutError) as err:
+            log.warning("musica di casa: %s non si accende (%s): %s", entity, host, err)
+            return False
+        up = await self._wait(lambda: self.ha.states.get(entity, {}).get("state") not in (None, "unavailable"), 40)
+        log.info("musica di casa: %s accesa dalla rete, %s", entity, "ora risponde" if up else "ma Home Assistant non la vede ancora")
+        if up:
+            await asyncio.sleep(3)  # appena accesa non accetta subito un brano
+        return up
+
     async def _start(self, target: dict, position: float = 0.0) -> str:
         """Fa partire il brano corrente su target e controlla che suoni. Vuoto = partito; altrimenti perché no."""
         t = self._track()
@@ -318,9 +340,9 @@ class LocalMusic:
                 return f"la pagina non ha fatto partire l'audio ({self._web_error}): di solito basta toccare la pagina una volta e richiedere"
             return ""
         entity = target["entity"]
-        if self.ha.states.get(entity, {}).get("state") in (None, "unavailable"):
+        if self.ha.states.get(entity, {}).get("state") in (None, "unavailable") and not await self._wake(entity):
             self.state = "idle"
-            return f"{target['name']} non è raggiungibile da Home Assistant (spenta o fuori rete)"
+            return f"{target['name']} non è raggiungibile da Home Assistant (spenta o fuori rete)" + (": ho provato ad accenderla ma non è comparsa" if entity in self.wake else "")
         if target.get("via") == "dlna_dmr":  # l'Onkyo: via DLNA ha un'identità stabile (il suo Chromecast la cambia a ogni riavvio)
             extra = {"title": t["title"], "metadata": {"artist": t["artist"], "album": t["album"], **({"albumArtURI": cover} if cover else {})}}
             data = {"entity_id": entity, "media_content_id": url, "media_content_type": "music", "extra": extra}
