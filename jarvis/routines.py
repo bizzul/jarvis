@@ -204,6 +204,8 @@ class Routines:
 
     def now_playing(self) -> dict:  # «kind»: video se è un film o una serie (l'Apple TV dice solo da quale app)
         """La musica (o altro) in riproduzione adesso, per il mini player sui display."""
+        if (local := getattr(self.brain.tools, "local", None)) and (own := local.now()):
+            return own  # la musica di casa su una cassa: titolo e copertina li sa Jarvis
         best = None
         for eid, s in self.ha.states.items():
             if not eid.startswith("media_player.") or s.get("state") != "playing" or "linus_dashboard" in eid or eid in self.ha.voice_players:
@@ -227,7 +229,7 @@ class Routines:
             "kind": "video" if str(a.get("media_content_type") or "") in ("movie", "tvshow", "episode") or str(a.get("app_name") or "").lower() in FILM_APPS else "music",
             "album": str(a.get("media_album_name") or ""), "where": str(a.get("source") or self.ha.entity_area.get(eid) or a.get("friendly_name") or ""),
             "duration": a.get("media_duration") or 0, "position": a.get("media_position") or 0, "updated": updated,
-            "art": own if (own := (local.card_art(pic) if (local := getattr(self.brain.tools, "local", None)) else "")) else pic if pic.startswith("http") else (f"/v1/media/art?e={eid}&v={abs(hash(pic)) % 100000}" if pic else ""),
+            "art": pic if pic.startswith("http") else (f"/v1/media/art?e={eid}&v={abs(hash(pic)) % 100000}" if pic else ""),
         }
 
     async def _on_state(self, entity_id: str, old: dict | None, new: dict | None) -> None:

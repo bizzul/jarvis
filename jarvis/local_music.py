@@ -197,7 +197,7 @@ class LocalMusic:
     # ---------- Dove ----------
 
     async def speakers(self) -> list[dict]:
-        """Le casse Chromecast che Home Assistant conosce (rilette ogni minuto), prima quelle raggiungibili."""
+        """Le casse che accettano un brano da Home Assistant, Chromecast e DLNA (rilette ogni minuto), prima quelle raggiungibili."""
         if self._speakers and time.time() - self._read < 60:
             return self._speakers
         try:
@@ -208,10 +208,10 @@ class LocalMusic:
         out = []
         for e in registry:
             eid = e["entity_id"]
-            if e.get("platform") == "cast" and not e.get("disabled_by") and eid.startswith("media_player.") and eid in self.ha.states:
-                out.append({"kind": "cast", "entity": eid, "name": str(self.ha.states[eid].get("attributes", {}).get("friendly_name") or eid), "room": str(self.ha.entity_area.get(eid) or "")})
+            if e.get("platform") in ("cast", "dlna_dmr") and not e.get("disabled_by") and eid.startswith("media_player.") and eid in self.ha.states:
+                out.append({"kind": "cast", "via": e["platform"], "entity": eid, "name": str(self.ha.states[eid].get("attributes", {}).get("friendly_name") or eid), "room": str(self.ha.entity_area.get(eid) or "")})
         # l'Onkyo cambia nome a ogni riavvio del suo Chromecast e in Home Assistant resta anche quello vecchio, spento per sempre: prima le casse vive
-        out.sort(key=lambda sp: self.ha.states.get(sp["entity"], {}).get("state") in (None, "unavailable"))
+        out.sort(key=lambda sp: (self.ha.states.get(sp["entity"], {}).get("state") in (None, "unavailable"), sp["via"] != "dlna_dmr"))
         self._speakers, self._read = out, time.time()
         return out
 
@@ -320,9 +320,13 @@ class LocalMusic:
         if self.ha.states.get(entity, {}).get("state") in (None, "unavailable"):
             self.state = "idle"
             return f"{target['name']} non è raggiungibile da Home Assistant (spenta o fuori rete)"
-        data = {"entity_id": entity, "media_content_id": url, "media_content_type": mime,
-                "extra": {"title": t["title"], **({"thumb": cover} if cover else {}),
-                          "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], **({"images": [{"url": cover}]} if cover else {})}}}
+        if target.get("via") == "dlna_dmr":  # l'Onkyo: via DLNA ha un'identità stabile (il suo Chromecast la cambia a ogni riavvio)
+            extra = {"title": t["title"], "metadata": {"artist": t["artist"], "album": t["album"], **({"albumArtURI": cover} if cover else {})}}
+            data = {"entity_id": entity, "media_content_id": url, "media_content_type": "music", "extra": extra}
+        else:
+            data = {"entity_id": entity, "media_content_id": url, "media_content_type": mime,
+                    "extra": {"title": t["title"], **({"thumb": cover} if cover else {}),
+                              "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], **({"images": [{"url": cover}]} if cover else {})}}}
         refused = ""
         for attempt in (1, 2, 3):
             # sopra un brano che sta andando la cassa a volte non carica il nuovo (resta sul vecchio fino al timeout): prima si ferma
@@ -490,10 +494,18 @@ class LocalMusic:
             self._covers[key] = found
         return self._covers[key]
 
-    def card_art(self, picture: str) -> str:
-        """Se l'immagine che la cassa mostra è una copertina data da qui, l'indirizzo da cui la pagina la può leggere."""
+    def now(self) -> dict | None:
+        """Per il mini player delle pagine: il brano di casa che suona su una cassa (alcune casse non dicono il titolo a Home Assistant)."""
         t = self._track()
-        return f"/v1/local/art/{t['id']}" if t and picture and picture == self._covers.get(t["album_id"] or t["id"]) else ""
+        if not t or not self.target or self.target["kind"] != "cast" or self.state == "idle":
+            return None
+        state = self._cast_state()[0]
+        if state not in ("playing", "paused") or not self._cast_mine():
+            return None
+        cover = self._covers.get(t["album_id"] or t["id"])
+        return {"state": state, "entity": self.target["entity"], "title": t["title"], "artist": t["artist"], "album": t["album"], "kind": "music",
+                "where": self.target.get("room") or self.target["name"], "duration": self._dur, "position": int(self._pos), "updated": self._at or time.time(),
+                "art": f"/v1/local/art/{t['id']}" if cover else ""}
 
     # ---------- Comandi ----------
 
