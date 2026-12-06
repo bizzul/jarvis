@@ -489,6 +489,18 @@ async def local_report(body: LocalReportIn) -> dict:
     return {"ok": True}
 
 
+@app.get("/v1/local/art/{track_id}", dependencies=[Depends(auth)])
+async def local_art(track_id: str) -> Response:
+    """La copertina di un brano in coda, presa da Jellyfin."""
+    url = state["brain"].tools.local.art(track_id)
+    if not url:
+        raise HTTPException(404, "nessuna copertina")
+    async with state["ha"]._session.get(url) as resp:  # noqa: SLF001
+        if resp.status >= 400:
+            raise HTTPException(404, "nessuna copertina")
+        return Response(await resp.read(), media_type=resp.headers.get("Content-Type", "image/jpeg"), headers={"Cache-Control": "private, max-age=3600"})
+
+
 @app.get("/v1/local/audio/{track_id}")
 async def local_audio(track_id: str, request: Request, k: str = "") -> StreamingResponse:
     """Un brano della coda, preso da Jellyfin e passato alla pagina: il lettore audio non manda il token,

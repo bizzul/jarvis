@@ -66,6 +66,7 @@ class LocalMusic:
         self._seen = asyncio.Event()  # la pagina ha detto che il brano suona
         self._web_error = ""
         self._watch: asyncio.Task | None = None
+        self._base = ""  # indirizzo di Jellyfin, letto dal primo brano
 
     # ---------- Libreria ----------
 
@@ -267,11 +268,12 @@ class LocalMusic:
             return "coda finita"
         self._stop_watch()
         self.target, self._pos, self._at, self._dur, self._web_error = target, position, 0.0, 0.0, ""
+        cover = self.art(t["id"])
         if target["kind"] == "web":
             self._seen.clear()
             self.state = "playing"
             self._send(target, play={"id": t["id"], "title": t["title"], "artist": t["artist"], "album": t["album"], "position": round(position, 1),
-                                     "src": f"/v1/local/audio/{t['id']}?k={self.key}", "where": target["name"]})
+                                     "src": f"/v1/local/audio/{t['id']}?k={self.key}", "art": f"/v1/local/art/{t['id']}", "where": target["name"]})
             try:
                 await asyncio.wait_for(self._seen.wait(), 12)
             except asyncio.TimeoutError:
@@ -291,7 +293,7 @@ class LocalMusic:
             self.state = "idle"
             return f"Jellyfin non dà il brano: {err}"
         data = {"entity_id": entity, "media_content_id": url, "media_content_type": mime,
-                "extra": {"title": t["title"], "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"]}}}
+                "extra": {"title": t["title"], "thumb": cover, "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], "images": [{"url": cover}]}}}
         for attempt in (1, 2):
             try:
                 await self.ha.call_service("media_player", "play_media", data)
@@ -416,7 +418,13 @@ class LocalMusic:
         il brano a Jellyfin (e con gli mp3 la conversione fallisce): si chiede lo stesso brano senza conversione."""
         out = await self.ha.command("media_source/resolve_media", media_content_id=f"{SOURCE}/{track_id}") or {}
         url = str(out.get("url") or "")
+        self._base = url.split("/Audio/", 1)[0] if "/Audio/" in url else self._base
         return url.replace("/universal?", "/stream?static=true&", 1), str(out.get("mime_type") or "audio/mpeg")
+
+    def art(self, track_id: str) -> str:
+        """L'indirizzo della copertina di un brano in coda (quella dell'album, se c'è)."""
+        t = next((t for t in self.queue if t["id"] == track_id), None)
+        return f"{self._base}/Items/{t['album_id'] or t['id']}/Images/Primary?maxWidth=500" if t and self._base else ""
 
     # ---------- Comandi ----------
 

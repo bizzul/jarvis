@@ -1644,7 +1644,7 @@
   }
   function localCard(state) {
     if (!localTrack) return;
-    media({ state, kind: 'music', title: localTrack.title, artist: localTrack.artist, where: 'qui', art: '',
+    media({ state, kind: 'music', title: localTrack.title, artist: localTrack.artist, where: 'qui', art: localTrack.art || '',
       duration: isFinite(localBox.duration) ? localBox.duration : 0, position: localBox.currentTime || 0, updated: Date.now() / 1000 });
   }
   function localEnd() { localBox.pause(); localBox.removeAttribute('src'); localBox.load(); localTrack = null; clearInterval(localBeat); media(null); mediaNow(); }
