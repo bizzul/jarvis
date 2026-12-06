@@ -364,7 +364,7 @@
   const LABEL = { idle: 'in attesa', listening: 'ti ascolto', thinking: 'sto pensando', speaking: 'sto parlando' };
   const TINT = { idle: [150, 170, 200], listening: [90, 220, 200], thinking: [172, 148, 255], speaking: [255, 228, 196] };
   const FADE_MS = (+params.get('fade') || 20) * 1000;
-  let state = 'idle', changed = 0, since = 0, fadeTimer = 0;
+  let state = 'idle', changed = 0, since = 0, fadeTimer = 0, elsewhere = false;  // elsewhere: l'ultimo scambio è avvenuto su un altro dispositivo
   let stuckTimer = 0;
   function setState(s) {
     if (s === state) return;
@@ -373,8 +373,8 @@
     if (s === 'listening') rings.push({ r: M * 0.08, t: 0 });  // un'onda quando apre l'orecchio
     clearTimeout(stuckTimer);  // i tre puntini non restano per sempre: se la risposta non arriva (server riavviato a metà) si torna in quiete
     if (s === 'thinking') stuckTimer = setTimeout(() => { if (state === 'thinking' && !speech.text) { hold = false; setState('idle'); } }, 90000);
-    clearTimeout(fadeTimer);  // in kiosk le frasi non restano lì per sempre: dopo un po' di quiete se ne vanno
-    if (KIOSK && s === 'idle') fadeTimer = setTimeout(() => { if (state === 'idle') { setText($('heard'), ''); sayNote(''); } }, FADE_MS);
+    clearTimeout(fadeTimer);  // le frasi non restano lì per sempre: in kiosk, e ovunque quando lo scambio è avvenuto altrove, dopo un po' di quiete se ne vanno
+    if ((KIOSK || elsewhere) && s === 'idle') fadeTimer = setTimeout(() => { if (state === 'idle') { setText($('heard'), ''); sayNote(''); } }, FADE_MS);
   }
 
   // ---------- Testi in dissolvenza ----------
@@ -1446,7 +1446,7 @@
     const image = photo || undefined; photoSet('');
     interrupt();
     const my = turn, ctl = asking = new AbortController();
-    mine = true;
+    mine = true; elsewhere = false;
     setText($('heard'), shown || text);
     setState('thinking'); resetSpeech(!written); speech.written = written;  // a una richiesta scritta risponde solo per iscritto, e non riapre il microfono
     if (DEMO) return demoReply();
@@ -1511,7 +1511,7 @@
             if (event === 'satellite') { satellite(data.state); continue; }
             if (data.client === CLIENT) continue;
             if (old(event, data)) continue;
-            if (event === 'user') { mine = false; setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
+            if (event === 'user') { mine = false; elsewhere = true; setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
             else if (event === 'delta') feed(data.text);
             else if (event === 'ui') ui(data);
             else if (event === 'visitor') visitor(data);
@@ -1522,7 +1522,7 @@
             else if (event === 'local') local(data);
             else if (event === 'video') video(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
-            else if (event === 'say') { mine = false; setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
+            else if (event === 'say') { mine = false; elsewhere = true; setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
           } catch (err) { console.warn('evento', event, err); }
         }
       } catch {}
