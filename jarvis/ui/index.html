@@ -212,6 +212,8 @@
     font-size: clamp(22px, 3.2vw, 34px); font-weight: 300; letter-spacing: .04em; font-variant-numeric: tabular-nums; color: var(--ink); opacity: .72; }
   #clock small { display: block; margin-top: 2px; font-size: .46em; font-weight: 400; letter-spacing: .06em; opacity: .8; }
   .kiosk #clock { display: block; }
+  /* fuori dal kiosk (telefono, computer): gli stessi dati, più piccoli, sotto la scritta Jarvis */
+  .info #clock { display: block; top: calc(max(18px, env(safe-area-inset-top)) + 30px); left: 22px; font-size: clamp(20px, 2.4vw, 28px); }
   #wx { display: none; align-items: center; gap: .4em; margin-top: 5px; font-size: .56em; font-weight: 400; letter-spacing: .04em; opacity: .9; }
   #wx.on { display: flex; }
   /* segni di casa: lavatrice finita, tariffa, auto carica... sotto il meteo, per qualche minuto */
@@ -351,7 +353,9 @@
   const CAR = location.pathname === '/car' || params.has('car');  // schermo dell'auto: bottoni grandi al posto della barra
   if (CAR) document.body.classList.add('car');
   if (KIOSK) { document.body.classList.add('kiosk'); navigator.wakeLock?.request('screen').catch(() => {}); }
-  if (KIOSK) {  // l'ora, aggiornata allo scoccare di ogni minuto
+  const INFO = !KIOSK && !CAR;  // telefono e computer: ora, meteo e dati di casa come sugli schermi fissi
+  if (INFO) document.body.classList.add('info');
+  if (KIOSK || INFO) {  // l'ora, aggiornata allo scoccare di ogni minuto
     const tick = () => { const d = new Date(); $('clock').firstChild.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); $('clock').children[1].textContent = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); setTimeout(tick, 60050 - d.getSeconds() * 1000 - d.getMilliseconds()); };
     tick();
   }
@@ -1809,14 +1813,14 @@
   };
   async function glance() {
     const box = $('glance');
-    if (!box || !KIOSK || DEMO) return;
+    if (!box || !(KIOSK || INFO) || DEMO) return;
     try {
       const r = await fetch('/v1/glance', { headers: auth() }); if (!r.ok) return;
       const items = (await r.json()).items || [];
       box.replaceChildren(...items.map((it) => { const d = document.createElement('div'); d.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (GLANCE_ICONS[it.icon] || '') + '</svg>'; d.append(it.text); return d; }));
     } catch {}
   }
-  if (KIOSK) { glance(); setInterval(glance, 60000); setInterval(() => $('glance')?.classList.toggle('on', state === 'idle' && !liveBox && !looksBox && !roundBox), 2000); }
+  if (KIOSK || INFO) { glance(); setInterval(glance, 60000); setInterval(() => $('glance')?.classList.toggle('on', state === 'idle' && !liveBox && !looksBox && !roundBox), 2000); }
   async function histOpen() {
     const box = $('hist'), list = box.querySelector('ol');
     box.classList.add('on'); list.replaceChildren(Object.assign(document.createElement('li'), { className: 'none', textContent: 'Carico…' }));
