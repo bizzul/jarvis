@@ -153,7 +153,7 @@ class LocalMusic:
         best = [b for b in best if b[0] >= 0.72]
         if not best:
             if not lib and kind != "artist":
-                return "sto ancora leggendo la libreria di casa (ci vuole un paio di minuti la prima volta): per ora trovo solo gli artisti, e questo non è tra gli artisti. Riprova tra poco."
+                return "sto ancora leggendo la libreria di casa (un paio di minuti, solo la prima volta): album e brani non li posso ancora cercare, gli artisti sì. Riprova tra poco."
             near = difflib.get_close_matches(query.lower(), [a["title"].lower() for a in artists], 4, 0.5)
             return f"nella musica di casa non trovo '{query}'" + (f" di {artist}" if artist else "") + (f". Artisti simili: {', '.join(near)}" if near else "")
         score, what, it = max(best, key=lambda b: b[0])
@@ -285,16 +285,21 @@ class LocalMusic:
         if self.ha.states.get(entity, {}).get("state") in (None, "unavailable"):
             self.state = "idle"
             return f"{target['name']} non è raggiungibile da Home Assistant (spenta o fuori rete)"
-        data = {"entity_id": entity, "media_content_id": f"{SOURCE}/{t['id']}", "media_content_type": "music",
+        try:
+            url, mime = await self.stream(t["id"])
+        except (RuntimeError, asyncio.TimeoutError) as err:
+            self.state = "idle"
+            return f"Jellyfin non dà il brano: {err}"
+        data = {"entity_id": entity, "media_content_id": url, "media_content_type": mime,
                 "extra": {"title": t["title"], "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"]}}}
         for attempt in (1, 2):
             try:
                 await self.ha.call_service("media_player", "play_media", data)
             except RuntimeError as err:
-                log.warning("musica di casa: play_media rifiutato su %s (tentativo %d): %s", entity, attempt, err)
+                log.warning("musica di casa: play_media rifiutato su %s (tentativo %d): %s", entity, attempt, str(err).split("http")[0])
                 if attempt == 2:
                     self.state = "idle"
-                    return f"{target['name']} ha rifiutato il brano: {err}"
+                    return f"{target['name']} ha rifiutato il brano"
             if await self._wait(lambda: self._cast_state()[0] == "playing" and self._cast_mine(t), 15):
                 break
             log.warning("musica di casa: dopo play_media niente musica su %s (tentativo %d, stato %s)", entity, attempt, self._cast_state()[0])
@@ -406,9 +411,12 @@ class LocalMusic:
     def allowed(self, track_id: str, key: str) -> bool:
         return secrets.compare_digest(key.encode(), self.key.encode()) and any(t["id"] == track_id for t in self.queue)
 
-    async def stream_url(self, track_id: str) -> str:
+    async def stream(self, track_id: str) -> tuple[str, str]:
+        """(indirizzo, tipo) del file così com'è. Home Assistant darebbe l'indirizzo «universal», che fa convertire
+        il brano a Jellyfin (e con gli mp3 la conversione fallisce): si chiede lo stesso brano senza conversione."""
         out = await self.ha.command("media_source/resolve_media", media_content_id=f"{SOURCE}/{track_id}") or {}
-        return str(out.get("url") or "")
+        url = str(out.get("url") or "")
+        return url.replace("/universal?", "/stream?static=true&", 1), str(out.get("mime_type") or "audio/mpeg")
 
     # ---------- Comandi ----------
 

@@ -497,9 +497,9 @@ async def local_audio(track_id: str, request: Request, k: str = "") -> Streaming
     if not local.allowed(track_id, k):
         raise HTTPException(404, "brano non in coda")
     try:
-        url = await local.stream_url(track_id)
+        url, kind = await local.stream(track_id)
     except (RuntimeError, asyncio.TimeoutError):
-        url = ""
+        url, kind = "", ""
     if not url:
         raise HTTPException(502, "brano non disponibile")
     want = {"Range": request.headers["range"]} if "range" in request.headers else {}
@@ -516,7 +516,7 @@ async def local_audio(track_id: str, request: Request, k: str = "") -> Streaming
         finally:
             resp.release()
 
-    return StreamingResponse(body(), status_code=resp.status, media_type=resp.headers.get("Content-Type", "audio/mpeg"), headers=keep)
+    return StreamingResponse(body(), status_code=resp.status, media_type=resp.headers.get("Content-Type") or kind or "audio/mpeg", headers=keep)
 
 
 @app.get("/v1/media/art", dependencies=[Depends(auth)])
