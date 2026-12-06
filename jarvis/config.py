@@ -144,8 +144,6 @@ class Settings(BaseSettings):
         "La lavastoviglie": {"progress": "sensor.dishwasher_progress", "icon": "dish"},
     }
     tariff_change_entity: str = "sensor.time_until_next_tariff_change"  # "3 hours and 9 minutes"
-    # Casse che da spente (standby) spariscono da Home Assistant ma si accendono dalla rete: entità -> indirizzo (Onkyo, protocollo eISCP)
-    speaker_wake: dict[str, str] = {"media_player.onkyo_dlna": "192.168.2.60"}
     tariff_next_entity: str = "sensor.amb_electricity_next_change"  # data e ora del prossimo cambio
     tariff_list_entity: str = "sensor.amb_list_of_tarifs"  # attributo "changes": i cambi di oggi
     tariff_wait_minutes: int = 120  # se la tariffa bassa parte entro così, conviene aspettare
