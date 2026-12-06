@@ -1482,6 +1482,22 @@
     else if (s === 'idle') { release(); if ((state === 'listening' || state === 'thinking') && !speech.text) setState('idle'); }
   }
 
+  // Una scheda rimasta in secondo piano non deve riscrivere, quando la riapri, ciò che Jarvis ha detto minuti prima:
+  // le parole dette mentre era nascosta, o arrivate in ritardo, si saltano (restano nello storico).
+  let stale = false, skew = Infinity;
+  const TALK = new Set(['user', 'delta', 'done', 'say']);
+  function old(event, data) {
+    if (!TALK.has(event)) return false;
+    const start = event === 'user' || event === 'say';
+    let late = false;
+    if (typeof data.t === 'number') { const lag = Date.now() - data.t * 1000; skew = Math.min(skew, lag); late = lag - skew > 20000; }
+    if (document.hidden || (late && start)) { stale = true; return true; }
+    if (stale) { if (start) stale = false; else return true; }
+    return false;
+  }
+  addEventListener('visibilitychange', () => {
+    if (document.hidden && !mine && state !== 'idle') { stale = true; resetSpeech(false); setText($('heard'), ''); hold = false; setState('idle'); }
+  });
   async function follow() {  // ciò che succede dagli speaker di casa
     for (;;) {
       const stop = new AbortController();
@@ -1494,6 +1510,7 @@
           try {  // un evento che va storto non deve far cadere il flusso
             if (event === 'satellite') { satellite(data.state); continue; }
             if (data.client === CLIENT) continue;
+            if (old(event, data)) continue;
             if (event === 'user') { mine = false; setText($('heard'), data.text); setState('thinking'); resetSpeech(false); }
             else if (event === 'delta') feed(data.text);
             else if (event === 'ui') ui(data);
