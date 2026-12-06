@@ -104,6 +104,8 @@ class Tasks:
         self.s, self.ha, self.brain, self.tools = house.s, house.ha, house.brain, house.tools
         self._db = sqlite3.connect(Path(self.s.data_dir) / "tasks.db", check_same_thread=False)
         self._db.executescript(SCHEMA)
+        if "doc" not in [c[1] for c in self._db.execute("PRAGMA table_info(tasks)")]:  # il rapporto a blocchi (JSON), da impaginare nella pagina
+            self._db.execute("ALTER TABLE tasks ADD COLUMN doc TEXT NOT NULL DEFAULT ''")
         if "mode" not in [c[1] for c in self._db.execute("PRAGMA table_info(watches)")]:  # chi fa il giro: '' = da capire, local = Mac mini, cloud = Claude
             self._db.execute("ALTER TABLE watches ADD COLUMN mode TEXT NOT NULL DEFAULT ''")
         self._db.execute("UPDATE tasks SET status='fail', say='Interrotto da un riavvio di Jarvis: va chiesto di nuovo.', done=? WHERE status='run'", (time.time(),))
@@ -154,25 +156,36 @@ class Tasks:
             "- title: un titolo corto per ritrovarlo;\n"
             f"- say: quello che gli dirai ad alta voce, due o tre frasi naturali come chi riprende il discorso («{self.s.user_name}, ho finito la ricerca su…»): "
             "la conclusione e il tuo consiglio, senza elenchi;\n"
-            "- report: il rapporto da leggere sullo schermo, in testo semplice: prima la risposta in due righe, poi i punti che la reggono, i numeri, "
-            "i pro e i contro, ciò che non sei riuscito a verificare, e in fondo le fonti con il loro indirizzo. Titoletti su una riga propria, "
-            "niente tabelle né simboli di formattazione."
+            "- verdict: la risposta in due o tre frasi, quella che leggerà per prima: cosa scegliere o cosa hai concluso, e perché;\n"
+            "- blocks: il corpo del rapporto, che la pagina impagina. Tre tipi di blocco, nell'ordine che serve: «table» per confrontare "
+            "(una riga per prodotto o soluzione, la prima colonna è il nome, le altre i criteri che contano per lui; celle corte, un dato "
+            "per cella, «n.d.» se non l'hai trovato); «products» per le schede, una per prodotto, con prezzo, dove comprarlo (link https "
+            "trovato in rete, mai inventato), pro e contro e per chi è adatto; «text» per spiegare (come hai scelto, cosa cambia tra le "
+            "opzioni, cosa non sei riuscito a verificare). Per un confronto tra prodotti metti sempre una tabella e le schede. I prezzi "
+            "nella valuta e nei negozi del suo paese, se l'appunto lo dice;\n"
+            "- sources: le pagine che hai letto davvero, con titolo e indirizzo.\n"
+            "Scrivi testo semplice dentro ogni campo: niente simboli di formattazione."
         )
-        say = report = ""
+        say = report = doc = ""
         async with self._working:
             self.tools.task_out = None
             try:
                 out = "".join([d async for d in self.brain.run([{"role": "user", "content": prompt + self.brain.know_how(what)}],
                                                                [WEB_DEEP, WEB_FETCH, TASK_REPORT], self.s.model, self.s.effort, max_turns=10)])
                 done = self.tools.task_out or {}
-                title, say, report = done.get("title") or title, done.get("say") or "", done.get("report") or strip_tags(out).strip()
+                title, say = done.get("title") or title, done.get("say") or ""
+                if done.get("verdict") or done.get("blocks"):
+                    clean = {"verdict": str(done.get("verdict") or ""), "blocks": done.get("blocks") or [], "sources": done.get("sources") or []}
+                    doc, report = json.dumps(clean, ensure_ascii=False), plain(clean)
+                else:
+                    report = strip_tags(out).strip()
             except Exception as err:  # noqa: BLE001
                 log.exception("compito %d fallito", tid)
                 say = f"Non sono riuscito a finire il compito{f' «{title}»' if title else ''}: {type(err).__name__}."
             self.tools.task_out = None
         ok = bool(report)
-        self._q("UPDATE tasks SET status=?, title=?, say=?, report=?, done=? WHERE id=?",
-                ("done" if ok else "fail", (title or what[:60]).strip()[:80], strip_tags(say).strip(), report.strip(), time.time(), tid))
+        self._q("UPDATE tasks SET status=?, title=?, say=?, report=?, doc=?, done=? WHERE id=?",
+                ("done" if ok else "fail", (title or what[:60]).strip()[:80], strip_tags(say).strip(), report.strip(), doc, time.time(), tid))
         self._status()
         log.info("compito %d %s: «%s» (%d caratteri)", tid, "finito" if ok else "fallito", title, len(report))
         if say := strip_tags(say).strip() or ("Il rapporto che mi avevi chiesto è pronto nella pagina Compiti." if ok else ""):
@@ -369,15 +382,61 @@ class Tasks:
                 "tasks": [{"id": i, "asked": a, "status": st, "title": t or w[:60], "what": w, "say": say, "done": d} for i, a, st, t, w, say, d in rows]}
 
     def report(self, task_id: int) -> dict | None:
-        rows = self._q("SELECT id, asked, status, title, what, say, report, done FROM tasks WHERE id=?", (task_id,))
-        return dict(zip(("id", "asked", "status", "title", "what", "say", "report", "done"), rows[0])) if rows else None
+        rows = self._q("SELECT id, asked, status, title, what, say, report, done, doc FROM tasks WHERE id=?", (task_id,))
+        if not rows:
+            return None
+        out = dict(zip(("id", "asked", "status", "title", "what", "say", "report", "done", "doc"), rows[0]))
+        try:
+            out["doc"] = json.loads(out["doc"]) if out["doc"] else None
+        except ValueError:
+            out["doc"] = None
+        return out
+
+
+def plain(doc: dict) -> str:
+    """Il rapporto a blocchi come testo semplice: è quello che Jarvis rilegge quando gli si fanno domande su quel lavoro."""
+    lines = [str(doc.get("verdict") or "").strip(), ""]
+    for b in doc.get("blocks") or []:
+        if b.get("heading"):
+            lines += [str(b["heading"]).strip()]
+        if b.get("kind") == "table":
+            cols = [str(c) for c in b.get("columns") or []]
+            for row in b.get("rows") or []:
+                cells = [str(c) for c in row]
+                lines.append(f"- {cells[0] if cells else ''}: " + "; ".join(f"{cols[i] if i < len(cols) else ''}: {c}".strip(": ") for i, c in enumerate(cells) if i))
+        elif b.get("kind") == "products":
+            for it in b.get("items") or []:
+                lines.append(f"- {it.get('name', '')}" + (f", {it['price']}" if it.get("price") else "") + (f" ({it['link']})" if it.get("link") else ""))
+                lines += [f"  Pro: {'; '.join(map(str, it['pros']))}"] * bool(it.get("pros")) + [f"  Contro: {'; '.join(map(str, it['cons']))}"] * bool(it.get("cons"))
+                lines += [f"  {it['note']}"] * bool(it.get("note"))
+        elif b.get("body"):
+            lines.append(str(b["body"]).strip())
+        lines.append("")
+    if doc.get("sources"):
+        lines += ["Fonti"] + [f"- {x.get('title', '')}: {x.get('url', '')}" for x in doc["sources"]]
+    return "\n".join(lines).strip()
 
 
 TASK_REPORT = {
     "name": "task_report",
-    "description": "Chiude un compito fatto in sottofondo: titolo, frase da dirgli e rapporto completo.",
+    "description": "Chiude un compito fatto in sottofondo: titolo, frase da dirgli e rapporto a blocchi, che la pagina Compiti impagina.",
     "input_schema": {"type": "object", "properties": {
-        "title": {"type": "string"}, "say": {"type": "string", "description": "Due o tre frasi da dirgli ad alta voce."},
-        "report": {"type": "string", "description": "Il rapporto completo, in testo semplice, con le fonti in fondo."}},
-        "required": ["title", "say", "report"]},
+        "title": {"type": "string"},
+        "say": {"type": "string", "description": "Due o tre frasi da dirgli ad alta voce."},
+        "verdict": {"type": "string", "description": "La risposta in due o tre frasi: sta in cima al rapporto."},
+        "blocks": {"type": "array", "description": "Il corpo del rapporto, in ordine.", "items": {"type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["text", "table", "products"]},
+            "heading": {"type": "string", "description": "Titoletto del blocco."},
+            "body": {"type": "string", "description": "Solo text: uno o più paragrafi, separati da una riga vuota."},
+            "columns": {"type": "array", "items": {"type": "string"}, "description": "Solo table: le intestazioni; la prima è il nome."},
+            "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Solo table: una riga per prodotto, tante celle quante le colonne."},
+            "items": {"type": "array", "description": "Solo products: una scheda per prodotto.", "items": {"type": "object", "properties": {
+                "name": {"type": "string"}, "price": {"type": "string", "description": "Prezzo con valuta, e dove: 'CHF 899 da Galaxus'."},
+                "link": {"type": "string", "description": "Pagina dove comprarlo o vederlo, https, trovata in rete."},
+                "pros": {"type": "array", "items": {"type": "string"}}, "cons": {"type": "array", "items": {"type": "string"}},
+                "note": {"type": "string", "description": "Per chi è adatto, in una frase."},
+                "pick": {"type": "boolean", "description": "true solo per quello che consigli."}}, "required": ["name"]}}},
+            "required": ["kind"]}},
+        "sources": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}, "url": {"type": "string"}}, "required": ["title", "url"]}}},
+        "required": ["title", "say", "verdict", "blocks", "sources"]},
 }

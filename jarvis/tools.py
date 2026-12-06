@@ -671,8 +671,8 @@ class ToolBox:
     async def _task_read(self, task_id: int) -> str:
         return self._skill_off("tasks") or self.tasks.read(task_id)
 
-    async def _task_report(self, title: str, say: str, report: str) -> str:
-        self.task_out = {"title": title, "say": say, "report": report}
+    async def _task_report(self, title: str, say: str, verdict: str, blocks: list[dict], sources: list[dict]) -> str:
+        self.task_out = {"title": title, "say": say, "verdict": verdict, "blocks": blocks, "sources": sources}
         return "ok"
 
     async def _watch_add(self, name: str, what: str, every_minutes: float = 0, at: str = "", days: list[str] | None = None, entity_id: list[str] | None = None, until: str = "") -> str:

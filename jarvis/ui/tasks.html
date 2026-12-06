@@ -47,6 +47,36 @@
   .report { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.55; }
   .report a { color: var(--ok); }
   .empty { color: var(--dim); font-size: 14px; }
+  .doc { margin-top: 14px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.55; }
+  .doc h3 { font-size: 16px; margin: 26px 0 10px; font-weight: 600; }
+  .doc p { color: var(--ink); font-size: 15px; margin: 0 0 10px; }
+  .doc a { color: var(--ok); overflow-wrap: anywhere; }
+  .verdict { border-left: 3px solid var(--ok); padding: 4px 0 4px 14px; font-size: 16px; }
+  .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .doc table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .doc th, .doc td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); min-width: 110px; }
+  .doc thead th { color: var(--dim); font-weight: 500; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+  .doc tbody th { font-weight: 600; }
+  .doc tbody tr:last-child th, .doc tbody tr:last-child td { border-bottom: 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .prod { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .prod.pick { border-color: rgba(90,220,200,.5); }
+  .prod b { font-weight: 600; } .prod .price { color: var(--ink); }
+  .prod .pill { align-self: flex-start; font-size: 12px; color: var(--ok); border: 1px solid rgba(90,220,200,.5); border-radius: 99px; padding: 1px 9px; }
+  .prod ul { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+  .prod li { padding-left: 18px; position: relative; margin-bottom: 3px; }
+  .prod li::before { position: absolute; left: 0; }
+  .prod ul.pro li::before { content: "+"; color: var(--ok); } .prod ul.con li::before { content: "−"; color: var(--bad); }
+  .prod .note { color: var(--dim); font-size: 14px; margin: 0; }
+  .src { margin: 0; padding-left: 20px; font-size: 14px; color: var(--dim); }
+  .tools { margin-top: 18px; }
+  .tools button { border-radius: 99px; padding: 5px 14px; font-size: 13px; color: var(--ink); }
+  @media print {
+    :root { --bg: #fff; --ink: #111; --dim: #555; --line: #ccc; --card: transparent; --ok: #0a6b5e; --bad: #a11; }
+    header, .lead, h1, h2, #watches, #err, .row:not(.reading), .row .top span, .row .meta, .row > p, .tools { display: none !important; }
+    main { padding: 0; width: 100%; } .row { border: 0; padding: 0; margin: 0; } .doc { border-top: 0; padding-top: 0; }
+    .row .top b { font-size: 22px; } .scroll { overflow: visible; } .prod, .doc tr { break-inside: avoid; }
+  }
   .run { color: var(--warn); } .fail { color: var(--bad); }
 </style>
 </head>
@@ -69,7 +99,7 @@
   const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
   const head = () => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) });
   const day = (ts) => new Date(ts * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const open = new Map();  // rapporti aperti: id → testo
+  const open = new Map();  // rapporti aperti: id → rapporto
   let data = { watches: [], tasks: [] };
 
   async function call(method, path) {
@@ -86,6 +116,39 @@
       else box.append(part);
     }
     return box;
+  }
+
+  const safe = (u) => /^https:\/\//.test(String(u || '')) ? String(u) : '';
+  const link = (u, text) => el('a', { href: u, textContent: text, target: '_blank', rel: 'noopener noreferrer' });
+  const paras = (text) => String(text || '').split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean).map((t) => el('p', { textContent: t }));
+
+  function block(b) {
+    const out = b.heading ? [el('h3', { textContent: b.heading })] : [];
+    if (b.kind === 'table' && (b.rows || []).length) {
+      const cols = b.columns || [];
+      const body = b.rows.map((r) => el('tr', {}, ...r.map((c, i) => { const cell = el(i ? 'td' : 'th', { textContent: c }); if (!i) cell.scope = 'row'; return cell; })));
+      out.push(el('div', { className: 'scroll', tabIndex: 0 }, el('table', {},
+        el('thead', {}, el('tr', {}, ...cols.map((c) => Object.assign(el('th', { textContent: c }), { scope: 'col' })))), el('tbody', {}, ...body))));
+    } else if (b.kind === 'products') {
+      out.push(el('div', { className: 'cards' }, ...(b.items || []).map((it) => el('div', { className: 'prod' + (it.pick ? ' pick' : '') },
+        ...(it.pick ? [el('span', { className: 'pill', textContent: 'Consigliato' })] : []), el('b', { textContent: it.name || '' }),
+        ...(it.price ? [el('span', { className: 'price', textContent: it.price })] : []),
+        ...((it.pros || []).length ? [el('ul', { className: 'pro' }, ...it.pros.map((x) => el('li', { textContent: x })))] : []),
+        ...((it.cons || []).length ? [el('ul', { className: 'con' }, ...it.cons.map((x) => el('li', { textContent: x })))] : []),
+        ...(it.note ? [el('p', { className: 'note', textContent: it.note })] : []),
+        ...(safe(it.link) ? [link(safe(it.link), 'Apri la pagina →')] : [])))));
+    } else out.push(...paras(b.body));
+    return out;
+  }
+
+  function report(r) {  // il rapporto impaginato; quelli vecchi, solo testo, restano com'erano
+    if (!r.doc) return linked(r.report);
+    const d = r.doc, src = (d.sources || []).filter((s) => safe(s.url));
+    const pdf = el('button', { type: 'button', textContent: 'Salva come PDF' });
+    pdf.onclick = () => { document.querySelectorAll('.row.reading').forEach((n) => n.classList.remove('reading')); pdf.closest('.row').classList.add('reading'); window.print(); };
+    return el('div', { className: 'doc' }, ...(d.verdict ? [el('p', { className: 'verdict', textContent: d.verdict })] : []), ...(d.blocks || []).flatMap(block),
+      ...(src.length ? [el('h3', { textContent: 'Fonti' }), el('ol', { className: 'src' }, ...src.map((s) => el('li', {}, link(s.url, s.title || s.url))))] : []),
+      el('div', { className: 'tools' }, pdf));
   }
 
   function watchRow(w) {
@@ -105,7 +168,7 @@
     if (t.status === 'done') {
       const b = el('button', { className: 'open', type: 'button', textContent: open.has(t.id) ? 'Chiudi' : 'Leggi' });
       b.setAttribute('aria-expanded', open.has(t.id));
-      b.onclick = guard(async () => { if (open.has(t.id)) open.delete(t.id); else open.set(t.id, (await call('GET', '/v1/tasks/' + t.id)).report); draw(); });
+      b.onclick = guard(async () => { if (open.has(t.id)) open.delete(t.id); else open.set(t.id, await call('GET', '/v1/tasks/' + t.id)); draw(); });
       kids.push(b);
     }
     if (t.status !== 'run') {
@@ -117,7 +180,7 @@
     const state = t.status === 'run' ? el('span', { className: 'run', textContent: 'In corso…' }) : t.status === 'fail' ? el('span', { className: 'fail', textContent: 'Non riuscito' }) : el('span', { className: 'ok', textContent: 'Finito ' + day(t.done) });
     const row = el('div', { className: 'row', id: 't' + t.id }, el('div', { className: 'top' }, el('b', { textContent: t.title }), el('span', { style: 'display:flex;gap:8px' }, ...kids)),
       el('p', { textContent: t.say || t.what }), el('div', { className: 'meta' }, state, el('span', { textContent: 'chiesto ' + day(t.asked) })));
-    if (open.has(t.id)) row.append(linked(open.get(t.id)));
+    if (open.has(t.id)) row.append(report(open.get(t.id)));
     return row;
   }
 
@@ -131,7 +194,7 @@
   guard(async () => {
     await load();
     const want = Number(location.hash.slice(1));  // dalla notifica: apre subito quel rapporto
-    if (want && data.tasks.some((t) => t.id === want && t.status === 'done')) { open.set(want, (await call('GET', '/v1/tasks/' + want)).report); draw(); $('t' + want)?.scrollIntoView(); }
+    if (want && data.tasks.some((t) => t.id === want && t.status === 'done')) { open.set(want, await call('GET', '/v1/tasks/' + want)); draw(); $('t' + want)?.scrollIntoView(); }
   })();
   setInterval(guard(load), 30000);
 })();
