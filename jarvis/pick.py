@@ -11,7 +11,7 @@ Evento sul canale live (come «video»: `for` = la pagina che ha chiesto, vuoto 
 
 from .events import Bus
 
-MAX = 12
+MAX = 30
 
 
 class Picks:

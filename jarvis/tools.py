@@ -298,7 +298,7 @@ LOCAL_MUSIC = _tool(
 )
 CHOICES = _tool(
     "show_choices",
-    "Mostra sullo schermo da due a dodici possibilità tra cui scegliere, come schede numerate: lui ne tocca una oppure la dice a voce. "
+    "Mostra sullo schermo da due a trenta possibilità tra cui scegliere, come schede numerate: lui ne tocca una oppure la dice a voce. "
     "Usalo quando gli proponi più strade e deve sceglierne una (quale film, quale ricetta, quale routine, quale stanza, quale dei risultati), "
     "non per un semplice sì o no e non per elenchi solo da leggere. Toccare una scheda equivale a dirti la sua frase 'say': scrivila come "
     "la direbbe lui, completa, così da sola basta per agire ('Metti il film Dune sulla TV del soggiorno'). Per gli album della musica di casa "

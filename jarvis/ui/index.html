@@ -53,7 +53,7 @@
   #tube.on { opacity: 1; pointer-events: auto; }
   #tube .box { position: relative; transform: translateY(12px) scale(.98); transition: transform .5s cubic-bezier(.2,.8,.25,1); }
   #tube.on .box { transform: none; }
-  #tube .list { width: min(600px, 94vw); max-height: 86vh; overflow: auto; padding: 14px; box-sizing: border-box; border-radius: 18px; border: 1px solid var(--line); background: rgba(14,17,24,.9); }
+  #tube .list { width: min(600px, 94vw); max-height: 86vh; overflow: auto; overscroll-behavior: contain; padding: 14px; box-sizing: border-box; border-radius: 18px; border: 1px solid var(--line); background: rgba(14,17,24,.9); }
   #tube h2 { margin: 2px 40px 10px 6px; font-size: 13px; font-weight: 400; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tube .row { display: grid; grid-template-columns: 22px 112px 1fr; gap: 12px; align-items: center; width: 100%; padding: 7px 8px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   #tube .row:hover, #tube .row:focus-visible { background: rgba(255,255,255,.07); outline: none; }
