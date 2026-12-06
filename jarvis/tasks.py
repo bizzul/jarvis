@@ -234,8 +234,9 @@ class Tasks:
             "- condizione: quando l'appunto dice di parlare («sempre», oppure la soglia o il caso preciso, es. «solo sopra 20 °C»).\n"
             "- confronto: una riga in cui confronti il valore con la condizione, coi numeri («-1 è minore di 20, quindi non è sopra 20: "
             "condizione non soddisfatta»). Attento ai numeri negativi.\n"
-            "- parla: true solo se dal confronto la condizione è soddisfatta e non è una cosa che gli hai già detto. Che non ci sia niente da "
-            "dire è la risposta normale, non un errore.\n"
+            "- parla: se la condizione è «sempre» (l'appunto chiede di dirlo ogni volta) è true a ogni giro, anche se il valore è lo stesso di "
+            "prima. Altrimenti è true solo se dal confronto la condizione è soddisfatta e non è una cosa che gli hai già detto. Che non ci "
+            "sia niente da dire è la risposta normale, non un errore.\n"
             "- frase: quello che gli dirai ad alta voce se parla è true, una o due frasi naturali in italiano con il dato che conta, i numeri scritti "
             "in lettere come si pronunciano («meno un grado»), senza nomi di entità; vuota se parla è false.",
             {"type": "object", "properties": {"manca_il_dato": {"type": "boolean"}, "valore": {"type": "string"}, "condizione": {"type": "string"}, "confronto": {"type": "string"},
