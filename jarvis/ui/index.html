@@ -1487,7 +1487,8 @@
             else if (event === 'looks') looks(data);
             else if (event === 'round') round(data);
             else if (event === 'live') camLive(data);
-            else if (event === 'media') media(data);
+            else if (event === 'media') { if (!localTrack) media(data); }
+            else if (event === 'local') local(data);
             else if (event === 'video') video(data);
             else if (event === 'done') { finish(false); clearTimeout(holdTimer); holdTimer = setTimeout(release, 8000); }
             else if (event === 'say') { mine = false; setText($('heard'), ''); resetSpeech(false); feed(data.text); finish(false); }
@@ -1631,6 +1632,44 @@
     if (music) tuneTimer = setInterval(tuneTick, 500);
     else tuneHide = setTimeout(() => media(null), 120000);  // in pausa da un pezzo: se ne va
   }
+  // ---------- Musica di casa (Jellyfin) suonata da questa pagina ----------
+  // Evento «local»: Jarvis dà un brano alla volta e la pagina gli dice a che punto è (così la può spostare su una cassa).
+  const localBox = new Audio();
+  localBox.preload = 'auto';
+  let localTrack = null, localBeat = 0;
+  function localTell(state, error) {
+    if (!localTrack) return;
+    fetch('/v1/local/report', { method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({
+      id: localTrack.id, client: CLIENT, state, error: error || '', position: localBox.currentTime || 0, duration: isFinite(localBox.duration) ? localBox.duration : 0 }) }).catch(() => {});
+  }
+  function localCard(state) {
+    if (!localTrack) return;
+    media({ state, kind: 'music', title: localTrack.title, artist: localTrack.artist, where: 'qui', art: '',
+      duration: isFinite(localBox.duration) ? localBox.duration : 0, position: localBox.currentTime || 0, updated: Date.now() / 1000 });
+  }
+  function localEnd() { localBox.pause(); localBox.removeAttribute('src'); localBox.load(); localTrack = null; clearInterval(localBeat); media(null); mediaNow(); }
+  localBox.addEventListener('playing', () => { localTell('playing'); localCard('playing'); });
+  localBox.addEventListener('pause', () => { if (localTrack && !localBox.ended) { localTell('paused'); localCard('paused'); } });
+  localBox.addEventListener('ended', () => { localTell('ended'); });
+  localBox.addEventListener('error', () => { if (localTrack) localTell('error', 'il brano non si carica'); });
+  function local(d) {
+    const key = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (d.for ? d.for !== CLIENT : !(KIOSK && d.room && ROOM && key(d.room) === key(ROOM))) return;  // non è per questa pagina
+    if (d.stop) return localEnd();
+    if (d.pause) return localBox.pause();
+    if (d.resume) return void localBox.play().catch(() => {});
+    if (d.volume != null) { localBox.volume = Math.max(0, Math.min(1, d.volume / 100)); return; }
+    if (!d.play?.src) return;
+    localTrack = d.play;
+    localBox.src = d.play.src;
+    if (d.play.position > 1) localBox.addEventListener('loadedmetadata', () => { try { localBox.currentTime = d.play.position; } catch {} }, { once: true });
+    localBox.play().catch((err) => localTell('error', err?.name === 'NotAllowedError' ? 'il browser vuole prima un tocco sulla pagina' : 'il lettore non parte'));
+    clearInterval(localBeat);
+    localBeat = setInterval(() => { if (localTrack && !localBox.paused) localTell('playing'); }, 5000);
+  }
+  // il primo tocco sblocca il lettore: su telefoni e tablet l'audio parte solo dopo un gesto
+  addEventListener('pointerdown', () => { if (!localTrack) { localBox.muted = true; localBox.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='; localBox.play().catch(() => {}).finally(() => { if (!localTrack) { localBox.pause(); localBox.removeAttribute('src'); } localBox.muted = false; }); } }, { once: true });
+
   async function mediaNow() {
     try { const r = await fetch('/v1/media/now', { headers: auth() }); if (r.ok) media(await r.json()); } catch {}
   }

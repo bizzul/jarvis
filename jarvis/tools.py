@@ -276,6 +276,25 @@ MUSIC = _tool(
     },
     ["action"],
 )
+LOCAL_MUSIC = _tool(
+    "local_music",
+    "La musica di casa: i file audio della libreria Jellyfin (non Spotify), sulle casse Chromecast (l'Onkyo del soggiorno, "
+    "il display del bagno...) oppure nella pagina di Jarvis. Usalo quando dice 'dalla mia musica', 'in locale', 'da Jellyfin', "
+    "'dai miei file', o quando la musica di casa sta già suonando ('sposta la musica in soggiorno', 'pausa', 'la prossima'): "
+    "status dice se è in corso. Per Spotify e per le Alexa c'è music: le Alexa non possono suonare i file di casa. play cerca "
+    "e fa partire (query = artista, album o brano; artist = l'artista, se chiede un album o un brano di qualcuno); move sposta "
+    "ciò che suona su un'altra cassa o sulla pagina, dallo stesso punto; pause, resume, next, previous, stop; volume (0-100); "
+    "search dice solo se c'è; devices elenca le casse. Il risultato dice se è partita davvero: se dice di no, riferiscilo.",
+    {
+        "action": {"type": "string", "enum": ["play", "move", "pause", "resume", "next", "previous", "stop", "volume", "status", "search", "devices"]},
+        "query": {"type": "string", "description": "Cosa mettere o cercare: nome dell'artista, titolo dell'album o del brano."},
+        "kind": {"type": "string", "enum": ["any", "artist", "album", "track"], "description": "Che cosa è la query; any se non è chiaro."},
+        "artist": {"type": "string", "description": "L'artista, quando la query è un album o un brano."},
+        "where": {"type": "string", "description": "Cassa o stanza ('soggiorno', 'Onkyo', 'bagno'), oppure 'pagina' per la pagina di Jarvis (browser, telefono, display). Vuoto = dove sta già suonando, altrimenti la pagina da cui è arrivata la richiesta."},
+        "volume": {"type": "integer", "description": "0-100."},
+    },
+    ["action"],
+)
 YOUTUBE = _tool(
     "youtube",
     "Video di YouTube sullo schermo di Jarvis (concerti dal vivo, dirette, tutorial...). search cerca e mostra sullo "
@@ -584,7 +603,7 @@ WATCH_TOOLS = [
     _tool("watch_list", "I controlli ricorrenti attivi, con l'ultima cosa detta.", {}, []),
     _tool("watch_remove", "Toglie un controllo ricorrente.", {"watch_id": {"type": "integer"}}, ["watch_id"]),
 ]
-CONVERSATION_TOOLS = [MUSIC, YOUTUBE, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
+CONVERSATION_TOOLS = [MUSIC, LOCAL_MUSIC, YOUTUBE, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
 _SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, *TASK_TOOLS, *WATCH_TOOLS, TASK_REPORT, SPEAK, CHECK_REPORT)}
@@ -611,6 +630,7 @@ class ToolBox:
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
         self.tv = TV(ha)  # film, serie e video sulle Apple TV
+        self.local = None  # LocalMusic: la musica di casa da Jellyfin (lo collega il server, che ha il canale eventi)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
 
@@ -640,6 +660,11 @@ class ToolBox:
         if self.ui and action in ("play", "move"):
             self.ui.action("media_player", action)
         return out
+
+    async def _local_music(self, action: str, query: str = "", kind: str = "any", artist: str = "", where: str = "", volume: int | None = None) -> str:
+        if self.local is None:
+            return "musica di casa non disponibile"
+        return await self.local.run(action, query, kind, artist, where, volume)
 
     async def _youtube(self, action: str, query: str = "", index: int = 0) -> str:
         if self.video is None:

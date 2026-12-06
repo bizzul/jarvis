@@ -24,6 +24,7 @@ from .guests import GuestKeys
 from .ha import HomeAssistant
 from .house import House
 from .live import Live
+from .local_music import LocalMusic
 from .glance import Glance
 from .google_auth import Link as GoogleLink
 from .hush import Hush
@@ -64,6 +65,8 @@ async def lifespan(_: FastAPI):
     voice = Voice(settings)
     ui_bridge = tools.ui = UiBridge(ha, brain.bus, settings.data_dir)
     tools.video = Video(brain.bus)
+    tools.local = LocalMusic(ha, brain.bus, settings.data_dir)
+    tools.local.has_display = lambda room: bool(tools.video.displays.get("".join(c for c in room.lower() if c.isalnum())))
     hush = brain.hush = Hush(settings, ha, brain.bus, brain.now)
 
     async def timer_done(name: str) -> None:  # allo scadere Jarvis lo dice dallo speaker
@@ -73,6 +76,7 @@ async def lifespan(_: FastAPI):
     ui_bridge.on_expire = timer_done
     await voice.start()
     await ha.start()
+    asyncio.get_running_loop().call_later(45, tools.local.warm)  # la libreria di musica di casa, letta con calma
     await tools.mcp.start()
 
     async def paperclip_reply(text: str) -> bool:  # la risposta di un agente: detta appena si può
@@ -469,6 +473,52 @@ async def media_now() -> dict:
     return state["routines"].now_playing()
 
 
+class LocalReportIn(BaseModel):
+    id: str
+    client: str = ""
+    state: str
+    position: float = 0
+    duration: float = 0
+    error: str = ""
+
+
+@app.post("/v1/local/report", dependencies=[Depends(auth)])
+async def local_report(body: LocalReportIn) -> dict:
+    """La pagina che suona la musica di casa dice a che punto è."""
+    state["brain"].tools.local.report(body.client, body.id, body.state, body.position, body.duration, body.error[:120])
+    return {"ok": True}
+
+
+@app.get("/v1/local/audio/{track_id}")
+async def local_audio(track_id: str, request: Request, k: str = "") -> StreamingResponse:
+    """Un brano della coda, preso da Jellyfin e passato alla pagina: il lettore audio non manda il token,
+    quindi vale la chiave della coda, che ha solo la pagina a cui Jarvis ha dato il brano."""
+    local = state["brain"].tools.local
+    if not local.allowed(track_id, k):
+        raise HTTPException(404, "brano non in coda")
+    try:
+        url = await local.stream_url(track_id)
+    except (RuntimeError, asyncio.TimeoutError):
+        url = ""
+    if not url:
+        raise HTTPException(502, "brano non disponibile")
+    want = {"Range": request.headers["range"]} if "range" in request.headers else {}
+    resp = await state["ha"]._session.get(url, headers=want)  # noqa: SLF001 - la stessa sessione http, senza il token di Home Assistant
+    if resp.status >= 400:
+        resp.release()
+        raise HTTPException(502, "Jellyfin non dà il brano")
+    keep = {h: resp.headers[h] for h in ("Content-Length", "Content-Range", "Accept-Ranges") if h in resp.headers}
+
+    async def body():
+        try:
+            async for chunk in resp.content.iter_chunked(65536):
+                yield chunk
+        finally:
+            resp.release()
+
+    return StreamingResponse(body(), status_code=resp.status, media_type=resp.headers.get("Content-Type", "audio/mpeg"), headers=keep)
+
+
 @app.get("/v1/media/art", dependencies=[Depends(auth)])
 async def media_art(e: str) -> Response:
     """La copertina di ciò che suona, presa da Home Assistant (che la serve solo a chi ha il suo token)."""
@@ -544,6 +594,8 @@ async def converse(body: ConverseIn) -> StreamingResponse:
         if video := state["brain"].tools.video:
             video.origin, video.room = body.client or "", body.room or ""  # lista e video: alla pagina che ha chiesto, o al display di quella stanza
         state["brain"].tools.tv.room = body.room or ""  # la TV della stanza da cui parla
+        if local := state["brain"].tools.local:
+            local.origin, local.room = body.client or "", body.room or ""
         image = None
         if body.image:
             try:
