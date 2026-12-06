@@ -71,6 +71,16 @@ async def _get(sess, url: str):
     return None
 
 
+async def _body(resp, limit: int) -> bytes:
+    """Il contenuto fino a `limit` byte (uno in più se è più lungo): `read(n)` da solo si ferma al primo pezzo arrivato."""
+    data = b""
+    async for chunk in resp.content.iter_chunked(65536):
+        data += chunk
+        if len(data) > limit:
+            break
+    return data[:limit + 1]
+
+
 class Shopping:
     def __init__(self, routines, tools, skills) -> None:
         self.r, self.tools, self.skills = routines, tools, skills
@@ -100,7 +110,7 @@ class Shopping:
         try:
             async with net.session(20) as sess:
                 if not image_url and link and (resp := await _get(sess, link)) is not None:
-                    page = (await resp.content.read(400_000)).decode("utf-8", "replace") if resp.status == 200 else ""
+                    page = (await _body(resp, 600_000)).decode("utf-8", "replace") if resp.status == 200 else ""
                     resp.release()
                     m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page) or re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image', page)
                     image_url = m[1].replace("&amp;", "&") if m else ""
@@ -110,7 +120,7 @@ class Shopping:
                 if resp.status != 200 or kind not in ("image/jpeg", "image/png", "image/webp", "image/avif"):
                     resp.release()
                     return False
-                data = await resp.content.read(IMAGE_MAX + 1)
+                data = await _body(resp, IMAGE_MAX)
                 resp.release()
             if not data or len(data) > IMAGE_MAX:
                 return False
