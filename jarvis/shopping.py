@@ -152,13 +152,20 @@ class Shopping:
                                    (name, " ".join(str(note).split())[:200], str(quantity).strip()[:40], category, link[:500], time.time()))
             self._db.commit()
         photo = await self._picture(cur.lastrowid, image_url.strip(), link)
-        if not photo and image_url.strip().startswith("https://"):  # il negozio non la dà a un programma: la mostrerà il telefono, dal sito
+        if not photo and image_url.strip().startswith("https://"):  # il negozio non la dà a un programma: forse la mostra il telefono, dal sito
             self._q("UPDATE items SET remote=? WHERE id=?", (image_url.strip()[:600], cur.lastrowid))
-            photo = True
         self._status()
         shops = CATEGORIES[category][1]
-        return (f"messo in lista ({CATEGORIES[category][0]}), numero {cur.lastrowid}: {name}" + (", con la foto" if photo else ", senza foto (non sono riuscito a prenderla)")
+        return (f"messo in lista ({CATEGORIES[category][0]}), numero {cur.lastrowid}: {name}" + (", con la foto" if photo else ", ma SENZA foto: quel sito non la lascia scaricare. Cerca la pagina dello stesso prodotto (o di uno uguale) su un altro "
+                   f"sito, per esempio obi.ch, e passala a shop_photo con item_id {cur.lastrowid}; se non va nemmeno così, diglielo")
                 + (f". Lo avviso quando passa vicino a: {', '.join(shops)}." if shops else ". Per questa categoria non c'è un avviso vicino ai negozi."))
+
+    async def photo(self, item_id: int, image_url: str = "", link: str = "") -> str:
+        if not self._q("SELECT 1 FROM items WHERE id=? AND done=0", (item_id,)):
+            return "non trovo questo articolo in lista"
+        if await self._picture(item_id, image_url.strip(), link.strip() if link.strip().startswith("https://") else ""):
+            return "foto salvata"
+        return "nemmeno da qui la foto si lascia scaricare: l'articolo resta in lista senza foto"
 
     def listing(self) -> str:
         rows = self._q("SELECT id, name, qty, note, category FROM items WHERE done=0 ORDER BY category, id")

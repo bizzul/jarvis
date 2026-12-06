@@ -498,6 +498,11 @@ SHOP_TOOLS = [
         },
         ["name", "category"],
     ),
+    _tool("shop_photo", "Aggiunge o cambia la foto di un articolo della lista «Da comprare», da un'altra pagina o immagine trovata in rete. "
+          "Usalo quando shop_add dice che la foto non è stata presa.",
+          {"item_id": {"type": "integer", "description": "Numero dell'articolo."},
+           "image_url": {"type": "string", "description": "Indirizzo https di un'immagine del prodotto."},
+           "link": {"type": "string", "description": "Indirizzo https di una pagina del prodotto: la foto la trovo io lì."}}, ["item_id"]),
     _tool("shop_list", "La lista «Da comprare», per categoria, con i numeri degli articoli.", {}, []),
     _tool("shop_done", "Segna un articolo della lista «Da comprare» come comprato, o lo toglie.",
           {"item_id": {"type": "integer", "description": "Numero dell'articolo (da shop_list)."},
@@ -716,6 +721,9 @@ class ToolBox:
         if self.shopping is None:
             return "lista «Da comprare» non disponibile"
         return await self.shopping.add(name, category, note, quantity, image_url, link)
+
+    async def _shop_photo(self, item_id: int, image_url: str = "", link: str = "") -> str:
+        return await self.shopping.photo(item_id, image_url, link) if self.shopping else "lista «Da comprare» non disponibile"
 
     async def _shop_list(self) -> str:
         return self.shopping.listing() if self.shopping else "lista «Da comprare» non disponibile"
