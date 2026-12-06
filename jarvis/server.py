@@ -67,7 +67,7 @@ async def lifespan(_: FastAPI):
     ui_bridge = tools.ui = UiBridge(ha, brain.bus, settings.data_dir)
     tools.video = Video(brain.bus)
     tools.local = LocalMusic(ha, brain.bus, settings.data_dir)
-    tools.picks = tools.local.picks = Picks(brain.bus, tools.video)
+    tools.picks = tools.local.picks = tools.tv.picks = Picks(brain.bus, tools.video)
     tools.local.has_display = lambda room: bool(tools.video.displays.get("".join(c for c in room.lower() if c.isalnum())))
     hush = brain.hush = Hush(settings, ha, brain.bus, brain.now)
 
@@ -489,6 +489,19 @@ async def local_report(body: LocalReportIn) -> dict:
     """La pagina che suona la musica di casa dice a che punto è."""
     state["brain"].tools.local.report(body.client, body.id, body.state, body.position, body.duration, body.error[:120])
     return {"ok": True}
+
+
+@app.get("/v1/tv/poster/{key}", dependencies=[Depends(auth)])
+async def tv_poster(key: str) -> Response:
+    """La locandina di un film o di una serie di casa, per le schede di scelta."""
+    tools = state["brain"].tools
+    base = await tools.local.base() if tools.tv.poster(key) else ""
+    if not base:
+        raise HTTPException(404, "nessuna locandina")
+    async with state["ha"]._session.get(f"{base}/Items/{key}/Images/Primary?maxWidth=400") as resp:  # noqa: SLF001
+        if resp.status >= 400:
+            raise HTTPException(404, "nessuna locandina")
+        return Response(await resp.read(), media_type=resp.headers.get("Content-Type", "image/jpeg"), headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.get("/v1/local/cover/{item_id}", dependencies=[Depends(auth)])

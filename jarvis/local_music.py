@@ -520,6 +520,14 @@ class LocalMusic:
             return f"Album di {by['title']} nella musica di casa. " + self.picks.show(f"{by['title']} · album", items)
         return f"Album di {by['title']} nella musica di casa:\n{rows}"
 
+    async def base(self) -> str:
+        """L'indirizzo di Jellyfin: lo si impara risolvendo un brano qualsiasi."""
+        if self._lib is None:
+            self.warm()
+        if not self._base and (self._lib or {}).get("tracks"):
+            await self.stream(self._lib["tracks"][0]["id"])
+        return self._base
+
     async def cover(self, item_id: str) -> str:
         """L'indirizzo della copertina di un album (o della foto di un artista) della libreria."""
         if self._lib is None:
@@ -527,9 +535,7 @@ class LocalMusic:
         lib = self._lib or {}
         if not any(x["id"] == item_id for x in (*lib.get("albums", []), *lib.get("artists", []))):
             return ""
-        if not self._base and lib.get("tracks"):
-            await self.stream(lib["tracks"][0]["id"])  # da qui si impara l'indirizzo di Jellyfin
-        if not self._base:
+        if not await self.base():
             return ""
         key = "cover:" + item_id
         if key not in self._covers:  # l'album senza copertina prende quella dentro il suo primo brano

@@ -333,7 +333,7 @@ TV_TOOL = _tool(
     "query = titolo del film o della serie (dalle librerie di casa; per un episodio preciso aggiungi season ed episode); service=youtube con query (parte il primo risultato) oppure "
     "index dopo una ricerca; service=netflix con title_id se si conosce il numero del titolo, altrimenti con query apre Netflix "
     "sulla ricerca e il titolo va scelto col telecomando. search con youtube apre la ricerca sulla TV e ti dà la lista "
-    "numerata; search con jellyfin dice solo se un titolo c'è nelle librerie, senza toccare la TV. open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
+    "numerata; search con jellyfin cerca un titolo nelle librerie senza toccare la TV: se ne trova più d'uno mostra le locandine sullo schermo, da scegliere toccando o a voce (query vuota = tutti i titoli). open apre un'app (app = nome). pause, resume, stop, next, previous, forward e back (salto di qualche secondo), "
     "volume (0-100), on, off, status (cosa sta andando), devices. Il risultato dice che cosa è successo davvero sulla TV: "
     "riferiscilo com'è, e se dice che non è partito o che ha solo aperto l'app o la ricerca, dì quello, non 'fatto'.",
     {

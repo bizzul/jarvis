@@ -45,6 +45,7 @@ def _clock(seconds: object) -> str:
 
 class TV:
     def __init__(self, ha: HomeAssistant) -> None:
+        self.picks = None  # Picks: le scelte sullo schermo (lo collega il server)
         self.ha = ha
         self.room = ""  # stanza da cui arriva la richiesta in corso (la imposta il server)
         self.results: list[dict] = []  # ultima ricerca su YouTube
@@ -400,6 +401,10 @@ class TV:
 
     # ---------- Librerie ----------
 
+    def poster(self, key: str) -> bool:
+        """È un titolo delle librerie lette? (per dare la locandina solo di quelli)"""
+        return bool(self._jf_library) and any(f["key"] == key for f in self._jf_library[1])
+
     async def _browse(self, entity: str, kind: str = "", content: str = "") -> dict:
         data = {"entity_id": entity, **({"media_content_type": kind, "media_content_id": content} if kind else {})}
         return await self.ha.command("media_player/browse_media", **data) or {}
@@ -506,10 +511,15 @@ class TV:
                         items = await asyncio.wait_for(self._jf_items(), 60)
                     except (RuntimeError, asyncio.TimeoutError) as err:
                         return f"non riesco a leggere le librerie di Jellyfin adesso ({err or 'tempo scaduto'}): le vedo solo con Swiftfin aperto sulla TV"
-                    found = self._match(items, query) if query.strip() else []
+                    found = self._match(items, query) if query.strip() else sorted(items, key=lambda f: f["title"].lower())
                     if not found:
                         return f"in Jellyfin non trovo '{query}' ({len(items)} titoli tra film e serie)"
-                    return "In Jellyfin: " + "; ".join(f"{f['title']} ({'film' if f['type'] == 'movie' else 'serie'})" for f in found[:8])
+                    kind = lambda f: "film" if f["type"] == "movie" else "serie"  # noqa: E731
+                    if self.picks and len(found) > 1:  # più di uno: le locandine sullo schermo, da toccare o dire
+                        cards = [{"title": f["title"], "sub": kind(f), "image": f"/v1/tv/poster/{f['key']}" if re.fullmatch(r"[0-9a-f]{32}", f["key"]) else "",
+                                  "say": f"Metti {'il film' if f['type'] == 'movie' else 'la serie'} {f['title']} sulla TV"} for f in found]
+                        return f"In Jellyfin ({len(found)} titoli). " + self.picks.show("Film e serie di casa" + (f" · {query.strip()}" if query.strip() else ""), cards, "poster")
+                    return "In Jellyfin: " + "; ".join(f"{f['title']} ({kind(f)})" for f in found[:8])
                 return await self._jf_play(tv, query, season, episode)
             return "manca il servizio (service): jellyfin, youtube o netflix"
         return f"azione sconosciuta: {action}"
