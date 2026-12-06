@@ -146,7 +146,7 @@ class Tasks:
 
     def _when(self, every: float, at: str, days: str) -> str:
         if every:
-            return f"ogni {every / 60:g} ore" if every >= 120 and every % 30 == 0 else f"ogni {every:g} minuti"
+            return "ogni ora" if every == 60 else f"ogni {every / 60:g} ore" if every >= 120 and every % 30 == 0 else f"ogni {every:g} minuti"
         return f"alle {at}" + (" " + ", ".join(DAY_NAMES[d] for d in days.split(",") if d) if days else " ogni giorno")
 
     def watch(self, name: str, what: str, every_minutes: float = 0, at: str = "", days: list[str] | None = None, entity_id: list[str] | None = None, until: str = "") -> str:
