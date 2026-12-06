@@ -304,12 +304,11 @@ class LocalMusic:
         entity, power = target["entity"], target.get("power")
         if not power or self.ha.states.get(power, {}).get("state") in (None, "unavailable"):
             return False
-        if self.ha.states[power]["state"] in ("off", "standby"):
-            try:
-                await self.ha.call_service("media_player", "turn_on", {"entity_id": power})
-            except Exception as err:  # noqa: BLE001 - il motivo torna a chi ha chiesto
-                log.warning("musica di casa: %s non si accende: %s", power, err)
-                return False
+        try:  # anche se risulta già acceso: lo stato dell'amplificatore in Home Assistant a volte resta indietro
+            await self.ha.call_service("media_player", "turn_on", {"entity_id": power})
+        except Exception as err:  # noqa: BLE001 - il motivo torna a chi ha chiesto
+            log.warning("musica di casa: %s non si accende: %s", power, err)
+            return False
         up = await self._wait(lambda: self.ha.states.get(entity, {}).get("state") not in (None, "unavailable"), 45)
         log.info("musica di casa: %s accesa da %s, %s", entity, power, "ora risponde" if up else "ma non è ancora raggiungibile")
         if up:
