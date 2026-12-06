@@ -486,6 +486,32 @@ class House:
         h, m = re.search(r"(\d+)\s*h", text), re.search(r"(\d+)\s*m", text)
         return (int(h[1]) * 60 if h else 0) + (int(m[1]) if m else 0) if (h or m) else None
 
+    def tariff(self, full: bool = True) -> str:
+        """La tariffa della corrente adesso, fino a che ora, e i cambi di oggi: per consigliare quando far partire le cose."""
+        phase = self.r._state(self.s.tariff_entity)
+        if phase not in ("alta", "bassa"):
+            return ""
+        now, other = self.brain.now(), "bassa" if phase == "alta" else "alta"
+
+        def price(p: str) -> str:
+            n = self.r._number(self.s.tariff_prices.get(p, ""))
+            return f" ({n:.2f} CHF al kWh)" if n is not None else ""
+
+        try:
+            nxt = datetime.fromisoformat(self.r._state(self.s.tariff_next_entity)).astimezone(now.tzinfo)
+        except ValueError:
+            nxt = None
+        out = f"Tariffa della corrente adesso: {phase}{price(phase)}"
+        if nxt and nxt > now:
+            out += f", fino alle {nxt:%H:%M}{'' if nxt.date() == now.date() else ' di domani'}; poi {other}{price(other)}."
+        else:
+            out += "; l'ora del prossimo cambio non è ancora nota (gli orari di domani arrivano dopo mezzanotte)."
+        changes = self.ha.states.get(self.s.tariff_list_entity, {}).get("attributes", {}).get("changes") or []
+        today = [f"{c['hour'][-5:]} {c['label']}" for c in changes if isinstance(c, dict) and str(c.get("hour", "")).startswith(f"{now:%Y-%m-%d}") and c.get("label")]
+        if full and today:
+            out += " Cambi di oggi: " + ", ".join(today) + ". Gli orari cambiano di giorno in giorno."
+        return out
+
     async def _appliance(self, name: str, app: dict, old: str, new: str) -> None:
         if "state" in app:
             started, finished = new == "run" and old != "run" and old != "pause", old == "run" and new == "stop"
@@ -606,6 +632,8 @@ class House:
         price = self.r._number(self.s.tariff_prices.get(phase, ""))
         if price is not None and watts is not None:
             out += f"\nTariffa {phase}: {price:.3f} CHF al kWh, cioè circa {watts / 1000 * price:.2f} CHF all'ora a questo ritmo."
+        if (when := self.tariff()):
+            out += "\n" + when
         return out
 
     async def _energy(self) -> None:

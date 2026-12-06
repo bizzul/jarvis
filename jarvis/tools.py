@@ -456,7 +456,7 @@ HOUSE_TOOLS = [
     _tool("sleep_week", "Sonno ed esercizio degli ultimi sette giorni (Eight Sleep e orologio), più l'ora consigliata per andare a letto.", {}, []),
     _tool("energy_month", "Il conto dell'energia del mese: kWh, spesa, quota in tariffa alta, quanto pesano auto, pompa di calore e gli altri; e il mese scorso.", {}, []),
     _tool("cat_status", "Come sta il gatto oggi: ultimo pasto, pasti di oggi, visite alla lettiera.", {}, []),
-    _tool("energy_now", "Quanto sta consumando la casa adesso, rispetto al solito a quest'ora, e quali apparecchi consumano di più.", {}, []),
+    _tool("energy_now", "Quanto sta consumando la casa adesso, rispetto al solito a quest'ora, e quali apparecchi consumano di più. Dà anche la tariffa della corrente: alta o bassa, i due prezzi, e a che ora cambia oggi.", {}, []),
     _tool("home_maintenance", "Cosa c'è da sistemare in casa: lettiera, batterie scariche, dispositivi che non rispondono da giorni.", {}, []),
 ]
 REMINDER_TOOLS = [

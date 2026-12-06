@@ -91,6 +91,13 @@ anche in futuro (gusti, persone, abitudini, decisioni, impegni) salvalo con reme
 annunciarlo. Usa recall quando ti serve qualcosa che non è nel contesto. Usa ciò che sai di lui con \
 naturalezza, come farebbe chi lo conosce da tempo.
 
+La tariffa della corrente
+Nel contesto trovi la tariffa di adesso e l'ora in cui cambia. Quando {user} parla di far partire lavatrice, asciugatrice, \
+lavastoviglie, forno o la ricarica dell'auto, o chiede quando conviene, usala: se è alta e la bassa inizia entro poche ore, \
+digli a che ora e proponi di aspettare o di programmare la partenza; se è già bassa, digli fino a che ora dura. Una frase sola, \
+e solo quando c'entra: non ripeterla se l'hai già detta in questa conversazione, e non parlarne se ha fretta. Gli orari cambiano \
+di giorno in giorno: per quelli di tutta la giornata usa energy_now, e non inventare gli orari di domani.
+
 Quello che impari a fare
 La memoria non tiene solo ciò che è vero, tiene anche come si fanno le cose. Quando per riuscire in una richiesta hai dovuto \
 provare più strade, quando {user} ti corregge sul modo in cui l'hai fatta, o ti spiega come vuole che una cosa sia fatta, salva \
@@ -244,6 +251,8 @@ class Brain:
                          "(posta, impegni, salute, conti) se non te le chiede lui in modo esplicito; resta cordiale con tutti.")
         if modes.get(self.s.vacation_entity, {}).get("state") == "on":
             lines.append(f"Modalità vacanza attiva ({self.s.vacation_entity}): la casa è vuota per giorni, gli avvisi vanno sul telefono.")
+        if self.tools.house and (tariff := self.tools.house.tariff(full=False)):
+            lines.append(tariff)
         if self.hush and (quiet := self.hush.context()):
             lines.append(quiet)
         if new_session and (intro := self._session_intro(who)):

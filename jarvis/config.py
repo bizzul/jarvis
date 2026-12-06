@@ -144,6 +144,8 @@ class Settings(BaseSettings):
         "La lavastoviglie": {"progress": "sensor.dishwasher_progress", "icon": "dish"},
     }
     tariff_change_entity: str = "sensor.time_until_next_tariff_change"  # "3 hours and 9 minutes"
+    tariff_next_entity: str = "sensor.amb_electricity_next_change"  # data e ora del prossimo cambio
+    tariff_list_entity: str = "sensor.amb_list_of_tarifs"  # attributo "changes": i cambi di oggi
     tariff_wait_minutes: int = 120  # se la tariffa bassa parte entro così, conviene aspettare
     car_charging_entity: str = "sensor.the_dark_side_of_the_road_charging"
     propose_day: int = 6  # proposta di una routine da automatizzare: 6 = domenica, alle 11; -1 = mai
