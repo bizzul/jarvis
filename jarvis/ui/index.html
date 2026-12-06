@@ -65,7 +65,7 @@
   #tube .picks.plain .row { grid-template-columns: 22px 1fr; padding: 11px 8px; }
   #tube .picks.covers { width: min(760px, 94vw); }
   #tube .picks .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
-  #tube .card { position: relative; display: block; padding: 8px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  #tube .card { position: relative; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; align-self: start; padding: 8px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   #tube .card:hover, #tube .card:focus-visible { background: rgba(255,255,255,.07); outline: none; }
   #tube .card img, #tube .card .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #15161a; }
   #tube .card i { position: absolute; top: 14px; left: 14px; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: rgba(4,6,10,.72); font-style: normal; font-size: 12.5px; line-height: 22px; text-align: center; font-variant-numeric: tabular-nums; }
