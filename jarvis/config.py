@@ -137,11 +137,14 @@ class Settings(BaseSettings):
     vacation_entity: str = "input_boolean.modalita_vacanza"  # casa vuota per giorni: tutto arriva sul telefono
     guests_entity: str = "input_boolean.modalita_ospiti"  # ospiti in casa: niente cose personali ad alta voce
     # Elettrodomestici: avviso a voce e segno sugli schermi quando finiscono; alla partenza, consiglio sulla tariffa.
-    # "state" = sensore run/stop, "progress" = percentuale (chi non ha lo stato).
+    # "state" = sensore run/stop, "progress" = percentuale (chi non ha lo stato). Chi ha stati suoi li dice in "running" e "done";
+    # "remaining" = minuti che mancano; "quiet" = [da, a]: ore in cui la fine non si segnala (parte di notte).
     appliances: dict[str, dict] = {
         "La lavatrice": {"state": "sensor.washer_machine_state", "icon": "washer"},
         "L'asciugatrice": {"state": "sensor.dryer_machine_state", "icon": "washer"},
         "La lavastoviglie": {"progress": "sensor.dishwasher_progress", "icon": "dish"},
+        "La compostiera": {"state": "select.kitchen_food_waste_disposer_sf25_wifi_program", "running": ["cycle", "extra"], "done": ["idle"],
+                           "remaining": "sensor.kitchen_food_waste_disposer_sf25_wifi_remaining_time", "icon": "leaf", "quiet": [22, 9]},
     }
     tariff_change_entity: str = "sensor.time_until_next_tariff_change"  # "3 hours and 9 minutes"
     # Da comprare: se la foto del prodotto non si lascia scaricare, la prima immagine di una ricerca su questi siti fa da foto indicativa ({q} = parole cercate)

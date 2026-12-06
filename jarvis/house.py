@@ -526,7 +526,9 @@ class House:
         return f"Tariffa alta fino alle {nxt:%H:%M}" if nxt and now < nxt < now + timedelta(hours=20) else "Tariffa alta"
 
     async def _appliance(self, name: str, app: dict, old: str, new: str) -> None:
-        if "state" in app:
+        if "running" in app:
+            started, finished = new in app["running"] and old not in app["running"], old in app["running"] and new in app.get("done", ())
+        elif "state" in app:
             started, finished = new == "run" and old != "run" and old != "pause", old == "run" and new == "stop"
         else:
             try:
@@ -535,6 +537,8 @@ class House:
                 return
             started, finished = before == 0 < after < 100, before < 100 <= after
         short = name.split(" ", 1)[-1].split("'")[-1].capitalize()  # "La lavatrice" -> "Lavatrice"
+        if finished and (q := app.get("quiet")) and ((q[0] > q[1] and not q[1] <= self.brain.now().hour < q[0]) or q[0] <= self.brain.now().hour < q[1]):
+            return  # parte di notte: quando finisce non serve saperlo
         if finished:
             self._sign(app.get("icon", "washer"), f"{short} finita", 30)
             if not self.s.rules_in_ha:  # la voce la fanno le automazioni «Alert … finish»

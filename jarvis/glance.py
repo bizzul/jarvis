@@ -46,10 +46,12 @@ class Glance:
         out = []
         for name, cfg in self.s.appliances.items():
             label = name.split(" ", 1)[-1].split("'")[-1].capitalize()
-            if (ent := cfg.get("state")) and self._state(ent).lower() in RUNNING:
+            if (ent := cfg.get("state")) and self._state(ent).lower() in cfg.get("running", RUNNING):
                 end = self._state(ent.replace("_machine_state", "_completion_time"))
                 text = f"{label} in corso"
                 try:
+                    if left := cfg.get("remaining"):  # minuti che mancano, invece dell'ora di fine
+                        end = (datetime.now().astimezone() + timedelta(minutes=float(self._state(left)))).isoformat()
                     done = datetime.fromisoformat(end)
                     mins = int((done.timestamp() - time.time()) / 60)
                     if 0 < mins < 600:
