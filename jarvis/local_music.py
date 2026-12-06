@@ -522,6 +522,8 @@ class LocalMusic:
 
     async def cover(self, item_id: str) -> str:
         """L'indirizzo della copertina di un album (o della foto di un artista) della libreria."""
+        if self._lib is None:
+            self.warm()
         lib = self._lib or {}
         if not any(x["id"] == item_id for x in (*lib.get("albums", []), *lib.get("artists", []))):
             return ""
