@@ -766,12 +766,19 @@
     });
     return map;
   })();
-  const WORDS = Object.keys(NUM).sort((a, b) => b.length - a.length).join('|'), NRE = '(\\d+(?:[.,]\\d+)?|' + WORDS + ')', EDGE = '(?:^|[^\\p{L}\\d])';
-  const RE_DEG = new RegExp(EDGE + NRE + '\\s*(?:gradi|grado|°)', 'gu'), RE_PCT = new RegExp(EDGE + NRE + '\\s*(?:per ?cento|%)', 'gu');
+  const WORDS = Object.keys(NUM).sort((a, b) => b.length - a.length).join('|'), NRE = '((?:meno\\s+|[-−]\\s?)?(?:\\d+(?:[.,]\\d+)?|' + WORDS + ')(?:\\s+virgola\\s+(?:\\d+|' + WORDS + '))?)', EDGE = '(?:^|[^\\p{L}\\d])';
+  const RE_DEG = new RegExp(EDGE + NRE + '\\s*(?:gradi|grado|°)(\\s+sotto\\s+(?:lo\\s+)?zero)?', 'gu'), RE_PCT = new RegExp(EDGE + NRE + '\\s*(?:per ?cento|%)', 'gu');
   const RE_CLOCK = /(?:alle|all'|sono le|è l')\s*(\d{1,2})[:.](\d{2})/g;
   const RE_HOUR = new RegExp("(?:alle|all'|sono le|è l')\\s*" + NRE + "(?![\\p{L}\\d])(?:\\s+e\\s+(mezza|mezzo|un quarto|" + WORDS + "))?", 'gu');
   const RE_TIMER = new RegExp('timer\\b[^.!?]*?' + EDGE + NRE + '\\s*(second|minut|or[ae])', 'u');
-  const num = (w) => (w in NUM ? NUM[w] : parseFloat(w.replace(',', '.')));
+  // Anche sotto zero e con la virgola, a cifre o a parole: «-1.4», «meno 1,4», «meno uno virgola quattro».
+  const one = (w) => (w in NUM ? String(NUM[w]) : w.replace(',', '.'));
+  function num(w) {
+    const m = /^(meno\s+|[-−]\s?)?(\S+)(?:\s+virgola\s+(\S+))?$/.exec(w);
+    if (!m) return NaN;
+    const v = parseFloat(m[3] ? one(m[2]).split('.')[0] + '.' + one(m[3]) : one(m[2]));
+    return m[1] ? -v : v;
+  }
   const show = (n) => String(n).replace('.', ',');
   function findCues(low, heard) {  // -> [[posizione nel testo, figura], …] in ordine
     const out = [];
@@ -779,7 +786,7 @@
     if (/\bfilm\b|\bcinema\b|pop ?corn/.test(heard)) out.push([0, 'popcorn']);  // si chiede un film: compare subito
     if (/smok(?:y|ey|ie|i)\b|\bgatt(?:o|a|ino)\b/.test(heard)) out.push([0, 'cat']);  // si parla del gatto di casa: compare subito
     for (const [name, re] of CUES) for (const m of low.matchAll(re)) out.push([m.index, name]);
-    for (const m of low.matchAll(RE_DEG)) out.push([m.index, show(num(m[1])) + '°']);
+    for (const m of low.matchAll(RE_DEG)) out.push([m.index, show(m[2] ? -Math.abs(num(m[1])) : num(m[1])) + '°']);
     for (const m of low.matchAll(RE_CLOCK)) out.push([m.index, +m[1] + ':' + m[2]]);
     for (const m of low.matchAll(RE_HOUR)) if (num(m[1]) <= 24) {
       const mm = !m[2] ? 0 : /mezz/.test(m[2]) ? 30 : m[2] === 'un quarto' ? 15 : num(m[2]);
