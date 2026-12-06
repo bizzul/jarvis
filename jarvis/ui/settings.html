@@ -58,36 +58,78 @@
   .talk label:has(input:checked) { background: rgba(255,255,255,.06); }
   .talk input { height: 18px; width: 18px; margin: 0; padding: 0; accent-color: var(--ok); }
   .talk small { grid-column: 2; color: var(--dim); font-size: 13px; }
+  .pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 18px 0 34px; }
+  .pages a { display: grid; gap: 3px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); }
+  .pages a:hover { background: rgba(255,255,255,.08); }
+  .pages a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .pages b { font-weight: 600; } .pages small { color: var(--dim); font-size: 13px; line-height: 1.3; }
+  h2.grp { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 0 0 10px; }
+  details.sec { margin: 0 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+  details.sec > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 16px 18px; color: var(--ink); font-size: 16px; border-radius: 14px; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary b { font-weight: 600; white-space: nowrap; }
+  details.sec > summary .st { margin-left: auto; color: var(--dim); font-size: 13px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  details.sec > summary::after { content: ""; flex: none; width: 8px; height: 8px; border-right: 1.5px solid var(--dim); border-bottom: 1.5px solid var(--dim); transform: rotate(-45deg); transition: transform .15s; }
+  details.sec[open] > summary::after { transform: rotate(45deg); }
+  @media (prefers-reduced-motion: reduce) { details.sec > summary::after { transition: none; } }
+  .sec > .in { padding: 0 18px 18px; }
+  .sec > .in > p.lead { margin-bottom: 16px; font-size: 14px; }
+  .sec h3 { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 24px 0 10px; }
+  .sec h3:first-child { margin-top: 0; }
+  .sec .tiles { margin-bottom: 18px; }
+  .sec .card { background: rgba(255,255,255,.03); }
+  .sec .empty { padding: 12px 0; text-align: left; }
+  details.sub { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+  details.sub > summary { color: var(--ink); font-size: 14px; }
+  details.sub > summary span { color: var(--dim); }
+  details.sub > .in { padding-top: 12px; }
+  button.danger, button.quiet.danger { color: var(--bad); border-color: rgba(255,143,143,.4); background: transparent; }
+  button.danger:hover, button.quiet.danger:hover { color: var(--bad); background: rgba(255,143,143,.1); }
+  .row.end { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 </style>
 </head>
 <body>
 <main>
   <header><b>Jarvis</b><a href="/">← Torna a Jarvis</a></header>
-  <h1>Collegamenti</h1>
-  <p class="lead">Tocca una cosa per collegarla a Jarvis: fai il login, dai il permesso e torni qui.</p>
-  <div class="tiles" id="tiles"></div>
-  <span id="tileErr" class="bad" role="alert"></span>
+  <h1>Impostazioni</h1>
+  <nav class="pages" aria-label="Pagine di Jarvis">
+    <a href="/skills"><b>Skill</b><small>Cosa fa da solo, da accendere e spegnere</small></a>
+    <a href="/shopping"><b>Da comprare</b><small>La lista con le foto, per negozio</small></a>
+    <a href="/tasks"><b>Compiti</b><small>Rapporti e controlli che ripete</small></a>
+    <a href="/automations"><b>Automazioni</b><small>Le regole create in Home Assistant</small></a>
+    <a href="/memory"><b>Ricordi</b><small>Cosa sa di te e della casa</small></a>
+    <a href="/diary"><b>Diario</b><small>Tutto quello che ha fatto</small></a>
+  </nav>
 
-  <h1>Quanto parla</h1>
-  <p class="lead">Quanto si dilunga Jarvis quando risponde. Vale da subito, a voce e per iscritto; se gli chiedi tu di spiegare, lo fa comunque.</p>
-  <div class="card">
-    <div class="talk" id="talk" role="radiogroup" aria-label="Quanto parla Jarvis">
+  <h2 class="grp">Jarvis</h2>
+  <details class="sec" id="parla">
+    <summary><b>Quanto parla</b><span class="st"></span></summary>
+    <div class="in">
+      <p class="lead">Quanto si dilunga Jarvis quando risponde. Vale da subito, a voce e per iscritto; se gli chiedi tu di spiegare, lo fa comunque.</p>
+  <div class="talk" id="talk" role="radiogroup" aria-label="Quanto parla Jarvis">
       <label><input type="radio" name="talk" value="1"><b>Essenziale</b><small>«Fatto.» e il dato richiesto, nient'altro.</small></label>
       <label><input type="radio" name="talk" value="2"><b>Breve</b><small>Una o due frasi, senza premesse né consigli in più.</small></label>
       <label><input type="radio" name="talk" value="3"><b>Normale</b><small>Come ha sempre fatto: breve per le conferme, più spazio quando ragionate.</small></label>
       <label><input type="radio" name="talk" value="4"><b>Loquace</b><small>Spiega, aggiunge contesto e proposte.</small></label>
     </div>
     <span id="talkErr" class="bad" role="alert"></span>
-  </div>
+    </div>
+  </details>
 
-  <h1 id="servizi" style="margin-top:38px">Servizi collegati</h1>
-  <p class="lead">Collega server MCP: i loro strumenti diventano cose che Jarvis sa fare. Puoi spegnere i singoli strumenti che non vuoi.</p>
-
+  <h2 class="grp" style="margin-top:28px">Collegamenti</h2>
+  <details class="sec" id="servizi">
+    <summary><b>Servizi collegati</b><span class="st"></span></summary>
+    <div class="in">
+      <p class="lead">Tocca una cosa per collegarla: fai il login, dai il permesso e torni qui. I loro strumenti diventano cose che Jarvis sa fare; puoi spegnere quelli che non vuoi.</p>
+      <h3>Collega con un tocco</h3>
+  <div class="tiles" id="tiles"></div>
+  <span id="tileErr" class="bad" role="alert"></span>
+      <h3>Collegati adesso</h3>
   <div id="list"></div>
-
-  <div class="card">
-    <h2>Collega un servizio</h2>
-    <form class="add" id="add" style="margin-top:14px">
+      <details class="sub">
+        <summary>Collega un servizio a mano (server MCP)</summary>
+        <div class="in">
+    <form class="add" id="add">
       <label>Nome<input id="name" placeholder="atlassian" autocomplete="off" autocapitalize="off" maxlength="20" required></label>
       <label>Indirizzo del server MCP<input id="url" type="url" placeholder="https://…/mcp" autocomplete="off" required></label>
       <label class="full">Accesso
@@ -101,49 +143,15 @@
       <label id="secretBox" hidden>Token<input id="secret" type="password" autocomplete="off"></label>
       <div class="full row"><button class="primary" id="go">Collega</button><span id="err" role="alert"></span></div>
     </form>
-  </div>
-
-  <h1 style="margin-top:38px">Dispositivi abbinati</h1>
-  <p class="lead">Chi è entrato inquadrando il codice QR (auto, tablet, altri browser). Ognuno ha un accesso suo: togliendolo, quel dispositivo dovrà rifare il QR.</p>
-  <div id="devices"></div>
-
-  <h1 style="margin-top:38px">Orologio e comandi rapidi</h1>
-  <p class="lead">Per parlare con Jarvis dall'Apple Watch si usa un comando rapido di Apple: detti la frase, Jarvis risponde sull'orologio. Qui crei la chiave d'accesso da incollarci dentro: si vede una volta sola, poi compare tra i dispositivi qui sopra e si può togliere.</p>
-  <div class="card">
-    <div class="row"><button class="primary" id="keyGo">Crea una chiave</button><span id="keyErr" role="alert"></span></div>
-    <div id="keyBox" hidden style="margin-top:14px">
-      <input id="keyOut" readonly style="width:100%;font-family:ui-monospace,monospace" aria-label="Chiave">
-      <div class="row" style="margin-top:10px"><button id="keyCopy">Copia</button></div>
-      <ol style="margin:14px 0 0;padding-left:20px;line-height:1.6">
-        <li>Sull'iPhone apri <b>Comandi rapidi</b> e crea un comando chiamato <b>Jarvis</b>.</li>
-        <li>Azione <b>Detta testo</b> (lingua italiano).</li>
-        <li>Azione <b>Ottieni contenuti di URL</b>: indirizzo <code id="keyUrl"></code>, metodo POST, intestazione <code>Authorization</code> = <code>Bearer </code> seguito dalla chiave, corpo JSON con il campo <code>text</code> = il testo dettato.</li>
-        <li>Azione <b>Ottieni valore del dizionario</b> per la chiave <code>reply</code>, poi <b>Mostra risultato</b> (o <b>Leggi testo</b>).</li>
-        <li>Nei dettagli del comando attiva <b>Mostra su Apple Watch</b>. Poi: «Ehi Siri, Jarvis».</li>
-      </ol>
+        </div>
+      </details>
     </div>
-  </div>
-
-  <h1 style="margin-top:38px">Ospiti</h1>
-  <p class="lead">Un link a tempo per chi viene a trovarti: apre una pagina con solo le luci e la musica della sua stanza. Niente porte, niente resto della casa, niente Jarvis. Scade da solo e si può togliere prima.</p>
-  <div class="card">
-    <form class="add" id="guestForm">
-      <label>Stanza<select id="guestRoom" required></select></label>
-      <label>Nome dell'ospite (facoltativo)<input id="guestName" autocomplete="off" maxlength="40"></label>
-      <label>Durata<select id="guestHours"><option value="6">6 ore</option><option value="24" selected>1 giorno</option><option value="72">3 giorni</option><option value="168">1 settimana</option><option value="336">2 settimane</option></select></label>
-      <div class="row" style="align-self:end"><button class="primary">Crea il link</button><span id="guestErr" class="bad" role="alert"></span></div>
-    </form>
-    <div id="guestBox" hidden style="margin-top:16px">
-      <img id="guestQr" alt="Codice QR per l'ospite" style="width:200px;height:200px;border-radius:10px;display:block">
-      <input id="guestUrl" readonly style="width:100%;margin-top:12px;font-family:ui-monospace,monospace;font-size:13px" aria-label="Link per l'ospite">
-      <div class="row" style="margin-top:10px"><button id="guestCopy" type="button">Copia il link</button></div>
-    </div>
-  </div>
-  <div id="guestList"></div>
-
-  <h1 id="posta" style="margin-top:38px">Posta</h1>
-  <p class="lead">Jarvis può leggere le tue caselle quando glielo chiedi, anche più d'una insieme: Gmail e Google Workspace con il login Google, le altre con indirizzo e password. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
-  <div class="card" id="gm" aria-live="polite">
+  </details>
+  <details class="sec" id="posta" data-state="gmState">
+    <summary><b>Posta</b><span class="st"></span></summary>
+    <div class="in">
+      <p class="lead">Jarvis può leggere le tue caselle quando glielo chiedi, anche più d'una insieme: Gmail e Google Workspace con il login Google, le altre con indirizzo e password. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
+  <div id="gm" aria-live="polite">
     <div class="row"><b id="gmState">Carico…</b><span id="gmErr" class="bad" role="alert"></span></div>
     <div id="gmSetup" hidden style="margin-top:14px">
       <p class="lead" style="margin:0">Una volta sola Google vuole un «client»: è la tessera con cui Jarvis si presenta. Poi basta il bottone.</p>
@@ -175,10 +183,13 @@
       <div class="full row"><button class="primary" id="imGo">Collega</button><button type="button" id="imCancel">Annulla</button></div>
     </form>
   </div>
-
-  <h1 id="whatsapp" style="margin-top:38px">WhatsApp</h1>
-  <p class="lead">Jarvis può imparare a conoscerti dalle tue chat. Le riceve soltanto: non scrive, non segna niente come letto e non risulta online, quindi le notifiche continuano ad arrivarti. Il testo lo legge solo il modello che gira in casa; tra i ricordi finiscono poche frasi su di te, che puoi correggere o togliere. Gruppi, foto e vocali restano fuori.</p>
-  <div class="card" id="wa" aria-live="polite">
+    </div>
+  </details>
+  <details class="sec" id="whatsapp" data-state="waState">
+    <summary><b>WhatsApp</b><span class="st"></span></summary>
+    <div class="in">
+      <p class="lead">Jarvis può imparare a conoscerti dalle tue chat. Le riceve soltanto: non scrive, non segna niente come letto e non risulta online, quindi le notifiche continuano ad arrivarti. Il testo lo legge solo il modello che gira in casa; tra i ricordi finiscono poche frasi su di te, che puoi correggere o togliere. Gruppi, foto e vocali restano fuori.</p>
+  <div id="wa" aria-live="polite">
     <div class="row"><b id="waState">Carico…</b><span id="waErr" class="bad" role="alert"></span></div>
     <form class="add" id="waPair" hidden style="margin-top:14px">
       <label class="full">Il tuo numero, con il prefisso<input id="waPhone" type="tel" inputmode="tel" placeholder="+41 79 000 00 00" autocomplete="tel" required></label>
@@ -192,40 +203,74 @@
       </ol>
     </div>
     <div id="waLinked" hidden style="margin-top:14px">
-      <p class="lead" style="margin:0 0 6px">Da quali chat può imparare. Finché non ne scegli nessuna, non legge niente.</p>
-      <ul class="tools" id="waChats"></ul>
-      <div class="row" style="margin-top:14px"><button class="primary" id="waSave">Salva la scelta</button><button id="waLearn">Leggi adesso</button><button id="waUnlink">Scollega</button><button id="waForget">Scollega e cancella le chat</button></div>
-      <p class="lead" id="waLast" style="margin:12px 0 0"></p>
+      <details class="sub" id="waChatsBox" style="margin-top:0;border-top:0;padding-top:0">
+        <summary>Chat da cui può imparare <span id="waCount"></span></summary>
+        <div class="in">
+          <p class="lead" style="margin:0 0 6px;font-size:14px">Finché non ne scegli nessuna, non legge niente.</p>
+          <ul class="tools" id="waChats"></ul>
+          <div class="row" style="margin-top:14px"><button class="primary" id="waSave">Salva la scelta</button></div>
+        </div>
+      </details>
+      <div class="row" style="margin-top:14px"><button id="waLearn">Leggi adesso</button></div>
+      <p class="lead" id="waLast" style="margin:12px 0 0;font-size:14px"></p>
+      <div class="row end"><button id="waUnlink" class="danger">Scollega</button><button id="waForget" class="danger">Scollega e cancella le chat</button></div>
     </div>
   </div>
+    </div>
+  </details>
 
-  <h1 style="margin-top:38px">Cosa so di te</h1>
-  <p class="lead">Tutto quello che Jarvis ha messo da parte su di te e sulla casa, da vedere, correggere o cancellare.</p>
-  <div class="card"><a href="/memory" style="color:var(--ink)">Apri l'elenco dei ricordi →</a></div>
-
-  <h1 style="margin-top:38px">Diario</h1>
-  <p class="lead">Tutto quello che Jarvis ha fatto, da solo o su richiesta: comandi alla casa, porte, avvisi, frasi dette.</p>
-  <div class="card"><a href="/diary" style="color:var(--ink)">Apri il diario →</a></div>
-
-  <h1 style="margin-top:38px">Skill</h1>
-  <p class="lead">Le cose che Jarvis fa da solo, una per una: scegli quali tenere accese.</p>
-  <div class="card"><a href="/skills" style="color:var(--ink)">Apri le skill →</a></div>
-
-  <h1 style="margin-top:38px">Compiti</h1>
-  <p class="lead">I rapporti che Jarvis ha scritto lavorando in sottofondo, e i controlli che ripete da solo.</p>
-  <div class="card"><a href="/tasks" style="color:var(--ink)">Apri i compiti →</a></div>
-
-  <h1 style="margin-top:38px">Da comprare</h1>
-  <p class="lead">Le cose che ti servono, con la foto, divise per tipo di negozio: ti arrivano sul telefono quando passi vicino a un negozio di quel tipo.</p>
-  <div class="card"><a href="/shopping" style="color:var(--ink)">Apri la lista →</a></div>
-
-  <h1 style="margin-top:38px">Automazioni</h1>
-  <p class="lead">Le regole di casa che Jarvis ha creato in Home Assistant: cosa fanno, quando sono scattate, e l'interruttore per spegnerle.</p>
-  <div class="card"><a href="/automations" style="color:var(--ink)">Apri le automazioni →</a></div>
-
-  <h1 style="margin-top:38px">Costi</h1>
-  <p class="lead">Quanto costa Jarvis: stima della spesa per i modelli negli ultimi 14 giorni, contata dai gettoni. La voce si paga a parte, a caratteri, con l'abbonamento ElevenLabs.</p>
-  <div class="card" id="costs" aria-live="polite">Carico…</div>
+  <h2 class="grp" style="margin-top:28px">Accessi e costi</h2>
+  <details class="sec" id="dispositivi">
+    <summary><b>Dispositivi e accessi</b><span class="st"></span></summary>
+    <div class="in">
+      <h3>Dispositivi abbinati</h3>
+      <p class="lead" style="font-size:14px;margin-bottom:12px">Chi è entrato inquadrando il codice QR (auto, tablet, altri browser). Ognuno ha un accesso suo: togliendolo, quel dispositivo dovrà rifare il QR.</p>
+  <div id="devices"></div>
+      <details class="sub">
+        <summary>Apple Watch e comandi rapidi</summary>
+        <div class="in">
+          <p class="lead" style="font-size:14px;margin-bottom:12px">Per parlare con Jarvis dall'Apple Watch si usa un comando rapido di Apple: detti la frase, Jarvis risponde sull'orologio. Qui crei la chiave d'accesso da incollarci dentro: si vede una volta sola, poi compare tra i dispositivi qui sopra e si può togliere.</p>
+    <div class="row"><button class="primary" id="keyGo">Crea una chiave</button><span id="keyErr" role="alert"></span></div>
+    <div id="keyBox" hidden style="margin-top:14px">
+      <input id="keyOut" readonly style="width:100%;font-family:ui-monospace,monospace" aria-label="Chiave">
+      <div class="row" style="margin-top:10px"><button id="keyCopy">Copia</button></div>
+      <ol style="margin:14px 0 0;padding-left:20px;line-height:1.6">
+        <li>Sull'iPhone apri <b>Comandi rapidi</b> e crea un comando chiamato <b>Jarvis</b>.</li>
+        <li>Azione <b>Detta testo</b> (lingua italiano).</li>
+        <li>Azione <b>Ottieni contenuti di URL</b>: indirizzo <code id="keyUrl"></code>, metodo POST, intestazione <code>Authorization</code> = <code>Bearer </code> seguito dalla chiave, corpo JSON con il campo <code>text</code> = il testo dettato.</li>
+        <li>Azione <b>Ottieni valore del dizionario</b> per la chiave <code>reply</code>, poi <b>Mostra risultato</b> (o <b>Leggi testo</b>).</li>
+        <li>Nei dettagli del comando attiva <b>Mostra su Apple Watch</b>. Poi: «Ehi Siri, Jarvis».</li>
+      </ol>
+    </div>
+        </div>
+      </details>
+      <details class="sub">
+        <summary>Link per gli ospiti</summary>
+        <div class="in">
+          <p class="lead" style="font-size:14px;margin-bottom:12px">Un link a tempo per chi viene a trovarti: apre una pagina con solo le luci e la musica della sua stanza. Niente porte, niente resto della casa, niente Jarvis. Scade da solo e si può togliere prima.</p>
+    <form class="add" id="guestForm">
+      <label>Stanza<select id="guestRoom" required></select></label>
+      <label>Nome dell'ospite (facoltativo)<input id="guestName" autocomplete="off" maxlength="40"></label>
+      <label>Durata<select id="guestHours"><option value="6">6 ore</option><option value="24" selected>1 giorno</option><option value="72">3 giorni</option><option value="168">1 settimana</option><option value="336">2 settimane</option></select></label>
+      <div class="row" style="align-self:end"><button class="primary">Crea il link</button><span id="guestErr" class="bad" role="alert"></span></div>
+    </form>
+    <div id="guestBox" hidden style="margin-top:16px">
+      <img id="guestQr" alt="Codice QR per l'ospite" style="width:200px;height:200px;border-radius:10px;display:block">
+      <input id="guestUrl" readonly style="width:100%;margin-top:12px;font-family:ui-monospace,monospace;font-size:13px" aria-label="Link per l'ospite">
+      <div class="row" style="margin-top:10px"><button id="guestCopy" type="button">Copia il link</button></div>
+    </div>
+  <div id="guestList"></div>
+        </div>
+      </details>
+    </div>
+  </details>
+  <details class="sec" id="costi">
+    <summary><b>Costi</b><span class="st"></span></summary>
+    <div class="in">
+      <p class="lead">Quanto costa Jarvis: stima della spesa per i modelli negli ultimi 14 giorni, contata dai gettoni. La voce si paga a parte, a caratteri, con l'abbonamento ElevenLabs.</p>
+      <div id="costs" aria-live="polite">Carico…</div>
+    </div>
+  </details>
 </main>
 <script>
 (async () => {  // quanto parla Jarvis
@@ -303,7 +348,7 @@
     $('gmState').className = boxes.length && !boxes.some((b) => b.error) ? 'ok' : '';
     if (d.redirect === '') $('gmErr').textContent = 'Manca l\'indirizzo pubblico di Jarvis: Google non torna su un indirizzo di casa.';
     $('gmBoxes').replaceChildren(...boxes.map((b) => {
-      const li = document.createElement('li'), row = document.createElement('div'), off = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Scollega' });
+      const li = document.createElement('li'), row = document.createElement('div'), off = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Scollega', className: 'quiet danger' });
       row.className = 'row';
       const name = Object.assign(document.createElement('span'), { className: 'grow', textContent: b.address });
       name.append(Object.assign(document.createElement('small'), { className: b.error ? 'bad' : '', style: b.error ? '' : 'color:var(--dim)', textContent: b.error ? ' · non si riesce a leggere: ' + (b.kind === 'gmail' ? 'va ricollegata' : b.error) : b.kind === 'gmail' ? ' · login Google' : ' · IMAP' }));
@@ -350,7 +395,7 @@
   // ---------- Collegamenti: un bottone per cosa ----------
   const PRESETS = [['linear', 'Linear', 'https://mcp.linear.app/mcp'], ['notion', 'Notion', 'https://mcp.notion.com/mcp'], ['supabase', 'Supabase', 'https://mcp.supabase.com/mcp']];
   let mcpData = null, waData = null;
-  const go = (id) => { const n = document.getElementById(id); n.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const go = (id) => { const n = document.getElementById(id); if (n.tagName === 'DETAILS') n.open = true; n.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   async function connect(name, url) {
     $('tileErr').textContent = '';
     try {
@@ -403,6 +448,7 @@
     $('waCodeBox').hidden = !(d.state === 'pairing' && d.code);
     $('waCode').textContent = d.code ? d.code.slice(0, 4) + '-' + d.code.slice(4) : '';
     $('waLinked').hidden = !linked && !d.chats.length;
+    $('waCount').textContent = d.chats.length ? '· ' + d.chats.filter((c) => c.learn).length + ' scelte su ' + d.chats.length : '';
     if (!waDirty) {
       $('waChats').replaceChildren(...d.chats.map((c) => {
         const li = document.createElement('li'), label = document.createElement('label'), box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: c.learn, value: c.chat });
@@ -436,7 +482,7 @@
       const txt = document.createElement('div'); txt.className = 'grow';
       const b = document.createElement('b'); b.textContent = k.room + (k.name ? ' · ' + k.name : '');
       const u = document.createElement('div'); u.className = 'url'; u.textContent = 'vale fino al ' + new Date(k.expires * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-      const del = document.createElement('button'); del.className = 'quiet'; del.textContent = 'Togli';
+      const del = document.createElement('button'); del.className = 'quiet danger'; del.textContent = 'Togli';
       del.onclick = async () => { try { await api('DELETE', '/v1/guests/' + k.id); } catch (e) { alert(e.message); } guests(); };
       txt.append(b, u); row.append(txt, del); card.append(row); return card;
     }));
@@ -499,7 +545,7 @@
     }
     const retry = el('button', { className: 'quiet', textContent: 'Ricollega', type: 'button' });
     retry.onclick = () => act(() => api('POST', `/v1/mcp/${s.name}/reconnect`));
-    const del = el('button', { className: 'quiet', textContent: 'Scollega', type: 'button' });
+    const del = el('button', { className: 'quiet danger', textContent: 'Scollega', type: 'button' });
     del.onclick = () => { if (confirm(`Scollegare ${s.name}? L’accesso salvato viene cancellato.`)) act(() => api('DELETE', `/v1/mcp/${s.name}`)); };
     c.append(el('div', { className: 'row', style: 'margin-top:14px' }, retry, del));
     return c;
@@ -554,7 +600,7 @@
     if (key === lastDevices) return;
     lastDevices = key;
     const rows = list.sort((a, b) => b.created - a.created).map((d) => {
-      const del = el('button', { className: 'quiet', textContent: 'Rimuovi', type: 'button' });
+      const del = el('button', { className: 'quiet danger', textContent: 'Rimuovi', type: 'button' });
       del.onclick = async () => {
         if (!confirm(d.current ? 'Rimuovere questo dispositivo? Uscirai da Jarvis e dovrai rientrare con il QR o con il token.' : `Rimuovere ${d.name}? Dovrà rifare il QR per rientrare.`)) return;
         try { await api('DELETE', '/v1/pair/devices/' + d.id); } catch (e) { alert(e.message); }
@@ -578,6 +624,25 @@
 
   refresh(true); devices();
   setInterval(refresh, 2000); setInterval(devices, 5000);
+})();
+</script>
+<script>
+(() => {  // sezioni richiudibili: si apre quella indicata dall'indirizzo, e il titolo mostra lo stato di ciò che c'è dentro
+  const open = () => { const n = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1))); if (n && n.tagName === 'DETAILS') { n.open = true; n.scrollIntoView({ block: 'start' }); } };
+  open(); addEventListener('hashchange', open);
+  for (const sec of document.querySelectorAll('details.sec[data-state]')) {
+    const from = document.getElementById(sec.dataset.state), to = sec.querySelector('summary .st');
+    if (!from || !to) continue;
+    const copy = () => { to.textContent = from.textContent === 'Carico…' ? '' : from.textContent; };
+    new MutationObserver(copy).observe(from, { childList: true, characterData: true, subtree: true }); copy();
+  }
+  const talk = document.getElementById('talk'), st = document.querySelector('#parla summary .st');
+  const said = () => { const on = talk.querySelector('input:checked'); st.textContent = on ? on.parentElement.querySelector('b').textContent : ''; };
+  talk.addEventListener('change', said); for (const ms of [300, 1200, 3000]) setTimeout(said, ms);
+  const count = (id, sec, one, many) => { const box = document.getElementById(id), to = document.querySelector('#' + sec + ' summary .st'); if (!box || !to) return;
+    const upd = () => { const n = box.querySelectorAll(':scope > .card').length; to.textContent = n ? n + ' ' + (n === 1 ? one : many) : ''; };
+    new MutationObserver(upd).observe(box, { childList: true }); upd(); };
+  count('list', 'servizi', 'collegato', 'collegati'); count('devices', 'dispositivi', 'dispositivo', 'dispositivi');
 })();
 </script>
 </body>
