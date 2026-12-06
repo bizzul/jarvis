@@ -309,7 +309,15 @@ class LocalMusic:
         except Exception as err:  # noqa: BLE001 - il motivo torna a chi ha chiesto
             log.warning("musica di casa: %s non si accende: %s", power, err)
             return False
-        up = await self._wait(lambda: self.ha.states.get(entity, {}).get("state") not in (None, "unavailable"), 45)
+        there = lambda: self.ha.states.get(entity, {}).get("state") not in (None, "unavailable")  # noqa: E731
+        up = await self._wait(there, 15)  # di solito bastano pochi secondi
+        if not up:  # il comando può essersi perso (collegamento dell'integrazione rimasto indietro): si rilegge lo stato e si riprova
+            try:
+                await self.ha.call_service("homeassistant", "update_entity", {"entity_id": power})
+                await self.ha.call_service("media_player", "turn_on", {"entity_id": power})
+            except Exception as err:  # noqa: BLE001
+                log.warning("musica di casa: secondo tentativo di accendere %s fallito: %s", power, err)
+            up = await self._wait(there, 30)
         log.info("musica di casa: %s accesa da %s, %s", entity, power, "ora risponde" if up else "ma non è ancora raggiungibile")
         if up:
             await asyncio.sleep(3)  # appena accesa non accetta subito un brano
