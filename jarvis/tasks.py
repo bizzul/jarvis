@@ -227,14 +227,24 @@ class Tasks:
             f"Sei Jarvis, l'assistente di casa di {self.s.user_name}. Ora: {now:%A %d/%m/%Y, %H:%M}.\n"
             f"Ti ha chiesto un controllo che si ripete ({when}), chiamato «{name}». L'appunto che ti eri lasciato:\n«{what}»\n\n"
             f"Come sono adesso le cose da guardare (entità | nome | stanza | stato | dettagli):\n{states}\n\n{before}\n\n"
-            "Decidi se c'è qualcosa da dirgli adesso, seguendo l'appunto alla lettera: se dice di parlare solo in un certo caso e quel caso "
-            "non c'è, non si parla. parla: true o false. frase: quello che gli dirai ad alta voce, una o due frasi naturali in italiano con "
-            "il dato che conta, numeri scritti come si dicono, senza nomi di entità; vuota se parla è false. "
-            "basta: false solo se con questi dati non riesci a decidere.",
-            {"type": "object", "properties": {"parla": {"type": "boolean"}, "frase": {"type": "string"}, "basta": {"type": "boolean"}}, "required": ["parla", "frase", "basta"]},
-            wait=120, predict=300)
-        if not out.get("basta", True):
+            "Rispondi con questi campi, in quest'ordine.\n"
+            "- manca_il_dato: true solo se tra le cose elencate sopra non c'è proprio il valore che l'appunto chiede di guardare. Se il valore "
+            "c'è, è false, anche quando non c'è niente da dirgli.\n"
+            "- valore: il valore che hai letto, con l'unità.\n"
+            "- condizione: quando l'appunto dice di parlare («sempre», oppure la soglia o il caso preciso, es. «solo sopra 20 °C»).\n"
+            "- confronto: una riga in cui confronti il valore con la condizione, coi numeri («-1 è minore di 20, quindi non è sopra 20: "
+            "condizione non soddisfatta»). Attento ai numeri negativi.\n"
+            "- parla: true solo se dal confronto la condizione è soddisfatta e non è una cosa che gli hai già detto. Che non ci sia niente da "
+            "dire è la risposta normale, non un errore.\n"
+            "- frase: quello che gli dirai ad alta voce se parla è true, una o due frasi naturali in italiano con il dato che conta, i numeri scritti "
+            "in lettere come si pronunciano («meno un grado»), senza nomi di entità; vuota se parla è false.",
+            {"type": "object", "properties": {"manca_il_dato": {"type": "boolean"}, "valore": {"type": "string"}, "condizione": {"type": "string"}, "confronto": {"type": "string"},
+                                              "parla": {"type": "boolean"}, "frase": {"type": "string"}},
+             "required": ["manca_il_dato", "valore", "condizione", "confronto", "parla", "frase"]},  # prima ragiona, poi decide
+            wait=120, predict=400)
+        if out.get("manca_il_dato"):
             raise RuntimeError("al modello di casa questi dati non bastano")
+        log.info("controllo «%s» in casa: %s | %s | %s", name, out.get("valore"), out.get("condizione"), out.get("confronto"))
         return str(out.get("frase") or "").strip() if out.get("parla") else ""
 
     async def _check(self, wid: int) -> None:
