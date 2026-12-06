@@ -268,6 +268,11 @@ class LocalMusic:
             return "coda finita"
         self._stop_watch()
         self.target, self._pos, self._at, self._dur, self._web_error = target, position, 0.0, 0.0, ""
+        try:
+            url, mime = await self.stream(t["id"])
+        except (RuntimeError, asyncio.TimeoutError) as err:
+            self.state = "idle"
+            return f"Jellyfin non dà il brano: {err}"
         cover = self.art(t["id"])
         if target["kind"] == "web":
             self._seen.clear()
@@ -287,11 +292,6 @@ class LocalMusic:
         if self.ha.states.get(entity, {}).get("state") in (None, "unavailable"):
             self.state = "idle"
             return f"{target['name']} non è raggiungibile da Home Assistant (spenta o fuori rete)"
-        try:
-            url, mime = await self.stream(t["id"])
-        except (RuntimeError, asyncio.TimeoutError) as err:
-            self.state = "idle"
-            return f"Jellyfin non dà il brano: {err}"
         data = {"entity_id": entity, "media_content_id": url, "media_content_type": mime,
                 "extra": {"title": t["title"], "thumb": cover, "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], "images": [{"url": cover}]}}}
         for attempt in (1, 2):
