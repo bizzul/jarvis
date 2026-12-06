@@ -296,20 +296,28 @@ class LocalMusic:
         data = {"entity_id": entity, "media_content_id": url, "media_content_type": mime,
                 "extra": {"title": t["title"], **({"thumb": cover} if cover else {}),
                           "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], **({"images": [{"url": cover}]} if cover else {})}}}
-        for attempt in (1, 2):
+        refused = ""
+        for attempt in (1, 2, 3):
+            # sopra un brano che sta andando la cassa a volte non carica il nuovo (resta sul vecchio fino al timeout): prima si ferma
+            if self._cast_state()[0] in ("playing", "paused", "buffering"):
+                try:
+                    await self.ha.call_service("media_player", "media_stop", {"entity_id": entity})
+                    await self._wait(lambda: self._cast_state()[0] not in ("playing", "paused", "buffering"), 5)
+                except RuntimeError as err:
+                    log.info("musica di casa: stop prima del brano non accettato da %s: %s", entity, str(err).split("http")[0])
             try:
-                await self.ha.call_service("media_player", "play_media", data)
-            except RuntimeError as err:
-                log.warning("musica di casa: play_media rifiutato su %s (tentativo %d): %s", entity, attempt, str(err).split("http")[0])
-                if attempt == 2:
-                    self.state = "idle"
-                    return f"{target['name']} ha rifiutato il brano"
-            if await self._wait(lambda: self._cast_state()[0] == "playing" and self._cast_mine(t), 15):
+                await asyncio.wait_for(self.ha.call_service("media_player", "play_media", data), 20)
+                refused = ""
+            except (RuntimeError, asyncio.TimeoutError) as err:  # anche dopo un rifiuto o un'attesa lunga il brano a volte parte: si guarda lo stato
+                refused = str(err).split("http")[0] or type(err).__name__
+                log.warning("musica di casa: play_media non confermato su %s (tentativo %d): %s", entity, attempt, refused)
+            if await self._wait(lambda: self._cast_state()[0] == "playing" and self._cast_mine(t), 15 if not refused else 8):
                 break
             log.warning("musica di casa: dopo play_media niente musica su %s (tentativo %d, stato %s)", entity, attempt, self._cast_state()[0])
+            await asyncio.sleep(2)
         else:
             self.state = "idle"
-            return f"ho mandato il brano a {target['name']} ma non risulta in riproduzione (stato: {self._cast_state()[0]})"
+            return (f"{target['name']} ha rifiutato il brano tre volte" if refused else f"ho mandato il brano a {target['name']} tre volte ma non risulta in riproduzione (stato: {self._cast_state()[0]})") + ": può aiutare spegnerla e riaccenderla"
         self.state = "playing"
         if position > 5:
             try:
