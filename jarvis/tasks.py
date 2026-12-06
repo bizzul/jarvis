@@ -32,8 +32,8 @@ CREATE TABLE IF NOT EXISTS watches (id INTEGER PRIMARY KEY, created REAL NOT NUL
 """
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_NAMES = dict(zip(DAYS, ("lun", "mar", "mer", "gio", "ven", "sab", "dom")))
-WEB_DEEP = {"type": "web_search_20260209", "name": "web_search", "max_uses": 12}
-WEB_FETCH = {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 8}
+WEB_DEEP = {"type": "web_search_20260209", "name": "web_search", "max_uses": 20}
+WEB_FETCH = {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 12}
 WEB_LIGHT = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 MAX_WATCHES, MIN_EVERY = 12, 15
 
