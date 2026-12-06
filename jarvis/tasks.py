@@ -12,6 +12,7 @@ Nessuno dei due può cambiare qualcosa in casa, né leggere la posta: chi lavora
 import asyncio
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -35,6 +36,66 @@ WEB_DEEP = {"type": "web_search_20260209", "name": "web_search", "max_uses": 12}
 WEB_FETCH = {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 8}
 WEB_LIGHT = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 MAX_WATCHES, MIN_EVERY = 12, 15
+
+
+_ONES = ("zero", "uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove", "dieci", "undici", "dodici", "tredici", "quattordici",
+         "quindici", "sedici", "diciassette", "diciotto", "diciannove")
+_TENS = ("", "", "venti", "trenta", "quaranta", "cinquanta", "sessanta", "settanta", "ottanta", "novanta")
+_UNITS = {"°c": ("grado", "gradi"), "°": ("grado", "gradi"), "%": ("per cento", "per cento"), "w": ("watt", "watt"), "kw": ("chilowatt", "chilowatt"),
+          "kwh": ("chilowattora", "chilowattora"), "wh": ("wattora", "wattora"), "v": ("volt", "volt"), "a": ("ampere", "ampere"), "ppm": ("parti per milione", "parti per milione"),
+          "km/h": ("chilometri all'ora", "chilometri all'ora"), "km": ("chilometro", "chilometri"), "m": ("metro", "metri"), "cm": ("centimetro", "centimetri"),
+          "mm": ("millimetro", "millimetri"), "l": ("litro", "litri"), "kg": ("chilo", "chili"), "g": ("grammo", "grammi"), "min": ("minuto", "minuti"),
+          "h": ("ora", "ore"), "lx": ("lux", "lux"), "hpa": ("ettopascal", "ettopascal"), "mbar": ("millibar", "millibar"), "chf": ("franco", "franchi"), "€": ("euro", "euro")}
+_NUMBER = re.compile(r"(?<![\w.,:/])([-−–]\s?)?(\d{1,3}(?:['’]\d{3})+|\d+)(?:[.,](\d+))?(?![.,]?\d|[:/])(\s?(?:°\s?C|°|%|km/h|kWh|kW|Wh|hPa|mbar|ppm|CHF|€|lx|km|cm|mm|kg|min|W|V|A|m|l|g|h)(?![\w°]))?")
+
+
+def number_words(n: int) -> str:
+    """Un intero in lettere, come si dice in italiano («ventuno», «milleduecento»)."""
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        tens, one = _TENS[n // 10], n % 10
+        return tens if not one else (tens[:-1] if one in (1, 8) else tens) + ("tré" if one == 3 else _ONES[one])
+    if n < 1000:
+        h, rest = n // 100, n % 100
+        return ("" if h == 1 else _ONES[h]) + ("cent" if rest // 10 == 8 else "cento") + (number_words(rest) if rest else "")
+    if n < 1_000_000:
+        t, rest = n // 1000, n % 1000
+        return ("mille" if t == 1 else number_words(t).replace("tré", "tre") + "mila") + (number_words(rest) if rest else "")
+    return str(n)
+
+
+def spoken(text: str) -> str:
+    """Una frase con le cifre grezze dei sensori diventa una frase da dire: valori arrotondati come farebbe una persona e scritti in
+    lettere, unità per esteso. Le ore («07:30») e le date non si toccano."""
+    def say(m: re.Match) -> str:
+        minus, whole, frac, unit = m.group(1), m.group(2).replace("'", "").replace("’", ""), m.group(3), (m.group(4) or "").strip()
+        value = float(f"{whole}.{frac or 0}")
+        if value >= 1_000_000:
+            return m.group(0)
+        key, half = unit.lower().replace(" ", ""), False
+        if value >= 1000 and key in ("w", "wh", "ppm", "lx"):
+            n = round(value / 100) * 100  # «seimiladuecento watt»: oltre il migliaio le decine non si dicono
+        elif value >= 100 and frac and key in ("w", "wh", "ppm", "lx"):
+            n = round(value / 10) * 10
+        elif frac and key in ("°c", "°", "l", "kg", "km", "h", "kwh", "kw", "m") and value < 60:
+            n, half = int(value * 2 + 0.5) // 2, int(value * 2 + 0.5) % 2 == 1  # al mezzo: «otto gradi e mezzo»
+        else:
+            n = int(value + 0.5)
+        one, many = _UNITS.get(key, ("", ""))
+        if key in ("chf", "€") and frac and value < 100_000:  # i soldi non si arrotondano: «tre franchi e venti»
+            cents = int(round(value * 100)) % 100
+            n = int(round(value * 100)) // 100
+            return "meno " * bool(minus) + (f"un {one}" if n == 1 else f"{number_words(n)} {many}") + (f" e {number_words(cents)}" if cents else "")
+        mezzo = "mezza" if one == "ora" else "mezzo"
+        if not n and half:
+            words = f"{mezzo} {one}" if one else f"zero virgola cinque {unit}".strip()
+        elif n == 1 and one and one != many:
+            words = ("un'" if one[0] in "aeiou" else "un ") + one + (f" e {mezzo}" if half else "")
+        else:
+            words = number_words(n) + (f" {many}" if many else f" {unit}" if unit else "") + (f" e {mezzo}" if half else "")
+        return "meno " * bool(minus and (n or half)) + words
+    return re.sub(r"\s{2,}", " ", _NUMBER.sub(say, text)).strip()
 
 
 class Tasks:
@@ -237,8 +298,16 @@ class Tasks:
             "- parla: se la condizione è «sempre» (l'appunto chiede di dirlo ogni volta) è true a ogni giro, anche se il valore è lo stesso di "
             "prima. Altrimenti è true solo se dal confronto la condizione è soddisfatta e non è una cosa che gli hai già detto. Che non ci "
             "sia niente da dire è la risposta normale, non un errore.\n"
-            "- frase: quello che gli dirai ad alta voce se parla è true, una o due frasi naturali in italiano con il dato che conta, i numeri scritti "
-            "in lettere come si pronunciano («meno un grado»), senza nomi di entità; vuota se parla è false.",
+            "- frase: quello che gli dirai ad alta voce se parla è true; vuota se parla è false. Una frase sola, due al massimo, come la "
+            f"direbbe una persona di casa a voce, dandogli del tu. Come si scrive:\n"
+            "  · i numeri in cifre, copiati tali e quali da ciò che hai letto, con la loro unità («8.77 °C», «43 %», «6212.4 W»): non "
+            "arrotondarli e non scriverli in lettere, a quello pensa chi legge la frase ad alta voce;\n"
+            "  · niente «Celsius», niente «attualmente» o «la temperatura esterna attuale è di»: parti dal fatto («Fuori ci sono…», «La lavatrice "
+            "ha finito.», «In cantina l'umidità è salita al settanta per cento.»);\n"
+            "  · niente nomi di entità, sigle, parole inglesi dei sensori o stati grezzi (on, off, idle, unavailable): di' cosa vogliono dire;\n"
+            "  · solo ciò che l'appunto chiede: niente consigli, saluti o commenti in più.\n"
+            "  Esempi buoni: «Fuori ci sono 8.77 °C, cielo sereno.» · «Fuori è sceso a -1.3 °C.» · «La lavatrice ha finito.» · "
+            "«La batteria del sensore in garage è al 12 %.» · «La casa sta consumando 6212.4 W.»",
             {"type": "object", "properties": {"manca_il_dato": {"type": "boolean"}, "valore": {"type": "string"}, "condizione": {"type": "string"}, "confronto": {"type": "string"},
                                               "parla": {"type": "boolean"}, "frase": {"type": "string"}},
              "required": ["manca_il_dato", "valore", "condizione", "confronto", "parla", "frase"]},  # prima ragiona, poi decide
@@ -246,7 +315,7 @@ class Tasks:
         if out.get("manca_il_dato"):
             raise RuntimeError("al modello di casa questi dati non bastano")
         log.info("controllo «%s» in casa: %s | %s | %s", name, out.get("valore"), out.get("condizione"), out.get("confronto"))
-        return str(out.get("frase") or "").strip() if out.get("parla") else ""
+        return spoken(str(out.get("frase") or "").strip()) if out.get("parla") else ""
 
     async def _check(self, wid: int) -> None:
         from .tools import CHECK_TOOLS, RECALL
