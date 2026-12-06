@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Da comprare</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(255,255,255,.04); --bad: #ff8f8f; --ok: #5adcc8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(980px, 100%); margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 28px; }
+  header b { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; }
+  a { color: var(--dim); text-decoration: none; } a:hover { color: var(--ink); }
+  h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 30px 0 4px; scroll-margin-top: 16px; }
+  h2.here { color: var(--ok); }
+  p.lead { color: var(--dim); margin: 0 0 8px; max-width: 62ch; }
+  p.shops { color: var(--dim); font-size: 13px; margin: 0 0 12px; }
+  button { font: inherit; color: var(--ink); cursor: pointer; border: 1px solid var(--line); background: transparent; border-radius: 99px; padding: 7px 14px; font-size: 14px; }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  button:disabled { cursor: default; opacity: .5; }
+  button.got { border-color: rgba(90,220,200,.5); color: var(--ok); }
+  button.x { color: var(--dim); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .item { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .pic { width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; background: #fff; display: grid; place-items: center; overflow: hidden; }
+  .pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .pic.none { background: rgba(255,255,255,.05); color: var(--dim); font-size: 13px; }
+  .item b { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+  .item p { margin: 0; color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+  .item .qty { color: var(--ink); font-size: 14px; }
+  .item .more { font-size: 13px; }
+  .act { display: flex; gap: 8px; margin-top: auto; padding-top: 4px; }
+  .act .got { flex: 1; }
+  #err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
+  .empty { color: var(--dim); font-size: 14px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
+  <h1>Da comprare</h1>
+  <p class="lead">Le cose che ti servono, divise per tipo di negozio. Si aggiungono a voce: «mi servono le viti per cartongesso». Quando passi vicino a un negozio di quel tipo, questa lista ti arriva sul telefono.</p>
+  <div id="err" role="alert"></div>
+  <div id="list"></div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const head = () => (token ? { Authorization: 'Bearer ' + token } : {});
+  async function call(method, path) {
+    const res = await fetch(path, { method, headers: head() });
+    if (!res.ok) throw new Error(res.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
+    return res.json();
+  }
+  const guard = (fn) => async () => { try { await fn(); $('err').textContent = ''; } catch (e) { $('err').textContent = e.message; } };
+  const pics = new Map();  // id → indirizzo locale della foto già scaricata
+
+  function card(it) {
+    const pic = el('div', { className: 'pic none', textContent: 'senza foto' });
+    if (it.image) {
+      const show = (url) => { pic.className = 'pic'; pic.replaceChildren(el('img', { src: url, alt: '' })); };
+      if (pics.has(it.id)) show(pics.get(it.id));
+      else fetch(it.image, { headers: head() }).then((r) => r.ok ? r.blob() : null).then((b) => { if (b) { pics.set(it.id, URL.createObjectURL(b)); show(pics.get(it.id)); } }).catch(() => {});
+    }
+    const box = el('div', { className: 'item' }, pic, el('b', { textContent: it.name }));
+    if (it.qty) box.append(el('p', { className: 'qty', textContent: it.qty }));
+    if (it.note) box.append(el('p', { textContent: it.note }));
+    if (/^https:\/\//.test(it.link || '')) box.append(el('a', { className: 'more', href: it.link, target: '_blank', rel: 'noopener noreferrer', textContent: 'Pagina del prodotto →' }));
+    const got = el('button', { className: 'got', type: 'button', textContent: 'Preso' }), drop = el('button', { className: 'x', type: 'button', textContent: 'Togli' });
+    got.onclick = guard(async () => { got.disabled = drop.disabled = true; await call('DELETE', '/v1/shopping/' + it.id); await load(); });
+    drop.onclick = guard(async () => { got.disabled = drop.disabled = true; await call('DELETE', '/v1/shopping/' + it.id + '?remove=true'); await load(); });
+    box.append(el('div', { className: 'act' }, got, drop));
+    return box;
+  }
+
+  async function load() {
+    const data = await call('GET', '/v1/shopping'), list = $('list'), here = decodeURIComponent(location.hash.slice(1));
+    list.replaceChildren();
+    if (!data.groups.length) list.append(el('p', { className: 'empty', textContent: 'La lista è vuota. Di\' a Jarvis cosa ti serve.' }));
+    const groups = [...data.groups].sort((a, b) => (b.key === here) - (a.key === here));  // la categoria del negozio in cui sei, per prima
+    for (const g of groups) {
+      list.append(el('h2', { id: g.key, className: g.key === here ? 'here' : '', textContent: g.name + ' · ' + g.items.length }));
+      if (g.shops.length) list.append(el('p', { className: 'shops', textContent: 'Avviso vicino a: ' + g.shops.join(', ') }));
+      list.append(el('div', { className: 'grid' }, ...g.items.map(card)));
+    }
+  }
+  guard(load)();
+  addEventListener('visibilitychange', () => { if (!document.hidden) guard(load)(); });
+</script>
+</body>
+</html>

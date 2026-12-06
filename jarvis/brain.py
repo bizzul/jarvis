@@ -14,7 +14,7 @@ import anthropic
 from .config import Settings
 from .events import Bus
 from .memory import Memory
-from .tools import CONVERSATION_TOOLS, EXTRA_TOOLS, MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, HOUSE_TOOLS, TASK_TOOLS, WATCH_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, VISITOR_TOOLS, ToolBox
+from .tools import CONVERSATION_TOOLS, EXTRA_TOOLS, MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, HOUSE_TOOLS, TASK_TOOLS, WATCH_TOOLS, PAPERCLIP_TOOLS, REMINDER_TOOLS, SHOP_TOOLS, VISITOR_TOOLS, ToolBox
 from .visitors import image_block
 
 log = logging.getLogger("jarvis.brain")
@@ -96,6 +96,11 @@ Quando {user} deve scegliere tra più possibilità (gli album di un artista, qua
 mostragliele sullo schermo invece di leggerle tutte: local_music con albums per gli album della musica di casa, youtube per i \
 video, show_choices per tutto il resto. A voce di' solo quante sono e chiedi quale vuole. Lui può toccarne una o dirla, anche col \
 numero («la terza»): usa l'elenco numerato che hai ricevuto per capire quale intende, e agisci senza chiedere conferma.
+
+Le cose da comprare
+Quando {user} dice che gli serve o gli manca un oggetto, mettilo nella lista «Da comprare» con shop_add, dopo aver cercato in rete \
+il nome preciso e la foto. Non cercare prezzi né negozi dove costa meno, se non te lo chiede: gli basta sapere cosa prendere, lo \
+guarda lui sullo scaffale quando la lista gli arriva sul telefono vicino al negozio.
 
 La tariffa della corrente
 Nel contesto trovi la tariffa di adesso e l'ora in cui cambia. Quando {user} parla di far partire lavatrice, asciugatrice, \
@@ -297,7 +302,7 @@ class Brain:
                     asyncio.create_task(self.on_session_end(old))
             ctx = self._context(text, room, new_session)
             sess.messages.append({"role": "user", "content": [image_block(image), {"type": "text", "text": ctx}] if image else ctx})
-            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *([MAIL_WAITING] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("waiting") else []), *([MAIL_DEADLINES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("parcels") else []), *([MEETING_NOTES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("meetings") else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(TASK_TOOLS if self.tools.tasks and self.tools.skills.on("tasks") else []), *(WATCH_TOOLS if self.tools.tasks and self.tools.skills.on("watches") else []), *(REMINDER_TOOLS if self.tools.reminders else []), *(EXTRA_TOOLS if self.tools.extras else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
+            tools = [*CONVERSATION_TOOLS, *(MAIL_TOOLS if self.tools.mail.enabled else []), *([MAIL_WAITING] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("waiting") else []), *([MAIL_DEADLINES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("parcels") else []), *([MEETING_NOTES] if self.tools.mail.enabled and self.tools.skills and self.tools.skills.on("meetings") else []), *(PAPERCLIP_TOOLS if self.tools.paperclip.enabled else []), *(VISITOR_TOOLS if self.tools.visitors.enabled else []), *(HOUSE_TOOLS if self.tools.house else []), *(TASK_TOOLS if self.tools.tasks and self.tools.skills.on("tasks") else []), *(WATCH_TOOLS if self.tools.tasks and self.tools.skills.on("watches") else []), *(REMINDER_TOOLS if self.tools.reminders else []), *(SHOP_TOOLS if self.tools.shopping and self.tools.skills.on("shopping") else []), *(EXTRA_TOOLS if self.tools.extras else []), *self.tools.mcp.tools, *([WEB_SEARCH] if self.s.web_search else []), *([self.advisor] if self.advisor else [])]
             try:
                 async for delta in self.run(sess.messages, tools, self.s.model, self.s.effort):
                     yield delta

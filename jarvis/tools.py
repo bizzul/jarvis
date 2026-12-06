@@ -477,6 +477,32 @@ HOUSE_TOOLS = [
     _tool("energy_now", "Quanto sta consumando la casa adesso, rispetto al solito a quest'ora, e quali apparecchi consumano di più. Dà anche la tariffa della corrente: alta o bassa, i due prezzi, e a che ora cambia oggi.", {}, []),
     _tool("home_maintenance", "Cosa c'è da sistemare in casa: lettiera, batterie scariche, dispositivi che non rispondono da giorni.", {}, []),
 ]
+SHOP_TOOLS = [
+    _tool(
+        "shop_add",
+        "Mette una cosa nella lista «Da comprare», divisa per tipo di negozio: quando passa vicino a un negozio di quella categoria gli arriva "
+        "sul telefono la lista con le foto. Usalo quando dice che gli serve, gli manca o deve comprare un oggetto (non per gli ingredienti di "
+        "una ricetta: quelli vanno nelle liste di Cookidoo). Prima di chiamarlo cerca in rete il prodotto, con la ricerca prodotti del negozio "
+        "collegato se c'è, altrimenti con web_search, per avere il nome preciso con cui si trova sullo scaffale (tipo, misura, materiale: "
+        "'Viti per cartongesso a filetto fine 3,9 x 35 mm, fosfatate nere') e una foto: passa in image_url l'indirizzo dell'immagine del "
+        "prodotto se la ricerca te lo dà, e in link la pagina del prodotto. Se la richiesta è vaga e la misura conta (viti, tasselli, lampadine, "
+        "cavi), chiedi prima l'essenziale in una domanda sola. Poi digli in una frase cosa hai messo in lista.",
+        {
+            "name": {"type": "string", "description": "Nome preciso del prodotto, come si legge sullo scaffale, senza marca se non serve."},
+            "category": {"type": "string", "enum": ["fai_da_te", "supermercato", "elettronica", "casa", "giardino", "farmacia", "animali", "altro"],
+                         "description": "Il tipo di negozio dove si compra."},
+            "quantity": {"type": "string", "description": "Quanto ne serve, se l'ha detto: '1 scatola da 500', '2'."},
+            "note": {"type": "string", "description": "A cosa serve o cosa controllare in negozio, in poche parole."},
+            "image_url": {"type": "string", "description": "Indirizzo https dell'immagine del prodotto, preso dalla ricerca. Non inventarlo."},
+            "link": {"type": "string", "description": "Indirizzo https della pagina del prodotto, preso dalla ricerca. Non inventarlo."},
+        },
+        ["name", "category"],
+    ),
+    _tool("shop_list", "La lista «Da comprare», per categoria, con i numeri degli articoli.", {}, []),
+    _tool("shop_done", "Segna un articolo della lista «Da comprare» come comprato, o lo toglie.",
+          {"item_id": {"type": "integer", "description": "Numero dell'articolo (da shop_list)."},
+           "remove": {"type": "boolean", "description": "true se non serve più, invece che comprato."}}, ["item_id"]),
+]
 REMINDER_TOOLS = [
     _tool(
         "reminder_add",
@@ -624,7 +650,7 @@ WATCH_TOOLS = [
 CONVERSATION_TOOLS = [MUSIC, LOCAL_MUSIC, YOUTUBE, CHOICES, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *EXTRA_TOOLS, *TASK_TOOLS, *WATCH_TOOLS, TASK_REPORT, SPEAK, CHECK_REPORT)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *SHOP_TOOLS, *EXTRA_TOOLS, *TASK_TOOLS, *WATCH_TOOLS, TASK_REPORT, SPEAK, CHECK_REPORT)}
 
 
 class ToolBox:
@@ -648,6 +674,7 @@ class ToolBox:
         self.music = Music(ha, settings.music_default)
         self.video = None  # Video: YouTube sui display (lo collega il server, che ha il canale eventi)
         self.tv = TV(ha)  # film, serie e video sulle Apple TV
+        self.shopping = None  # Shopping: la lista «Da comprare» (la collega il server)
         self.picks = None  # Picks: le scelte sullo schermo (lo collega il server)
         self.local = None  # LocalMusic: la musica di casa da Jellyfin (lo collega il server, che ha il canale eventi)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
@@ -684,6 +711,17 @@ class ToolBox:
         if self.local is None:
             return "musica di casa non disponibile"
         return await self.local.run(action, query, kind, artist, where, volume)
+
+    async def _shop_add(self, name: str, category: str, quantity: str = "", note: str = "", image_url: str = "", link: str = "") -> str:
+        if self.shopping is None:
+            return "lista «Da comprare» non disponibile"
+        return await self.shopping.add(name, category, note, quantity, image_url, link)
+
+    async def _shop_list(self) -> str:
+        return self.shopping.listing() if self.shopping else "lista «Da comprare» non disponibile"
+
+    async def _shop_done(self, item_id: int, remove: bool = False) -> str:
+        return self.shopping.done(item_id, remove) if self.shopping else "lista «Da comprare» non disponibile"
 
     async def _show_choices(self, title: str, items: list[dict]) -> str:
         if self.picks is None:

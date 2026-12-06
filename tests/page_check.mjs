@@ -75,6 +75,7 @@ const pages = [
   ['automazioni', '/automations', null],
   ['skill', '/skills', null],
   ['compiti', '/tasks', null],
+  ['da comprare', '/shopping', null],
   ['memoria', '/memory', null],
   ['mappa dei ricordi', '/map', null],
   ['diario', '/diary', null],

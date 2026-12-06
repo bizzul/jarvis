@@ -43,6 +43,7 @@ from .deadlines import Deadlines
 from .meetings import Meetings
 from .tts import FILLERS, FILLERS_EARLY, Voice, fill_silences, strip_tags, strip_tags_stream
 from .pick import Picks
+from .shopping import Shopping
 from .ui_events import UiBridge
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -127,6 +128,7 @@ async def lifespan(_: FastAPI):
     chats = bg.chats = Chats(settings, memory)
     sent = bg.sent = Sent(settings, memory, tools.mail, chats)
     skills = tools.skills = Skills(memory, ha, tools.mail)
+    tools.shopping = Shopping(routines, tools, skills)
     tools.waiting = Waiting(settings, tools.mail, chats, skills)
     tools.deadlines = Deadlines(settings, memory, tools.mail, chats, skills)
     tools.meetings = Meetings(settings, memory, tools.mail, chats, skills)
@@ -1011,6 +1013,29 @@ async def automation_set(automation_id: str, body: AutomationIn) -> dict:
     if not await state["extras"].automation_set(automation_id, body.on):
         raise HTTPException(404, "automazione non trovata")
     return {"ok": True}
+
+
+@app.get("/shopping", include_in_schema=False)
+async def shopping_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "shopping.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/shopping", dependencies=[Depends(auth)])
+async def shopping_list() -> dict:
+    return state["brain"].tools.shopping.page()
+
+
+@app.get("/v1/shopping/{item_id}/image", dependencies=[Depends(auth)])
+async def shopping_image(item_id: int) -> Response:
+    got = state["brain"].tools.shopping.picture(item_id)
+    if not got:
+        raise HTTPException(404, "nessuna foto")
+    return Response(got[0], media_type=got[1], headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
+@app.delete("/v1/shopping/{item_id}", dependencies=[Depends(auth)])
+async def shopping_done(item_id: int, remove: bool = False) -> dict:
+    return {"text": state["brain"].tools.shopping.done(item_id, remove)}
 
 
 @app.get("/tasks", include_in_schema=False)
