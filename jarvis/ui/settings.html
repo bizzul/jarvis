@@ -633,7 +633,7 @@
   for (const sec of document.querySelectorAll('details.sec[data-state]')) {
     const from = document.getElementById(sec.dataset.state), to = sec.querySelector('summary .st');
     if (!from || !to) continue;
-    const copy = () => { to.textContent = from.textContent === 'Carico…' ? '' : from.textContent; };
+    const copy = () => { to.textContent = from.textContent === 'Carico…' ? '' : from.textContent.split(':')[0]; };  // nel titolo solo l'essenziale
     new MutationObserver(copy).observe(from, { childList: true, characterData: true, subtree: true }); copy();
   }
   const talk = document.getElementById('talk'), st = document.querySelector('#parla summary .st');
