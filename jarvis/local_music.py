@@ -329,15 +329,17 @@ class LocalMusic:
                               "metadata": {"metadataType": 3, "title": t["title"], "artist": t["artist"], "albumName": t["album"], **({"images": [{"url": cover}]} if cover else {})}}}
         refused = ""
         for attempt in (1, 2, 3):
-            # sopra un brano che sta andando la cassa a volte non carica il nuovo (resta sul vecchio fino al timeout): prima si ferma
-            if self._cast_state()[0] in ("playing", "paused", "buffering"):
+            # Chromecast: sopra un brano che sta andando a volte non carica il nuovo (resta sul vecchio fino al timeout), quindi prima si ferma.
+            # Dopo lo stop si aspetta: un brano mandato subito dopo ha fatto riavviare la scheda di rete dell'Onkyo. Via DLNA il cambio lo fa Home Assistant.
+            if target.get("via") != "dlna_dmr" and self._cast_state()[0] in ("playing", "paused", "buffering"):
                 try:
                     await self.ha.call_service("media_player", "media_stop", {"entity_id": entity})
                     await self._wait(lambda: self._cast_state()[0] not in ("playing", "paused", "buffering"), 5)
+                    await asyncio.sleep(4)
                 except RuntimeError as err:
                     log.info("musica di casa: stop prima del brano non accettato da %s: %s", entity, str(err).split("http")[0])
             try:
-                await asyncio.wait_for(self.ha.call_service("media_player", "play_media", data), 20)
+                await asyncio.wait_for(self.ha.call_service("media_player", "play_media", data), 25)
                 refused = ""
             except (RuntimeError, asyncio.TimeoutError) as err:  # anche dopo un rifiuto o un'attesa lunga il brano a volte parte: si guarda lo stato
                 refused = str(err).split("http")[0] or type(err).__name__
