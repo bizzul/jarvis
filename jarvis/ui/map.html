@@ -60,7 +60,7 @@
   try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
   const KIND = {
     me: ['Tu', '#ffffff'], profile: ['Su di te', '#ffd27a'], fact: ['Fatti', '#4fe0b8'], episode: ['Conversazioni', '#6f8fd0'],
-    habit: ['Abitudini', '#ff9a4d'], thread: ['In sospeso', '#ff6f8f'], moment: ['Momenti nostri', '#d08bff'],
+    habit: ['Abitudini', '#ff9a4d'], thread: ['In sospeso', '#ff6f8f'], moment: ['Momenti nostri', '#d08bff'], how: ['Come fare', '#9aa8c4'],
   };
   const cv = $('c'), g = cv.getContext('2d');
   let W = 0, H = 0, D = 1, nodes = [], edges = [], byId = {}, hidden = new Set(), sel = null, hover = null, alpha = 1, query = '', idle = 0;
@@ -107,12 +107,12 @@
     for (const e of edges) for (const n of [e.a, e.b]) if (!best[n.id] || e.w > best[n.id].w) best[n.id] = e;
     for (const id in best) best[id].keep = true;
     const ws = edges.filter((e) => !e.hub).map((e) => e.w).sort((x, y) => x - y), pct = (q) => Math.round((ws[Math.floor((ws.length - 1) * q)] || .5) * 100);
-    Object.assign($('thr'), { min: pct(0), max: pct(.97), value: pct(.4) });  // la soglia si adatta a quanto sono vicini questi ricordi tra loro
+    Object.assign($('thr'), { min: pct(0), max: pct(.97), value: pct(.68) });  // la soglia si adatta a quanto sono vicini questi ricordi tra loro
     edges.forEach((e, i) => { e.bend = (((i * 2654435761) >>> 0) / 4294967296 - .5) * .34; e.ph = ((i * 40503) % 997) / 997; e.sp = .1 + ((i * 7919) % 100) / 700; });
     const kinds = [...new Set(nodes.map((n) => n.kind))].filter((k) => k !== 'me');
     $('chips').replaceChildren(...kinds.map((k) => {
       const b = document.createElement('button');
-      b.className = 'chip'; b.style.setProperty('--c', (KIND[k] || [k, '#888'])[1]); b.setAttribute('aria-pressed', 'true');
+      b.className = 'chip'; b.style.setProperty('--c', (KIND[k] || [k, '#888888'])[1]); b.setAttribute('aria-pressed', 'true');
       b.innerHTML = '<i></i>'; b.append((KIND[k] || [k])[0] + ' ' + nodes.filter((n) => n.kind === k).length);
       b.onclick = () => { hidden.has(k) ? hidden.delete(k) : hidden.add(k); b.classList.toggle('off', hidden.has(k)); b.setAttribute('aria-pressed', String(!hidden.has(k))); if (sel && !shown(sel)) pick(null); degrees(); alpha = .6; };
       return b;
@@ -182,7 +182,7 @@
     const order = nodes.filter((n) => shown(n) && n.sk).sort((a, b) => b.sz - a.sz), labels = [];
     for (const n of order) {
       const match = query && n.text.toLowerCase().includes(query), dim = (focus && !near.has(n)) || (query && !match && !near.has(n));
-      const depth = fade(n.sz), r = radius(n) * n.sk * (2.6 + .25 * Math.sin(t * 1.7 + n.tw)) * (n === sel || match ? 1.5 : 1), col = (KIND[n.kind] || ['', '#888'])[1];
+      const depth = fade(n.sz), r = radius(n) * n.sk * (2.6 + .25 * Math.sin(t * 1.7 + n.tw)) * (n === sel || match ? 1.5 : 1), col = (KIND[n.kind] || ['', '#888888'])[1];
       n.sr = Math.max(7, r * .45);
       g.globalAlpha = (dim ? .4 : 1) * depth; g.drawImage(sprite(col), n.sx - r, n.sy - r, r * 2, r * 2);
       if (!dim && (n.kind === 'me' || near.has(n) || match || (n.kind !== 'episode' && (n.deg >= 4 || n.sk > 1.1)) || n.sk > 2.2)) labels.push(n);  // le conversazioni sono tante: il nome solo da vicino
@@ -206,7 +206,7 @@
   function pick(n, center) {
     sel = n; $('side').classList.toggle('on', !!n);
     if (!n) return;
-    const [label, color] = KIND[n.kind] || [n.kind, '#888'];
+    const [label, color] = KIND[n.kind] || [n.kind, '#888888'];
     const links = live().filter((e) => e.a === n || e.b === n).map((e) => ({ n: e.a === n ? e.b : e.a, w: e.w, hub: e.hub })).sort((a, b) => b.w - a.w);
     const pill = el('span', { className: 'pill' }, el('i'), label); pill.style.setProperty('--c', color);
     const when = n.at ? new Date(n.at * 1000).toLocaleDateString('it-CH', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
@@ -215,7 +215,7 @@
       el('h3', { textContent: links.length ? 'Collegato a ' + links.length + (links.length === 1 ? ' ricordo' : ' ricordi') : 'Nessun collegamento a questa soglia' }),
       ...links.map((l) => {
         const b = el('button', { className: 'near' }, el('i'), el('span', { textContent: l.n.text }), el('em', { textContent: l.hub ? '' : Math.round(l.w * 100) + '%' }));
-        b.style.setProperty('--c', (KIND[l.n.kind] || ['', '#888'])[1]); b.onclick = () => pick(l.n, true); return b;
+        b.style.setProperty('--c', (KIND[l.n.kind] || ['', '#888888'])[1]); b.onclick = () => pick(l.n, true); return b;
       }));
     $('side').scrollTop = 0;
     if (center) glide(n);
