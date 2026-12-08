@@ -456,10 +456,14 @@ HOUSE_TOOLS = [
         "camera_look",
         "Guarda adesso una telecamera di casa e risponde a una domanda su ciò che si vede ('chi c'è in giardino?', 'è "
         "arrivato il pacco?', 'cosa fa il gatto?'). camera vuoto = tutte quelle esterne. Usalo solo quando lo chiede lui. Le foto guardate COMPAIONO DA SOLE sugli schermi di Jarvis (una sola telecamera: foto grande; più telecamere: tutte insieme, affiancate): quindi usalo anche per 'mostrami', 'fammi vedere', 'fai vedere le telecamere/le foto di fuori/la sala', con question 'cosa si vede?', e poi di' in breve cosa si vede e che le foto sono sullo schermo. Non dire mai che non puoi mostrare le immagini. "
-        "Per porte e garage aperti o chiusi usa prima i sensori (home_overview).",
+        "Per porte e garage aperti o chiusi usa prima i sensori (home_overview). "
+        "Con when guarda invece il fotogramma REGISTRATO a un'ora precisa ('fammi vedere il portone alle 11 e 28', 'cosa c'era in giardino ieri alle 19:35', "
+        "'chi è passato alle 3 di notte'): scegli la telecamera che lui nomina, o quelle esterne; se cerca un momento e non lo trova, prova qualche "
+        "ora vicina (30-60 secondi prima o dopo) con altre chiamate, al massimo tre. Di' sempre di che ora è l'immagine.",
         {
             "camera": {"type": "string", "description": "ingresso, portone, pacchi, esterno torretta, esterno bullet, sala (telecamera interna del soggiorno), mangiatoia del gatto; vuoto = esterne."},
             "question": {"type": "string", "description": "Cosa vuole sapere."},
+            "when": {"type": "string", "description": "Solo per guardare NEL PASSATO: l'ora del fotogramma registrato, '19:35' o '19:35:20' (oggi; se non è ancora passata, ieri) oppure data e ora '2026-12-07T19:35:00'. Vuoto = adesso."},
         },
         ["question"],
     ),
@@ -820,8 +824,8 @@ class ToolBox:
     async def _night_round(self, fix: bool = False) -> str:
         return await self.house.out.night_round(fix)
 
-    async def _camera_look(self, question: str, camera: str = "") -> str:
-        return await self.house.look(camera, question)
+    async def _camera_look(self, question: str, camera: str = "", when: str = "") -> str:
+        return await self.house.look(camera, question, when)
 
     async def _leaving_brief(self) -> str:
         return await self.house.leaving()

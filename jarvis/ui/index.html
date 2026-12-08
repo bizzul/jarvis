@@ -505,6 +505,12 @@
   let serverVoice = false, actx = null, analyser = null, wave = null, out = null, quiet = false, gen = 0, playing = null, chain = Promise.resolve(), busy = 0, fillers = [], fillersEarly = 4, fillerTimer = 0, hums = 0, lastHum = null;
   // iPhone: quando il microfono è aperto l'audio passa in modalità "chiamata" (volume basso, capsula
   // dell'orecchio) e ci resta. Si dice a iOS quando si registra e quando si ascolta soltanto.
+  let told = 0;
+  function tell(note) {  // un guasto della pagina finisce nel registro di Jarvis: da qui non si vedrebbe mai
+    if (DEMO || Date.now() - told < 5000) return;
+    told = Date.now();
+    fetch('/v1/client/note', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ note, page: location.pathname }) }).catch(() => {});
+  }
   function audioMode(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
   audioMode('playback');
   function audio() {
@@ -514,7 +520,7 @@
       out = actx.createGain(); out.gain.value = quiet ? 0.6 : 1;  // sottovoce: anche il volume scende
       analyser.connect(out); out.connect(actx.destination);
     }
-    if (actx.state === 'suspended') actx.resume();
+    if (actx.state !== 'running') actx.resume().catch(() => {});  // sospeso, o interrotto da un altro suono del dispositivo
     return actx;
   }
   function level() {  // volume istantaneo 0..1, -1 se non sta suonando nulla
@@ -529,7 +535,11 @@
       const src = actx.createBufferSource();
       src.buffer = buf; src.connect(analyser);
       playing = { src, t0: actx.currentTime, dur: buf.duration, offset, len };
-      src.onended = () => { if (playing?.src === src) playing = null; ok(); };
+      const end = () => { clearTimeout(guard); if (playing?.src === src) playing = null; ok(); };
+      // Se il dispositivo ferma l'audio a metà (in auto capita: un avviso, una chiamata), la fine non arriva mai
+      // e la pagina resterebbe a «sto parlando» senza più ascoltare: dopo la durata della frase si va avanti lo stesso.
+      const guard = setTimeout(() => { src.onended = null; try { src.stop(); } catch {} tell('audio fermo a metà frase (contesto ' + actx.state + ')'); audio(); end(); }, (buf.duration + 2.5) * 1000);
+      src.onended = end;
       src.start();
     });
   }
@@ -1472,7 +1482,7 @@
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
     try {
       const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
-        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper, image }), signal: ctl.signal });
+        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper, image, car: CAR }), signal: ctl.signal });
       if (my !== turn) return;
       if (r.status === 401) { setState('idle'); return gate(); }
       if (!r.ok) throw new Error(r.status);
@@ -2153,8 +2163,49 @@
       stream.getTracks().forEach((t) => t.stop()); live = null; audioMode('playback');
       return L.closed ? undefined : record();
     }
-    const buf = new Uint8Array(2048);
+    const buf = new Uint8Array(2048), exact = new Float32Array(2048);
     let mr = null, chunks = [], armed = 0, spoke = 0, quietSince = 0, floor = 0.02, frames = 0, sung = 0, loud = 0, deaf = 0, busyStt = false, lastVoice = performance.now();
+    // Il microfono può morire restando «acceso»: il dispositivo lo toglie alla pagina (in auto capita), la traccia
+    // si chiude o tace del tutto, il contesto audio si ferma. Da fuori sembra che Jarvis ascolti e non senta niente.
+    // Qui lo si nota e lo si riapre; se non si riapre, la conversazione si chiude e lo dice.
+    let mutedSince = 0, haltSince = 0, zeroSince = 0, zeroOk = false, revives = 0, reviving = false, lastRevive = 0;
+    const fail = (why) => { tell('microfono chiuso: ' + why); L.stop(); sayNote('Il microfono si è fermato: tocca per riprendere a parlare.'); };
+    const revive = async (why) => {
+      if (reviving || L.closed) return;
+      if (++revives > 3) return fail(why + ', riaperto già 3 volte');
+      reviving = true; lastRevive = performance.now(); tell('microfono riaperto: ' + why);
+      try {
+        const fresh = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        if (L.closed) return fresh.getTracks().forEach((t) => t.stop());
+        if (mr) { mr.ondataavailable = mr.onstop = null; try { mr.stop(); } catch {} mr = null; }
+        src?.disconnect(); stream.getTracks().forEach((t) => t.stop());
+        stream = fresh; wire(ear.context); mutedSince = zeroSince = 0; arm();
+        if (state === 'listening') lastVoice = performance.now();
+      } catch (err) { fail(why + ', non si riapre (' + (err?.name || err) + ')'); }
+      finally { reviving = false; }
+    };
+    const healthy = (now) => {  // false: in questo giro non si ascolta
+      if (reviving) return false;
+      const track = stream.getAudioTracks()[0], ctx = ear.context;
+      if (ctx.state !== 'running') {  // contesto fermo: l'orecchio legge sempre lo stesso pezzo
+        if (!haltSince) { haltSince = now; ctx.resume().catch(() => {}); }
+        else if (now - haltSince > 6000) fail('contesto audio ' + ctx.state);
+        return false;
+      }
+      haltSince = 0;
+      if (!track || track.readyState !== 'live') { revive('traccia chiusa'); return false; }
+      if (track.muted) { mutedSince = mutedSince || now; if (now - mutedSince > 4000) revive('traccia muta'); return false; }
+      mutedSince = 0;
+      // Un microfono vero non dà mai zero esatto a lungo; uno tolto alla pagina sì. Dove invece lo zero è normale
+      // (lo si vede se dopo averlo riaperto è ancora zero) non si controlla più.
+      if (!zeroOk && state === 'listening' && ear.getFloatTimeDomainData) {
+        ear.getFloatTimeDomainData(exact);
+        if (exact.some((v) => v !== 0)) zeroSince = 0;
+        else if (!zeroSince) zeroSince = now;
+        else if (now - zeroSince > 12000) { if (lastRevive && now - lastRevive < 40000) zeroOk = true; else revive('silenzio assoluto da 12 secondi'); zeroSince = 0; }
+      }
+      return true;
+    };
     const arm = () => {  // registratore nuovo: tiene solo gli ultimi secondi, così la frase parte dall'inizio
       const c = chunks = [], old = mr;
       if (old) { old.ondataavailable = old.onstop = null; try { old.stop(); } catch {} }
@@ -2179,8 +2230,9 @@
     $('mic').setAttribute('aria-pressed', 'true');
     setState('listening'); setText($('heard'), ''); sayNote(''); arm();
     const timer = setInterval(async () => {
-      if (busyStt || !mr) return;
+      if (busyStt) return;
       const now = performance.now();
+      if (!healthy(now) || !mr) return;
       if (state === 'idle') { setState('listening'); deaf = now + 350; lastVoice = now; arm(); }  // Jarvis ha finito: tocca di nuovo a te
       ear.getByteTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += (v - 128) ** 2;
@@ -2215,7 +2267,7 @@
         if (!r.ok) throw new Error(r.status);
         const { text } = await r.json();
         if (L.closed) return;
-        if (text) send(text, whisper); else setState('listening');
+        if (text) { revives = 0; send(text, whisper); } else setState('listening');
       } catch { if (!L.closed) { setState('listening'); sayNote('Non sono riuscito a capire l\'audio.'); } }
       finally { busyStt = false; if (!L.closed) arm(); }
     }, 60);

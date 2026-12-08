@@ -27,6 +27,7 @@ class HomeAssistant:
         self.token = token
         self.states: dict[str, dict] = {}
         self.entity_area: dict[str, str] = {}
+        self.entity_entry: dict[str, tuple[str, str]] = {}  # entità -> (integrazione, id della sua configurazione)
         self.ignore: set[str] = set()  # sensori guasti da non riportare (li imposta il server)
         self.voice_players: set[str] = set()  # i media player degli speaker vocali: ci suona la voce di Jarvis
         self.listeners: list[Listener] = []
@@ -135,6 +136,7 @@ class HomeAssistant:
         areas = {a["area_id"]: a["name"] for a in r[1]}
         dev_area = {d["id"]: d.get("area_id") for d in r[2]}
         self.entity_area = {}
+        self.entity_entry = {e["entity_id"]: (e.get("platform") or "", e.get("config_entry_id") or "") for e in r[3]}
         for e in r[3]:
             area_id = e.get("area_id") or dev_area.get(e.get("device_id"))
             if area_id in areas:

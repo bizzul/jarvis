@@ -30,7 +30,7 @@ from .google_auth import Link as GoogleLink
 from .hush import Hush
 from .media import Video
 from .memory import Memory
-from .pairing import Pairing
+from .pairing import Pairing, device_name
 from .reminders import Reminders
 from .routines import Routines
 from .tools import ToolBox
@@ -305,6 +305,12 @@ class ConverseIn(BaseModel):
     audio_tags: bool | None = None  # il client sa pronunciare le indicazioni [tra quadre]
     whisper: bool | None = None  # la persona ha sussurrato (lo misura l'interfaccia dal microfono)
     image: str = ""  # una foto allegata dall'app, JPEG in base64
+    car: bool = False  # la richiesta arriva dalla pagina dell'auto (/car)
+
+
+class ClientNote(BaseModel):
+    note: str
+    page: str = ""
 
 
 class TtsIn(BaseModel):
@@ -617,8 +623,9 @@ async def visitor_test(door: str = "Ingresso", speak: bool = False) -> dict:
 
 
 @app.post("/v1/converse", dependencies=[Depends(auth)])
-async def converse(body: ConverseIn) -> StreamingResponse:
+async def converse(body: ConverseIn, request: Request) -> StreamingResponse:
     bus = state["brain"].bus
+    in_car = body.car or "Tesla" in request.headers.get("user-agent", "")  # il browser dell'auto si presenta da solo
 
     async def gen():
         full = ""
@@ -646,6 +653,7 @@ async def converse(body: ConverseIn) -> StreamingResponse:
             if image is not None and (len(image) > 4_000_000 or not image.startswith(b"\xff\xd8")):
                 image = None  # troppo grande o non è un JPEG: si risponde senza la foto
         state["brain"].typed = bool(body.client)  # arriva da una pagina di Jarvis, non da uno speaker: niente riconoscimento della voce
+        state["brain"].car = in_car  # vale per questa frase sola: il contesto lo legge e lo toglie
         stream = state["brain"].converse(body.text, body.room, image)
         stream = stream if tags else strip_tags_stream(stream)
         try:
@@ -724,6 +732,13 @@ async def tts(body: TtsIn) -> StreamingResponse:
             yield chunk
 
     return StreamingResponse(gen(), media_type="audio/mpeg")
+
+
+@app.post("/v1/client/note", dependencies=[Depends(auth)])
+async def client_note(body: ClientNote, request: Request) -> dict:
+    """Una pagina segnala un guasto suo (il microfono che si ferma, l'audio che non parte): finisce nel registro, per capirlo dopo."""
+    log.warning("pagina %s (%s): %s", body.page[:40], device_name(request.headers.get("user-agent", "")), body.note[:300])
+    return {"ok": True}
 
 
 @app.post("/v1/stt", dependencies=[Depends(auth)])

@@ -250,8 +250,25 @@ class Brain:
                 return "Chi parla: voce non riconosciuta, potrebbe essere un ospite (non dare per scontato che sia il padrone di casa)"
         return ""
 
+    def _in_car(self) -> str:
+        """Chi parla è in auto, davanti allo schermo della Tesla: dove si trova l'auto e come rispondergli."""
+        st, s, facts = self.tools.ha.states, self.s, []
+        where = st.get(s.car_location_entity, {}).get("state")
+        if where not in (None, "", "unknown", "unavailable"):
+            facts.append("è a casa (ferma in garage o nel vialetto)" if where == "home" else "è fuori casa" if where == "not_home" else f"è in zona {where}")
+        for eid, unit in ((s.car_battery_entity, "% di batteria"), (s.car_range_entity, " km di autonomia")):
+            try:
+                facts.append(f"{float(st.get(eid, {}).get('state')):.0f}{unit}")
+            except (TypeError, ValueError):
+                pass
+        return ("Da dove parla: dalla Tesla, sullo schermo dell'auto (non da una stanza di casa)" + (". L'auto " + ", ".join(facts) if facts else "") + ". "
+                "Può essere alla guida: rispondi breve e tutto a voce, niente elenchi, video o cose da guardare. «Qui» per lui è l'auto "
+                "(clima, autonomia, strada, impegni); luci, musica e TV sono quelle di casa, da lontano: se non dice la stanza e non è ovvia, chiedila.")
+
     def _context(self, text: str, room: str, new_session: bool) -> str:
         lines = [f"Ora: {self.now():%A %d %B %Y, %H:%M}", f"Stanza: {room or 'sconosciuta'}"]
+        if self.__dict__.pop("car", False):  # parla dallo schermo dell'auto: non è in nessuna stanza
+            lines[1] = self._in_car()
         if (talk := VERBOSITY.get(self.memory.get("verbosity") or "3", ("", ""))[1]):
             lines.append("Quanto parlare (l'ha scelto lui nelle impostazioni, vale più delle indicazioni generali): " + talk)
         if (who := self._speaker(room)):
