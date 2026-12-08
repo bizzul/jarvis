@@ -594,7 +594,7 @@ EXTRA_TOOLS = [
     ),
     _tool("diary", "Il diario di Jarvis: cosa ha fatto da solo o su richiesta (comandi alla casa, porte, avvisi, frasi dette).", {"hours": {"type": "number", "description": "Quante ore indietro (predefinito 24)."}}, []),
     _tool("grill_status", "Stato della griglia: temperatura, sonde, pellet.", {}, []),
-    _tool("air_status", "Umidità stanza per stanza e ventilazione.", {}, []),
+    _tool("air_status", "Umidità stanza per stanza, ventilazione e umidificatore della sala (stato, target, acqua, e se lo regola l'automazione di Home Assistant).", {}, []),
     _tool("jarvis_costs", "Quanto costa Jarvis: stima della spesa per i modelli e caratteri di voce, per giorno e per modello.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),
     _tool("automations_check", "Collaudo delle automazioni di casa create da Jarvis in Home Assistant (jarvis_*): dice quali sono spente o usano sensori spariti o senza valore da giorni.", {}, []),
     _tool("energy_week", "Consumi di energia degli ultimi giorni: casa, pompa di calore e auto, divisi tra tariffa alta e bassa, con la spesa stimata e il risparmio della ricarica in tariffa bassa.", {"days": {"type": "integer", "description": "Quanti giorni indietro (predefinito 7)."}}, []),

@@ -180,7 +180,7 @@ class More:
     # ---------- Aria ----------
 
     async def _air_tick(self) -> None:
-        """L'aria la regola già Node-RED (ventilazione e umidificatore): qui solo l'avviso se una stanza resta troppo umida."""
+        """La ventilazione la regola Node-RED, l'umidificatore della sala l'automazione HA umidificatore_sala_controllo: qui solo l'avviso se una stanza resta troppo umida."""
         s = self.s
         for room, e in self._humidity().items():
             v = self.r._number(e)
@@ -207,7 +207,17 @@ class More:
     def air(self) -> str:
         vals = {room: self.r._number(e) for room, e in self._humidity().items()}
         fan = self.ha.states.get(self.s.ventilation_entity, {})
-        return "umidità: " + ", ".join(f"{r} {v:.0f}%" for r, v in vals.items() if v is not None) + f"; ventilazione {fan.get('state', '?')} al {fan.get('attributes', {}).get('percentage', '?')}%"
+        s = self.s
+        hum = self.ha.states.get(s.humidifier_entity, {})
+        ha = hum.get("attributes", {})
+        auto = self.r._state(s.humidifier_auto_entity) == "on"
+        water = self.r._state(s.humidifier_water_entity)
+        umid = (f"; umidificatore sala {hum.get('state', '?')} ({ha.get('mode', '?')}, target {ha.get('humidity', '?')}%, acqua {water or '?'}), "
+                + ("regolato in automatico da Home Assistant (automazione umidificatore_sala_controllo: acceso sotto target-3, spento al target, "
+                   "con serbatoio vuoto, fuori stagione di riscaldamento o con la ventilazione oltre il livello 2; Sleep di notte)"
+                   if auto else "automatico spento (input_boolean.auto_humidifier): si comanda a mano"))
+        return ("umidità: " + ", ".join(f"{r} {v:.0f}%" for r, v in vals.items() if v is not None)
+                + f"; ventilazione {fan.get('state', '?')} al {fan.get('attributes', {}).get('percentage', '?')}%" + umid)
 
     # ---------- Cose da fare dette di passaggio ----------
 

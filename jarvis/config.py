@@ -208,11 +208,21 @@ class Settings(BaseSettings):
     coffee_lead_minutes: int = 10
     coffee_off_minutes: int = 60  # se resta accesa senza far niente, si spegne
     alarm_entity: str = "sensor.omar_s_eight_sleep_side_next_alarm"
-    # Aria: la ventilazione e l'umidificatore li regola Node-RED; Jarvis avvisa solo se una stanza resta troppo umida
+    # Aria: la ventilazione la regola Node-RED (flusso "VMC + HUM"); l'umidificatore della sala (Smartmi) lo regola
+    # l'automazione HA automation.umidificatore_sala_controllo (dall'8.12.2026, prima stava in Node-RED).
+    # Logica: lavora solo con input_boolean.auto_humidifier acceso; riferimento umidità Homematic sala;
+    # target input_number.target_humidity_normal (o _boost con input_boolean.humidity_boost); si accende sotto
+    # target-3 e si spegne al target; si spegne anche con serbatoio vuoto, fuori stagione di riscaldamento (ott-apr,
+    # salvo boost) o con la VMC oltre il livello 2 (>66%); modalità Sleep quando omar_status = sleeping.
+    # Jarvis non lo comanda da solo: lo legge e avvisa solo se una stanza resta troppo umida.
     humidity_sensors: dict[str, str] = {}  # stanza -> sensore; vuoto = quelli che la casa ha, uno per stanza
     humidity_high: float = 68.0
     humidity_minutes: int = 40
     ventilation_entity: str = "fan.comfoairq"
+    humidifier_entity: str = "humidifier.zhimi_ca6_e36e_humidifier"
+    humidifier_auto_entity: str = "input_boolean.auto_humidifier"
+    humidifier_water_entity: str = "sensor.zhimi_ca6_e36e_water_level"
+    humidifier_automation: str = "automation.umidificatore_sala_controllo"
     # Dollari per milione di gettoni: [ingresso, uscita, lettura dalla cache]. Per il riepilogo dei costi, da aggiornare se cambiano.
     model_prices: dict[str, list[float]] = {
         "claude-sonnet-5-5": [2.0, 10.0, 0.10], "claude-opus-5-5": [4.0, 20.0, 0.20], "claude-haiku-5-5": [0.10, 0.50, 0.01],
