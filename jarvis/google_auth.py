@@ -33,6 +33,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+SEND = "https://www.googleapis.com/auth/gmail.send"  # inviare, e nient'altro: non cancella né modifica
 
 
 def _ssl() -> ssl.SSLContext:
@@ -103,7 +104,7 @@ class Link:
             "client_id": client["client_id"],
             "redirect_uri": self.redirect,
             "response_type": "code",
-            "scope": SCOPE,
+            "scope": f"{SCOPE} {SEND}",
             "access_type": "offline",
             "prompt": "consent select_account",  # sceglie ogni volta quale casella: se ne collegano più d'una
             "state": state,
@@ -150,7 +151,8 @@ class Link:
         except (urllib.error.URLError, OSError, KeyError, ValueError):
             raise RuntimeError("Permesso dato, ma Gmail non risponde: riprova tra poco.") from None
         name = re.sub(r"[^a-z0-9@._-]", "_", address)[:120]
-        _write(self.data_dir / "google" / f"{name}.json", {**client, "refresh_token": token["refresh_token"], "address": address})
+        _write(self.data_dir / "google" / f"{name}.json", {**client, "refresh_token": token["refresh_token"], "address": address,
+                                                               "scopes": token.get("scope") or ""})
         return address
 
     def unlink(self, address: str) -> bool:

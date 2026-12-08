@@ -9,6 +9,8 @@ import re
 import logging
 import secrets
 import time
+
+import aiohttp
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -31,6 +33,7 @@ from .google_auth import Link as GoogleLink
 from .hush import Hush
 from .media import Video
 from .memory import Memory
+from .net import session as net_session
 from .pairing import Pairing, device_name
 from .reminders import Reminders
 from .routines import Routines
@@ -1456,7 +1459,7 @@ async def google_callback(state_: str = Query("", alias="state"), code: str = ""
         return _google_page("Gmail non collegata", str(err)[:300], back)
     state["brain"].tools.mail.reset()
     log.info("una casella Gmail collegata dalla pagina delle impostazioni")
-    return RedirectResponse(f"{back}/settings#posta", 303) if back else _google_page("Gmail collegata", "Jarvis ora può leggere la posta, in sola lettura.", "")
+    return RedirectResponse(f"{back}/settings#posta", 303) if back else _google_page("Gmail collegata", "Jarvis ora può leggere la posta e, se hai dato il permesso, inviare dopo il tuo sì.", "")
 
 
 @app.post("/v1/google/unlink", dependencies=[Depends(auth)])
@@ -1593,6 +1596,37 @@ class McpOff(BaseModel):
 def _mcp_entry(name: str) -> None:
     if name not in state["mcp"].entries:
         raise HTTPException(404, "server MCP sconosciuto")
+
+
+MCP_REGISTRY = "https://registry.modelcontextprotocol.io/v0/servers"  # l'elenco pubblico dei server MCP: si cerca lì, niente lista fissa
+
+
+@app.get("/v1/mcp/catalog", dependencies=[Depends(auth)])
+async def mcp_catalog(q: str = Query(min_length=2, max_length=40)) -> dict:
+    """Cerca un servizio nell'elenco pubblico dei server MCP: tornano solo quelli che si collegano con un indirizzo (non quelli da installare)."""
+    try:
+        async with net_session(15) as http, http.get(MCP_REGISTRY, params={"search": q.strip(), "limit": "60"}) as resp:
+            if resp.status != 200:
+                raise HTTPException(502, f"l'elenco dei servizi non risponde ({resp.status})")
+            data = await resp.json()
+    except (aiohttp.ClientError, TimeoutError):
+        raise HTTPException(502, "l'elenco dei servizi non risponde") from None
+    found: dict[str, dict] = {}
+    for item in data.get("servers") or []:
+        srv = item.get("server") or item
+        meta = (item.get("_meta") or {}).get("io.modelcontextprotocol.registry/official") or {}
+        if meta.get("status", "active") != "active":
+            continue
+        for remote in srv.get("remotes") or []:
+            url = str(remote.get("url") or "")
+            if remote.get("type") not in ("streamable-http", "sse") or not url.startswith("https://") or "{" in url:
+                continue
+            key = any(h.get("isRequired") for h in remote.get("headers") or [])
+            short = re.sub(r"[^a-z0-9]", "", str(srv.get("name") or "").rsplit("/", 1)[-1].lower())[:20] or "servizio"
+            found[str(srv.get("name"))] = {"name": short, "title": str(srv.get("title") or srv.get("name") or short)[:60], "by": str(srv.get("name") or "").rsplit("/", 1)[0][:60],
+                                           "about": str(srv.get("description") or "")[:200], "url": url, "key": key}  # l'ultima versione vince
+            break
+    return {"servers": sorted(found.values(), key=lambda x: (x["key"], x["title"].lower()))[:20]}
 
 
 @app.get("/v1/mcp", dependencies=[Depends(auth)])

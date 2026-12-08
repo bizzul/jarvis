@@ -7,6 +7,7 @@ cancella passa solo dopo il suo sì."""
 
 import asyncio
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -38,6 +39,14 @@ def _public(host: str) -> bool:
     except OSError:
         return False
     return bool(found) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in found)
+
+
+def _site(host: str) -> str:
+    """Il nome del sito senza i sottodomini: accounts.google.com -> google.com, www.bbc.co.uk -> bbc.co.uk."""
+    parts = host.lower().lstrip(".").split(".")
+    if len(parts) < 3 or parts[-1].isdigit():
+        return ".".join(parts)
+    return ".".join(parts[-3:] if len(parts[-1]) == 2 and len(parts[-2]) <= 3 else parts[-2:])
 
 
 class Browser:
@@ -262,11 +271,27 @@ class Browser:
         page = await self.page()
         return {"url": page.url, "title": await page.title()}
 
+    def _his(self) -> set[str]:
+        try:
+            return set(json.loads((self.dir / "mine.json").read_text()))
+        except (OSError, ValueError):
+            return set()
+
+    def _used_by_him(self, url: str) -> None:
+        """Un sito su cui ha messo le mani lui dalla pagina: è lì che può essere entrato."""
+        host = urlsplit(url).hostname
+        if host and (site := _site(host)) not in (mine := self._his()):
+            (self.dir / "mine.json").write_text(json.dumps(sorted(mine | {site})))
+
     async def tap(self, x: float, y: float) -> None:
-        await (await self.page()).mouse.click(x, y)
+        page = await self.page()
+        self._used_by_him(page.url)
+        await page.mouse.click(x, y)
 
     async def write(self, text: str) -> None:
-        await (await self.page()).keyboard.type(text)
+        page = await self.page()
+        self._used_by_him(page.url)
+        await page.keyboard.type(text)
 
     async def press(self, key: str) -> None:
         if key not in ("Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "PageDown", "PageUp"):
@@ -277,18 +302,15 @@ class Browser:
         await (await self.page()).mouse.wheel(0, max(-2000, min(2000, dy)))
 
     async def sites(self) -> list[dict]:
-        """I siti che hanno lasciato qualcosa nel profilo (di solito: dove è entrato)."""
+        """I siti su cui lui ha fatto qualcosa dalla pagina e che hanno lasciato dei cookie: di solito, dove è entrato."""
         ctx = await self._context()
-        seen: dict[str, int] = {}
-        for c in await ctx.cookies():
-            host = c["domain"].lstrip(".")
-            host = ".".join(host.split(".")[-2:]) if not host.replace(".", "").isdigit() else host
-            seen[host] = seen.get(host, 0) + 1
-        return [{"site": h, "cookies": n} for h, n in sorted(seen.items())]
+        kept = {_site(c["domain"]) for c in await ctx.cookies()}
+        return [{"site": h} for h in sorted(self._his() & kept)]
 
     async def forget(self, site: str) -> None:
         ctx = await self._context()
-        site = site.strip().lower().lstrip(".")
+        site = _site(site.strip())
         if not site:
             raise Refused("serve il nome del sito")
         await ctx.clear_cookies(domain=re.compile(r"(^|\.)" + re.escape(site) + "$"))
+        (self.dir / "mine.json").write_text(json.dumps(sorted(self._his() - {site})))

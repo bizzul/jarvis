@@ -273,6 +273,7 @@ class Brain:
             lines.append("Quanto parlare (l'ha scelto lui nelle impostazioni, vale più delle indicazioni generali): " + talk)
         if (who := self._speaker(room)):
             lines.append(who)
+        self.tools.turn += 1
         self.tools.said = (text, who.startswith(("Chi parla (riconosciuto", "Chi parla: arriva da una pagina")))
         if self.tools.tasks and (ask := self.tools.tasks.asking):
             lines.append(f"Un compito in sottofondo («{ask['title']}») è fermo e aspetta una sua risposta: «{ask['question']}» "

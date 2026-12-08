@@ -17,13 +17,13 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from email.header import decode_header, make_header
-from email.message import Message
+from email.message import EmailMessage, Message
 from email.utils import parsedate_to_datetime
 from html import unescape
 from pathlib import Path
 
 from .config import Settings
-from .google_auth import token_files
+from .google_auth import SEND, token_files
 from .net import _SSL
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
@@ -145,6 +145,45 @@ class Gmail:
                     continue
                 raise RuntimeError("Gmail chiede di rallentare: riprova tra qualche minuto" if err.code in (403, 429) and "uota" in body else f"Gmail {err.code}: {body[:200]}") from None
         return {}
+
+    def can_send(self) -> bool:
+        """Vero se, collegando la casella, ha dato anche il permesso di inviare."""
+        try:
+            return SEND in str(json.loads(self.path.read_text()).get("scopes") or "").split()
+        except (OSError, ValueError):
+            return False
+
+    def send(self, to: list[str], subject: str, body: str, reply_to: str = "") -> str:
+        """Invia un messaggio di testo da questa casella. Con reply_to resta nella stessa conversazione."""
+        msg = EmailMessage()
+        msg["From"], msg["To"], msg["Subject"] = self.address(), ", ".join(to), subject
+        out: dict = {}
+        if reply_to:
+            first = self._get(f"messages/{reply_to}", [("format", "metadata"), ("metadataHeaders", "Message-ID"), ("metadataHeaders", "References")])
+            head = self._headers(first)
+            if head.get("message-id"):
+                msg["In-Reply-To"] = head["message-id"]
+                msg["References"] = (head.get("references", "") + " " + head["message-id"]).strip()
+            if first.get("threadId"):
+                out["threadId"] = first["threadId"]
+        msg.set_content(body)
+        out["raw"] = base64.urlsafe_b64encode(msg.as_bytes()).decode()
+        req = urllib.request.Request(f"{GMAIL}/messages/send", data=json.dumps(out).encode(),
+                                     headers={"Authorization": f"Bearer {self._token()}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=_SSL) as resp:
+                return str(json.load(resp).get("id") or "")
+        except urllib.error.HTTPError as err:
+            body = err.read()[:300].decode("utf-8", "replace")
+            if err.code == 403:
+                raise RuntimeError("Gmail non lascia inviare da questa casella: va ricollegata dalle impostazioni, dando anche il permesso di invio") from None
+            raise RuntimeError(f"Gmail {err.code}: {body[:200]}") from None
+
+    def sender(self, message_id: str) -> tuple[str, str]:
+        """A chi rispondere e con che oggetto: solo le intestazioni, non il testo."""
+        head = self._headers(self._get(f"messages/{message_id}", [("format", "metadata"), ("metadataHeaders", "From"), ("metadataHeaders", "Reply-To"), ("metadataHeaders", "Subject")]))
+        subject = _text(head.get("subject"))
+        return email.utils.parseaddr(head.get("reply-to") or head.get("from", ""))[1], subject if subject.lower().startswith("re:") else f"Re: {subject}"
 
     @staticmethod
     def _headers(msg: dict) -> dict[str, str]:
@@ -414,7 +453,8 @@ class Mail:
         """Per la pagina delle impostazioni: mai password né permessi."""
         pages = self._imap_files()
         return [
-            {"address": a, "kind": "gmail" if isinstance(b, Gmail) else "imap", "removable": isinstance(b, Gmail) or a in pages}
+            {"address": a, "kind": "gmail" if isinstance(b, Gmail) else "imap", "removable": isinstance(b, Gmail) or a in pages,
+             "send": isinstance(b, Gmail) and b.can_send()}
             for a, b in self.boxes().items()
         ]
 
@@ -476,6 +516,53 @@ class Mail:
             got = list(pool.map(one, chosen.items()))
         rows = sorted((r for g in got if not isinstance(g, str) for r in g), key=lambda r: -r[0])
         return NOTICE + ("\n".join([r for _, r in rows[:limit]] + [g for g in got if isinstance(g, str)]) or "nessun messaggio")
+
+    # ---------- Invio: prima una bozza che lui sente e approva, poi l'invio in un turno successivo ----------
+
+    def draft(self, turn: int, to: "list[str]", subject: str, body: str, account: str = "", reply_to: str = "") -> str:
+        boxes = {a: b for a, b in self.boxes().items() if isinstance(b, Gmail) and b.can_send()}
+        if not boxes:
+            return ("nessuna casella può inviare. Le caselle Gmail vanno ricollegate una volta dalle impostazioni (sezione Posta, «Collega Gmail») "
+                    "per dare anche il permesso di invio: lo fa lui.")
+        mid = ""
+        if reply_to:
+            address, _, mid = reply_to.strip().rpartition(":")
+            account = account or address
+        want = account.strip().lower()
+        chosen = [a for a in boxes if want in a] if want else list(boxes)
+        if want and not chosen and any(want in a for a in self.boxes()):
+            return f"la casella «{account}» è collegata in sola lettura: per inviare da lì va ricollegata dalle impostazioni (lo fa lui). Possono inviare: {', '.join(boxes)}."
+        if len(chosen) != 1:
+            return f"da quale casella? Possono inviare: {', '.join(boxes)}. Chiediglielo e riprova con account."
+        box = boxes[chosen[0]]
+        if mid:
+            back_to, back_subject = box.sender(mid)
+            to, subject = to or ([back_to] if back_to else []), subject or back_subject
+        to = [t.strip() for t in to if t.strip()]
+        if not to or any(not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}", t) for t in to) or len(to) > 5:
+            return "destinatari non validi: servono da uno a cinque indirizzi email completi. Se non conosci l'indirizzo, chiediglielo: non inventarlo."
+        if not subject.strip() or not body.strip():
+            return "servono oggetto e testo"
+        now = time.time()
+        self._drafts = {k: v for k, v in getattr(self, "_drafts", {}).items() if now - v["at"] < 1800}
+        did = max(self._drafts, default=0) + 1
+        self._drafts[did] = {"at": now, "turn": turn, "box": chosen[0], "to": to, "subject": subject.strip()[:200], "body": body.strip()[:8000], "reply": mid}
+        return (f"bozza {did} pronta, NON ancora inviata. Da: {chosen[0]}. A: {', '.join(to)}. Oggetto: {subject.strip()[:200]}.\n"
+                "Adesso digli a chi va e leggigli il testo così com'è, poi chiedigli se mandarla. La mandi con mail_send solo dopo che lui, "
+                "in un suo prossimo messaggio, ha detto di sì; se vuole cambiare qualcosa, fai una bozza nuova.")
+
+    def send(self, turn: int, draft_id: int) -> str:
+        found = getattr(self, "_drafts", {}).get(draft_id)
+        if not found or time.time() - found["at"] > 1800:
+            return "quella bozza non c'è più (durano mezz'ora): rifalla con mail_draft"
+        if turn <= found["turn"]:
+            return "non inviata: la bozza è di questo stesso turno. Prima gliela leggi, poi aspetti il suo sì in un nuovo messaggio."
+        box = self.boxes().get(found["box"])
+        if not isinstance(box, Gmail):
+            return "quella casella non è più collegata"
+        box.send(found["to"], found["subject"], found["body"], found["reply"])
+        del self._drafts[draft_id]
+        return f"inviata a {', '.join(found['to'])} da {found['box']}"
 
     def read(self, message_id: str) -> str:
         boxes = self.boxes()

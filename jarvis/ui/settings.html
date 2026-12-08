@@ -121,10 +121,13 @@
   <details class="sec" id="servizi">
     <summary><b>Servizi collegati</b><span class="st"></span></summary>
     <div class="in">
-      <p class="lead">Tocca una cosa per collegarla: fai il login, dai il permesso e torni qui. I loro strumenti diventano cose che Jarvis sa fare; puoi spegnere quelli che non vuoi.</p>
+      <p class="lead">Tocca una cosa per collegarla: fai il login, dai il permesso e torni qui. I loro strumenti diventano cose che Jarvis sa fare; puoi spegnere quelli che non vuoi. Se non è tra i primi, cercalo per nome nell'elenco pubblico dei servizi: chi lo pubblica è scritto accanto, collega solo quelli di cui ti fidi.</p>
       <h3>Collega con un tocco</h3>
   <div class="tiles" id="tiles"></div>
   <span id="tileErr" class="bad" role="alert"></span>
+      <h3>Cerca un servizio</h3>
+      <form class="row" id="catForm"><input id="catQ" class="grow" placeholder="Nome del servizio: notion, dropbox, github…" aria-label="Servizio da cercare" autocomplete="off" minlength="2" maxlength="40"><button type="submit">Cerca</button></form>
+      <div id="catOut" aria-live="polite"></div>
       <h3>Collegati adesso</h3>
   <div id="list"></div>
       <details class="sub">
@@ -151,7 +154,7 @@
   <details class="sec" id="posta" data-state="gmState">
     <summary><b>Posta</b><span class="st"></span></summary>
     <div class="in">
-      <p class="lead">Jarvis può leggere le tue caselle quando glielo chiedi, anche più d'una insieme: Gmail e Google Workspace con il login Google, le altre con indirizzo e password. Solo leggere: non può inviare, cancellare né segnare come letto.</p>
+      <p class="lead">Jarvis può leggere le tue caselle quando glielo chiedi, anche più d'una insieme: Gmail e Google Workspace con il login Google, le altre con indirizzo e password. Non può cancellare né segnare come letto. Dalle caselle Gmail può anche inviare a nome tuo: prepara il messaggio, te lo legge e lo manda solo dopo il tuo sì. Per l'invio una Gmail già collegata va collegata di nuovo una volta, per dare a Google anche quel permesso.</p>
   <div id="gm" aria-live="polite">
     <div class="row"><b id="gmState">Carico…</b><span id="gmErr" class="bad" role="alert"></span></div>
     <div id="gmSetup" hidden style="margin-top:14px">
@@ -352,7 +355,7 @@
       const li = document.createElement('li'), row = document.createElement('div'), off = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Scollega', className: 'quiet danger' });
       row.className = 'row';
       const name = Object.assign(document.createElement('span'), { className: 'grow', textContent: b.address });
-      name.append(Object.assign(document.createElement('small'), { className: b.error ? 'bad' : '', style: b.error ? '' : 'color:var(--dim)', textContent: b.error ? ' · non si riesce a leggere: ' + (b.kind === 'gmail' ? 'va ricollegata' : b.error) : b.kind === 'gmail' ? ' · login Google' : ' · IMAP' }));
+      name.append(Object.assign(document.createElement('small'), { className: b.error ? 'bad' : '', style: b.error ? '' : 'color:var(--dim)', textContent: b.error ? ' · non si riesce a leggere: ' + (b.kind === 'gmail' ? 'va ricollegata' : b.error) : b.kind === 'gmail' ? (b.send ? ' · login Google · legge e invia' : ' · login Google · solo lettura (ricollegala per inviare)') : ' · IMAP · solo lettura' }));
       off.onclick = gmDo(async () => { if (confirm('Scollegare ' + b.address + '? Jarvis non potrà più leggerla.')) await api('POST', b.kind === 'gmail' ? '/v1/google/unlink' : '/v1/mail/imap/unlink', { address: b.address }); });
       row.append(name); if (b.removable) row.append(off); li.append(row); return li;
     }));
@@ -411,6 +414,32 @@
     } catch (err) { $('tileErr').textContent = err.message; }
     await refresh(true); go('servizi');
   }
+  $('catForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const q = $('catQ').value.trim(), out = $('catOut');
+    if (q.length < 2) return;
+    out.textContent = 'Cerco…';
+    try {
+      const found = (await api('GET', '/v1/mcp/catalog?q=' + encodeURIComponent(q))).servers || [];
+      if (!found.length) { out.textContent = 'Nessun servizio con questo nome che si colleghi con un indirizzo.'; return; }
+      const list = document.createElement('ul'); list.className = 'tools';
+      for (const f of found) {
+        const li = document.createElement('li'), row = document.createElement('div'); row.className = 'row';
+        const name = Object.assign(document.createElement('span'), { className: 'grow' });
+        name.append(Object.assign(document.createElement('b'), { textContent: f.title }), Object.assign(document.createElement('small'), { style: 'color:var(--dim)', textContent: ' · ' + f.by + ' · ' + new URL(f.url).host }),
+          document.createElement('br'), Object.assign(document.createElement('small'), { style: 'color:var(--dim)', textContent: f.about }));
+        const b = Object.assign(document.createElement('button'), { type: 'button', textContent: f.key ? 'Serve una chiave' : 'Collega' });
+        b.setAttribute('aria-label', (f.key ? 'Collega a mano ' : 'Collega ') + f.title);
+        b.onclick = () => {
+          if (!f.key) return connect(f.name, f.url);
+          $('name').value = f.name; $('url').value = f.url; $('auth').value = 'bearer'; $('auth').onchange();
+          $('add').closest('details').open = true; $('secret').focus();
+        };
+        row.append(name, b); li.append(row); list.append(li);
+      }
+      out.replaceChildren(list);
+    } catch (err) { out.textContent = err.message; }
+  };
   function tiles() {
     const boxes = (gmData && gmData.accounts) || [], servers = (mcpData && mcpData.servers) || [];
     const gmail = boxes.filter((b) => b.kind === 'gmail').length, imap = boxes.filter((b) => b.kind === 'imap').length;
