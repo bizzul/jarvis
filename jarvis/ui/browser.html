@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Browser</title>
+<style>
+  :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(255,255,255,.04); --bad: #ff8f8f; --ok: #5adcc8; --warn: #ffd28a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(1100px, 100%); margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 28px; }
+  header b { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; }
+  a { color: var(--dim); text-decoration: none; } a:hover { color: var(--ink); }
+  h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+  h2 { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 500; margin: 30px 0 12px; }
+  p.lead { color: var(--dim); margin: 0 0 8px; max-width: 68ch; }
+  button, input { font: inherit; }
+  button { color: var(--ink); cursor: pointer; border: 1px solid var(--line); background: transparent; border-radius: 99px; padding: 6px 16px; font-size: 14px; }
+  button:focus-visible, input:focus-visible, #view:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  button:disabled { cursor: default; opacity: .5; }
+  button.yes { background: var(--ok); border-color: var(--ok); color: var(--bg); font-weight: 600; }
+  input[type=text], input[type=password], input[type=url] { flex: 1; min-width: 0; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  #err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
+  .ask { border: 1px solid var(--warn); background: rgba(255,210,138,.06); border-radius: 14px; padding: 16px 18px; margin: 18px 0 0; }
+  .ask small { color: var(--warn); letter-spacing: .1em; text-transform: uppercase; font-size: 12px; }
+  .ask p { margin: 6px 0 12px; font-size: 17px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+  .bar label { color: var(--dim); font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  #stage { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #000; position: relative; }
+  #view { display: block; width: 100%; height: auto; aspect-ratio: 1280 / 800; cursor: crosshair; }
+  #idle { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); text-align: center; padding: 20px; background: var(--bg); }
+  #where { color: var(--dim); font-size: 13px; overflow-wrap: anywhere; min-height: 20px; }
+  .row { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 10px 18px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .row span { color: var(--dim); font-size: 13px; }
+  .empty { color: var(--dim); font-size: 14px; }
+  .state { font-size: 13px; color: var(--dim); } .state.busy { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
+  <h1>Browser</h1>
+  <p class="lead">Il browser che Jarvis usa per fare le cose sui siti al posto tuo. Qui vedi cosa sta facendo, entri tu nei siti (le password le scrivi solo tu: vanno dritte al sito, Jarvis non le legge e non le conserva) e dai il tuo sì prima che compri, paghi o invii qualcosa.</p>
+  <div id="err" role="alert"></div>
+  <div id="ask" aria-live="polite"></div>
+
+  <h2>Pagina aperta <span id="state" class="state"></span></h2>
+  <form class="bar" id="goForm">
+    <button type="button" id="back">← Indietro</button>
+    <input type="url" id="url" placeholder="Indirizzo del sito, es. https://www.galaxus.ch" aria-label="Indirizzo da aprire" autocomplete="off" autocapitalize="off">
+    <button type="submit">Vai</button>
+  </form>
+  <div id="stage">
+    <img id="view" alt="La pagina aperta nel browser di Jarvis: tocca un punto per cliccare lì" tabindex="0">
+    <div id="idle">Il browser è chiuso. Scrivi un indirizzo e premi «Vai» per aprirlo.</div>
+  </div>
+  <div id="where"></div>
+  <form class="bar" id="typeForm">
+    <input type="text" id="text" placeholder="Testo da scrivere nel campo che hai toccato" aria-label="Testo da scrivere nella pagina" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button type="submit">Scrivi</button>
+    <button type="button" data-key="Enter">Invio</button>
+    <button type="button" data-key="Tab">Tab</button>
+    <button type="button" data-key="Backspace">Cancella</button>
+    <label><input type="checkbox" id="hide"> Nascondi mentre scrivo</label>
+  </form>
+  <div class="bar"><button type="button" data-wheel="-500">↑ Su</button><button type="button" data-wheel="500">↓ Giù</button><button type="button" id="close">Chiudi il browser</button></div>
+
+  <h2>Accessi salvati</h2>
+  <p class="lead">I siti che hanno lasciato qualcosa nel browser di Jarvis: di solito quelli dove sei entrato. «Dimentica» ti fa uscire da quel sito.</p>
+  <div id="sites"><div class="empty">Si vedono quando il browser è aperto.</div></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const head = () => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) });
+  let state = { open: false }, asked = '', lastShot = '', busyShot = false;
+
+  async function call(method, path, body) {
+    const res = await fetch(path, { method, headers: head(), body: body ? JSON.stringify(body) : undefined });
+    if (!res.ok) {
+      let why = '';
+      try { why = (await res.json()).detail || ''; } catch {}
+      throw new Error(res.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : why || 'Richiesta non riuscita (' + res.status + ')');
+    }
+    return res.json();
+  }
+  const guard = (fn) => async (...a) => { try { await fn(...a); $('err').textContent = ''; } catch (e) { $('err').textContent = e.message; } };
+  const act = (action, more = {}) => call('POST', '/v1/browser/do', { action, ...more }).then(() => { state.open = true; return shot(); });
+
+  async function shot() {
+    if (busyShot || !state.open || document.hidden) return;
+    busyShot = true;
+    try {
+      const res = await fetch('/v1/browser/shot', { headers: head() });
+      if (res.ok) {
+        const url = URL.createObjectURL(await res.blob());
+        $('view').src = url;
+        if (lastShot) URL.revokeObjectURL(lastShot);
+        lastShot = url;
+      }
+    } finally { busyShot = false; }
+  }
+
+  function drawAsk(q) {
+    const key = q ? q.kind + q.question + q.at : '';
+    if (key === asked) return;
+    asked = key;
+    if (!q) return $('ask').replaceChildren();
+    const send = (yes, text = '') => guard(async () => { await call('POST', '/v1/browser/answer', { yes, text }); asked = ''; $('ask').replaceChildren(); })();
+    const kind = { confirm: 'Serve il tuo sì', login: 'Devi entrare tu nel sito', question: 'Una domanda' }[q.kind] || 'Domanda';
+    const kids = [el('small', { textContent: kind + ' · ' + q.title }), el('p', { textContent: q.question })];
+    const bar = el('div', { className: 'bar' });
+    if (q.kind === 'question') {
+      const box = el('input', { type: 'text' }); box.setAttribute('aria-label', 'La tua risposta');
+      const go = el('button', { className: 'yes', type: 'button', textContent: 'Rispondi' });
+      go.onclick = () => box.value.trim() && send(true, box.value.trim());
+      bar.append(box, go);
+    } else {
+      const yes = el('button', { className: 'yes', type: 'button', textContent: q.kind === 'login' ? 'Ho fatto, continua' : 'Sì, fallo' });
+      const no = el('button', { type: 'button', textContent: q.kind === 'login' ? 'Non entro, lascia stare' : 'No, non farlo' });
+      yes.onclick = () => send(true); no.onclick = () => send(false);
+      bar.append(yes, no);
+    }
+    $('ask').replaceChildren(el('div', { className: 'ask' }, ...kids, bar));
+  }
+
+  async function sites() {
+    const got = await call('GET', '/v1/browser?sites=true');
+    $('sites').replaceChildren(...((got.sites || []).length ? got.sites.map((s) => {
+      const x = el('button', { type: 'button', textContent: 'Dimentica' });
+      x.setAttribute('aria-label', 'Dimentica l\'accesso a ' + s.site);
+      x.onclick = guard(async () => { if (!confirm('Uscire da ' + s.site + ' nel browser di Jarvis?')) return; await call('POST', '/v1/browser/forget', { site: s.site }); await sites(); });
+      return el('div', { className: 'row' }, el('b', { textContent: s.site }), x);
+    }) : [el('div', { className: 'empty', textContent: 'Nessun accesso salvato.' })]));
+  }
+
+  async function poll() {
+    state = await call('GET', '/v1/browser');
+    $('idle').hidden = !!state.open; $('idle').style.display = state.open ? 'none' : '';
+    $('state').textContent = state.busy ? '· un compito ci sta lavorando' : state.open ? '· aperto' : '';
+    $('state').className = 'state' + (state.busy ? ' busy' : '');
+    $('where').textContent = state.page ? state.page.title + ' — ' + state.page.url : '';
+    drawAsk(state.question);
+  }
+
+  $('goForm').onsubmit = guard(async (e) => { e.preventDefault(); const u = $('url').value.trim(); if (u) { await act('go', { text: u }); await poll(); } });
+  $('back').onclick = guard(() => act('back'));
+  $('view').onclick = guard(async (e) => {
+    const box = $('view').getBoundingClientRect();
+    await act('tap', { x: (e.clientX - box.left) * 1280 / box.width, y: (e.clientY - box.top) * 800 / box.height });
+  });
+  $('typeForm').onsubmit = guard(async (e) => { e.preventDefault(); const t = $('text').value; if (!t) return; $('text').value = ''; await act('write', { text: t }); });
+  $('hide').onchange = () => { $('text').type = $('hide').checked ? 'password' : 'text'; };
+  document.querySelectorAll('[data-key]').forEach((b) => { b.onclick = guard(() => act('press', { text: b.dataset.key })); });
+  document.querySelectorAll('[data-wheel]').forEach((b) => { b.onclick = guard(() => act('wheel', { y: Number(b.dataset.wheel) })); });
+  $('close').onclick = guard(async () => { await call('POST', '/v1/browser/close'); await poll(); if (lastShot) { URL.revokeObjectURL(lastShot); lastShot = ''; $('view').removeAttribute('src'); } });
+
+  guard(async () => { await poll(); if (state.open) await sites(); })();
+  setInterval(guard(poll), 2500);
+  setInterval(() => shot().catch(() => {}), 1200);
+  setInterval(() => { if (state.open && !document.hidden) sites().catch(() => {}); }, 30000);
+})();
+</script>
+</body>
+</html>

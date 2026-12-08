@@ -623,16 +623,57 @@ TASK_TOOLS = [
         "«informati su…», «studiami…», e ogni volta che per rispondere bene servirebbero molte ricerche: per una domanda semplice rispondi "
         "subito con web_search. A lavoro finito gli dici tu l'esito, e il rapporto resta nella pagina «Compiti». Chi farà il lavoro non "
         "ricorderà questa conversazione e avrà solo la ricerca in rete: in what scrivi tutto ciò che serve. Non può toccare la casa né "
-        "eseguire comandi su altri computer.",
+        "eseguire comandi su altri computer. Con act può agire sui siti al posto suo.",
         {
             "what": {"type": "string", "description": "L'appunto completo: cosa vuole sapere e perché, cosa conta per lui (prezzo, misure, paese, "
                      "marche che ha già, ciò che ha escluso), i dati di casa che servono, e che forma deve avere la risposta."},
             "title": {"type": "string", "description": "Titolo corto: 'Confronto pompe di calore'."},
+            "act": {"type": "boolean", "description": "true quando c'è da FARE qualcosa su un sito, non solo da leggere: prenotare, compilare un modulo, "
+                    "mettere nel carrello e comprare, disdire, scaricare un documento dal suo account. Il lavoro si fa con il browser di Jarvis, dove "
+                    "restano gli accessi che lui ha fatto; prima di ogni passo che non torna indietro gli viene chiesto il sì, e se serve entrare "
+                    "in un sito lo fa lui dalla pagina «Browser». In what scrivi anche i dati che servono (date, persone, taglia, indirizzo, tetto di spesa)."},
         },
         ["what"],
     ),
+    _tool("task_answer", "Passa al compito in sottofondo la risposta di lui alla domanda che il compito ha fatto (la trovi nel contesto: «Un compito aspetta…»). "
+          "Solo con parole sue di questo turno: non decidere tu al posto suo, e se non è chiaro a cosa risponde, chiediglielo.",
+          {"yes": {"type": "boolean", "description": "true se ha detto sì (o che ha fatto l'accesso), false se ha detto no."},
+           "text": {"type": "string", "description": "La sua risposta a parole, se ha aggiunto qualcosa o se era una domanda aperta."}}, ["yes"]),
     _tool("task_list", "I compiti lunghi degli ultimi giorni: in corso, finiti, e cosa gli hai detto alla fine.", {}, []),
     _tool("task_read", "Il rapporto completo di un compito finito, per rispondere alle sue domande su quel lavoro.", {"task_id": {"type": "integer"}}, ["task_id"]),
+]
+_BLOCKS = {"type": "array", "description": "Il contenuto, in ordine.", "items": {"type": "object", "properties": {
+    "kind": {"type": "string", "enum": ["text", "table"]},
+    "heading": {"type": "string", "description": "Titoletto del blocco (in un foglio: il nome della scheda)."},
+    "body": {"type": "string", "description": "Solo text: uno o più paragrafi, separati da una riga vuota. Testo semplice."},
+    "columns": {"type": "array", "items": {"type": "string"}, "description": "Solo table: le intestazioni."},
+    "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Solo table: una riga per voce; i numeri scritti semplici (1250.50), senza valuta nella cella."}},
+    "required": ["kind"]}}
+FILE_TOOLS = [
+    _tool("file_make", "Prepara un file vero da scaricare: un documento in PDF o Word (lettera, riassunto, piano, elenco) o un foglio di calcolo Excel "
+          "(tabelle, conti, confronti). Usalo quando chiede «fammi un PDF», «scrivimi un documento», «mettimelo in un foglio», «preparami una lettera». "
+          "Il file resta nella pagina «Compiti» e il link arriva sul suo telefono. Per trasformare in file un rapporto già scritto passa solo task_id.",
+          {"title": {"type": "string", "description": "Il titolo del documento: diventa anche il nome del file."},
+           "kind": {"type": "string", "enum": ["pdf", "word", "sheet"], "description": "pdf da leggere o stampare, word se lo vuole modificare, sheet per tabelle e conti."},
+           "blocks": _BLOCKS,
+           "task_id": {"type": "integer", "description": "Al posto di blocks: il numero del compito finito di cui fare il file."}},
+          ["title", "kind"]),
+]
+BROWSER_TOOLS = [
+    _tool("browser_open", "Apre un indirizzo nel browser di Jarvis e ritorna la pagina come la vede uno screen reader, con un riferimento [ref=…] per ogni elemento.",
+          {"url": {"type": "string"}}, ["url"]),
+    _tool("browser_look", "Rilegge la pagina aperta (dopo un'attesa, o quando un riferimento non vale più).", {}, []),
+    _tool("browser_click", "Clicca un elemento della pagina e ritorna la pagina dopo il clic.", {"ref": {"type": "string", "description": "Il riferimento dell'elemento, es. e12."}}, ["ref"]),
+    _tool("browser_type", "Scrive in un campo della pagina (sostituisce quello che c'era). Mai password, codici o numeri di carta: quelli li mette lui.",
+          {"ref": {"type": "string"}, "text": {"type": "string"}, "enter": {"type": "boolean", "description": "true per premere Invio dopo aver scritto (una ricerca)."}}, ["ref", "text"]),
+    _tool("browser_select", "Sceglie una voce in un menu a tendina.", {"ref": {"type": "string"}, "value": {"type": "string", "description": "Il testo della voce."}}, ["ref", "value"]),
+    _tool("browser_back", "Torna alla pagina precedente.", {}, []),
+    _tool("browser_ask", "Si ferma e chiede a lui, poi aspetta la risposta (fino a mezz'ora). kind confirm: il suo sì prima di un passo che non torna indietro "
+          "(comprare, pagare, inviare, prenotare, cancellare): scrivi cosa stai per fare, su che sito e la cifra esatta letta sulla pagina; il sì vale per "
+          "quel passo solo. kind login: il sito chiede di entrare, un codice o un controllo anti-robot, e lo deve fare lui dalla pagina «Browser». "
+          "kind question: ti manca un dato per andare avanti.",
+          {"kind": {"type": "string", "enum": ["confirm", "login", "question"]}, "question": {"type": "string", "description": "Una o due frasi chiare, da dire a voce."}},
+          ["kind", "question"]),
 ]
 WATCH_TOOLS = [
     _tool(
@@ -660,7 +701,7 @@ WATCH_TOOLS = [
 CONVERSATION_TOOLS = [MUSIC, LOCAL_MUSIC, YOUTUBE, CHOICES, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
-_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *SHOP_TOOLS, *EXTRA_TOOLS, *TASK_TOOLS, *WATCH_TOOLS, TASK_REPORT, SPEAK, CHECK_REPORT)}
+_SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *SHOP_TOOLS, *EXTRA_TOOLS, *TASK_TOOLS, *FILE_TOOLS, *BROWSER_TOOLS, *WATCH_TOOLS, TASK_REPORT, SPEAK, CHECK_REPORT)}
 
 
 class ToolBox:
@@ -675,6 +716,8 @@ class ToolBox:
         self.live = None  # Live: video in diretta e voce al campanello (lo collega il server)
         self.house = None  # House: lo collega il server
         self.tasks = None  # Tasks: compiti lunghi e controlli ricorrenti (lo collega il server)
+        self.browser = self.files = None  # Browser e Files: li collega il server
+        self.said: tuple[str, bool] = ("", False)  # l'ultima frase di lui e se chi parla è riconosciuto: la scrive il cervello a ogni turno
         self.task_out: dict | None = None  # l'esito del compito lungo in corso
         self.report: tuple[str, float] | None = None  # l'esito dell'ultimo controllo fatto più tardi
         self.friend = None  # Friend: ritratto e fili aperti (lo collega Background)
@@ -762,8 +805,66 @@ class ToolBox:
     def _skill_off(self, skill_id: str) -> str:
         return "" if self.tasks and self.skills.on(skill_id) else "questa skill è spenta: si accende nella pagina Skill"
 
-    async def _task_start(self, what: str, title: str = "") -> str:
-        return self._skill_off("tasks") or self.tasks.start(what, title)
+    async def _task_start(self, what: str, title: str = "", act: bool = False) -> str:
+        return self._skill_off("tasks") or self.tasks.start(what, title, act)
+
+    async def _task_answer(self, yes: bool, text: str = "") -> str:
+        said, known = self.said
+        if not known:
+            return "non passata: la voce non è riconosciuta. Deve rispondere lui, a voce da uno speaker che lo riconosce o dalla pagina «Browser»."
+        return self.tasks.answer(bool(yes), text or said)
+
+    async def _file_make(self, title: str, kind: str, blocks: list[dict] | None = None, task_id: int = 0) -> str:
+        if self.files is None:
+            return "i file non sono disponibili"
+        if task_id:
+            found = self.tasks.report(task_id) if self.tasks else None
+            if not found or not found.get("doc"):
+                return "quel compito non ha un rapporto da trasformare in file"
+            doc = found["doc"]
+            src = [[str(x.get("title") or ""), str(x.get("url") or "")] for x in doc.get("sources") or [] if isinstance(x, dict)]
+            blocks = [{"kind": "text", "heading": "In breve", "body": doc.get("verdict") or ""}, *(doc.get("blocks") or []),
+                      *([{"kind": "table", "heading": "Fonti", "columns": ["Titolo", "Indirizzo"], "rows": src}] if src else [])]
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        made = await self.files.make(title, kind, blocks or [], f"{datetime.now(ZoneInfo(self.s.timezone)):%d.%m.%Y}")
+        sent = ""
+        if self.s.notify_service and self.s.public_url:
+            url = f"{self.s.public_url.rstrip('/')}/tasks#f{made['id']}"
+            try:
+                await self.ha.call_service("notify", self.s.notify_service, {"title": "Jarvis: file pronto", "message": made["name"],
+                                                                             "data": {"url": url, "clickAction": url, "tag": f"file-{made['id']}"}})
+                sent = " e il link è sul suo telefono"
+            except Exception as err:  # noqa: BLE001
+                log.warning("notifica del file non inviata: %s", err)
+        return f"file pronto: «{made['name']}». È nella pagina «Compiti», sotto «File»{sent}. Diglielo in una frase."
+
+    async def _browser_open(self, url: str) -> str:
+        async with self.browser.turn:
+            return await self.browser.go(url)
+
+    async def _browser_look(self) -> str:
+        async with self.browser.turn:
+            return await self.browser.look()
+
+    async def _browser_click(self, ref: str) -> str:
+        async with self.browser.turn:
+            return await self.browser.click(ref)
+
+    async def _browser_type(self, ref: str, text: str, enter: bool = False) -> str:
+        async with self.browser.turn:
+            return await self.browser.type(ref, text, enter)
+
+    async def _browser_select(self, ref: str, value: str) -> str:
+        async with self.browser.turn:
+            return await self.browser.select(ref, value)
+
+    async def _browser_back(self) -> str:
+        async with self.browser.turn:
+            return await self.browser.back()
+
+    async def _browser_ask(self, kind: str, question: str) -> str:
+        return await self.tasks.ask(kind, question)
 
     async def _task_list(self) -> str:
         return self._skill_off("tasks") or self.tasks.listing()

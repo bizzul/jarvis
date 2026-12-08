@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     bg_effort: str = "medium"
     portrait_model: str = ""  # chi riscrive ogni notte il ritratto di lui e i fili aperti; vuoto = lo stesso che conversa
     web_search: bool = True
+    # Browser di Jarvis (Chromium sul server): PDF, azioni sui siti dentro un compito, accessi salvati nel profilo.
+    browser_locale: str = "it-CH"
+    browser_blocked: str = "mail.google.com,web.whatsapp.com"  # siti che non si aprono dal browser: posta e messaggi hanno le loro regole
     local_url: str = "http://192.168.2.137:8765"  # indirizzo di Jarvis in casa: Home Assistant viene qui a prendere l'audio da far suonare
     public_url: str = ""  # indirizzo https da fuori casa (tunnel): serve a chi si collega senza la pagina, es. l'orologio
 

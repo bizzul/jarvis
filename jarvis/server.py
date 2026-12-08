@@ -1,6 +1,7 @@
 """API HTTP: l'integrazione Home Assistant manda qui il testo riconosciuto e riceve la risposta in streaming."""
 
 import asyncio
+import importlib.util
 import base64
 import io
 import json
@@ -38,6 +39,8 @@ from .chats import Chats
 from .sent import Sent
 from .skills import Skills
 from .tasks import Tasks
+from .browser import Browser, Refused
+from .files import Files
 from .waiting import Waiting
 from .deadlines import Deadlines
 from .meetings import Meetings
@@ -133,6 +136,9 @@ async def lifespan(_: FastAPI):
     tools.deadlines = Deadlines(settings, memory, tools.mail, chats, skills)
     tools.meetings = Meetings(settings, memory, tools.mail, chats, skills)
     tools.tasks = Tasks(house, skills)
+    if importlib.util.find_spec("playwright"):
+        tools.browser = Browser(settings)
+    tools.files = Files(settings, tools.browser)
     bg._learned()
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
@@ -163,6 +169,8 @@ async def lifespan(_: FastAPI):
     state.update(sent=sent, chats=chats, live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
     yield
     ui_bridge.stop()
+    if tools.browser:
+        await tools.browser.close()
     await tools.paperclip.stop()
     try:  # un riavvio non deve far perdere la conversazione in corso
         await asyncio.wait_for(bg.flush(), 30)
@@ -1075,6 +1083,122 @@ async def task_get(task_id: int) -> dict:
 async def task_delete(task_id: int) -> dict:
     if not state["brain"].tools.tasks.forget(task_id):
         raise HTTPException(404, "compito non trovato, o ancora in corso")
+    return {"ok": True}
+
+
+@app.get("/v1/files", dependencies=[Depends(auth)])
+async def files_list() -> dict:
+    """I file che Jarvis ha preparato (PDF, Word, fogli)."""
+    return {"files": state["brain"].tools.files.listing()}
+
+
+@app.get("/v1/files/{file_id}", dependencies=[Depends(auth)])
+async def file_get(file_id: int) -> FileResponse:
+    if not (found := state["brain"].tools.files.get(file_id)):
+        raise HTTPException(404, "file non trovato")
+    path, name, mime = found
+    return FileResponse(path, media_type=mime, filename=name, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/v1/files/{file_id}", dependencies=[Depends(auth)])
+async def file_delete(file_id: int) -> dict:
+    if not state["brain"].tools.files.remove(file_id):
+        raise HTTPException(404, "file non trovato")
+    return {"ok": True}
+
+
+# ---------- Browser di Jarvis: la pagina da cui lui guarda, entra nei siti e risponde ai compiti ----------
+
+class BrowserDo(BaseModel):
+    action: str  # tap | write | press | wheel | go | back
+    x: float = 0
+    y: float = 0
+    text: str = ""
+
+
+class BrowserAnswer(BaseModel):
+    yes: bool
+    text: str = ""
+
+
+class BrowserForget(BaseModel):
+    site: str
+
+
+def _browser() -> Browser:
+    if not (found := state["brain"].tools.browser):
+        raise HTTPException(503, "il browser non è installato sul server di Jarvis")
+    return found
+
+
+@app.get("/browser", include_in_schema=False)
+async def browser_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "ui" / "browser.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/browser", dependencies=[Depends(auth)])
+async def browser_state(sites: bool = False) -> dict:
+    """Cosa sta facendo il browser, la domanda aperta di un compito e, se chiesti, i siti con un accesso salvato."""
+    b, tasks = _browser(), state["brain"].tools.tasks
+    out = {"open": b.open_now, "busy": b.busy, "question": tasks.question(), "page": await b.where() if b.open_now else None}
+    if sites:
+        out["sites"] = await b.sites()
+    return out
+
+
+@app.get("/v1/browser/shot", dependencies=[Depends(auth)])
+async def browser_shot() -> Response:
+    return Response(await _browser().shot(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/v1/browser/do", dependencies=[Depends(auth)])
+async def browser_do(body: BrowserDo) -> dict:
+    """Quello che fa lui sulla pagina: tocco, testo (anche la password: va dritta al sito, non passa dal modello e non si scrive nei log), tasti."""
+    b = _browser()
+    try:
+        if body.action == "tap":
+            await b.tap(body.x, body.y)
+        elif body.action == "write":
+            await b.write(body.text[:2000])
+        elif body.action == "press":
+            await b.press(body.text)
+        elif body.action == "wheel":
+            await b.wheel(body.y)
+        elif body.action == "go":
+            await b.go(body.text.strip())
+        elif body.action == "back":
+            await b.back()
+        else:
+            raise HTTPException(422, "azione sconosciuta")
+    except Refused as err:
+        raise HTTPException(422, str(err)) from None
+    return {"ok": True}
+
+
+@app.post("/v1/browser/answer", dependencies=[Depends(auth)])
+async def browser_answer(body: BrowserAnswer) -> dict:
+    said = state["brain"].tools.tasks.answer(body.yes, body.text[:600])
+    if said.startswith("nessun"):
+        raise HTTPException(409, said)
+    return {"ok": True}
+
+
+@app.post("/v1/browser/forget", dependencies=[Depends(auth)])
+async def browser_forget(body: BrowserForget) -> dict:
+    """Toglie l'accesso salvato a un sito (i suoi cookie nel profilo)."""
+    try:
+        await _browser().forget(body.site)
+    except Refused as err:
+        raise HTTPException(422, str(err)) from None
+    return {"ok": True}
+
+
+@app.post("/v1/browser/close", dependencies=[Depends(auth)])
+async def browser_close() -> dict:
+    b = _browser()
+    if b.busy:
+        raise HTTPException(409, "un compito lo sta usando")
+    await b.close()
     return {"ok": True}
 
 

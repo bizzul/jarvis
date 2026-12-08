@@ -73,7 +73,7 @@
   .tools button { border-radius: 99px; padding: 5px 14px; font-size: 13px; color: var(--ink); }
   @media print {
     :root { --bg: #fff; --ink: #111; --dim: #555; --line: #ccc; --card: transparent; --ok: #0a6b5e; --bad: #a11; }
-    header, .lead, h1, h2, #watches, #err, .row:not(.reading), .row .top span, .row .meta, .row > p, .tools { display: none !important; }
+    header, .lead, h1, h2, #watches, #files, #err, .row:not(.reading), .row .top span, .row .meta, .row > p, .tools { display: none !important; }
     main { padding: 0; width: 100%; } .row { border: 0; padding: 0; margin: 0; } .doc { border-top: 0; padding-top: 0; }
     .row .top b { font-size: 22px; } .scroll { overflow: visible; } .prod, .doc tr { break-inside: avoid; }
   }
@@ -84,12 +84,14 @@
 <main>
   <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
   <h1>Compiti</h1>
-  <p class="lead">Quello che Jarvis fa da solo quando la conversazione è finita: i controlli che ripete e i rapporti che ha scritto. Si chiedono a voce: «ogni mattina alle otto dimmi…», «cercami e confronta…».</p>
+  <p class="lead">Quello che Jarvis fa da solo quando la conversazione è finita: i controlli che ripete, i rapporti che ha scritto, le cose che fa sui siti (dalla pagina <a href="/browser" style="color:var(--ok)">Browser</a> le segui e dai il tuo sì) e i file che prepara. Si chiedono a voce: «ogni mattina alle otto dimmi…», «cercami e confronta…», «prenotami…», «fammi un PDF…».</p>
   <div id="err" role="alert"></div>
   <h2>Controlli ricorrenti</h2>
   <div id="watches"></div>
   <h2>Rapporti</h2>
   <div id="tasks"></div>
+  <h2>File</h2>
+  <div id="files"></div>
 </main>
 <script>
 (() => {
@@ -100,7 +102,9 @@
   const head = () => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) });
   const day = (ts) => new Date(ts * 1000).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const open = new Map();  // rapporti aperti: id → rapporto
-  let data = { watches: [], tasks: [] };
+  let data = { watches: [], tasks: [], files: [] };
+  const KIND = { pdf: 'PDF', word: 'Word', sheet: 'Foglio di calcolo' };
+  const size = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' kB';
 
   async function call(method, path) {
     const res = await fetch(path, { method, headers: head() });
@@ -184,15 +188,34 @@
     return row;
   }
 
+  function fileRow(f) {
+    const get = el('button', { className: 'open', type: 'button', textContent: 'Scarica' });
+    get.setAttribute('aria-label', 'Scarica ' + f.name);
+    get.onclick = guard(async () => {
+      const res = await fetch('/v1/files/' + f.id, { headers: head() });
+      if (!res.ok) throw new Error('Download non riuscito (' + res.status + ')');
+      const url = URL.createObjectURL(await res.blob());
+      const a = el('a', { href: url, download: f.name }); document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    });
+    const x = el('button', { className: 'x', type: 'button', textContent: 'Elimina' });
+    x.setAttribute('aria-label', 'Elimina il file: ' + f.name);
+    x.onclick = guard(async () => { if (!confirm('Eliminare «' + f.name + '»?')) return; await call('DELETE', '/v1/files/' + f.id); await load(); });
+    return el('div', { className: 'row', id: 'f' + f.id }, el('div', { className: 'top' }, el('b', { textContent: f.title }), el('span', { style: 'display:flex;gap:8px' }, get, x)),
+      el('div', { className: 'meta' }, el('span', { className: 'tag', textContent: KIND[f.kind] || f.kind }), el('span', { textContent: f.name }), el('span', { textContent: size(f.size) }), el('span', { textContent: day(f.at) })));
+  }
+
   function draw() {
+    $('files').replaceChildren(...(data.files.length ? data.files.map(fileRow) : [el('div', { className: 'empty', textContent: 'Nessun file ancora.' })]));
     $('watches').replaceChildren(...(data.watches.length ? data.watches.map(watchRow) : [el('div', { className: 'empty', textContent: 'Nessun controllo attivo.' })]));
     $('tasks').replaceChildren(...(data.tasks.length ? data.tasks.map(taskRow) : [el('div', { className: 'empty', textContent: 'Nessun rapporto ancora.' })]));
   }
 
-  async function load() { const got = await call('GET', '/v1/tasks'); data = { watches: got.watches || [], tasks: got.tasks || [] }; draw(); }
+  async function load() { const [got, files] = await Promise.all([call('GET', '/v1/tasks'), call('GET', '/v1/files').catch(() => ({}))]); data = { watches: got.watches || [], tasks: got.tasks || [], files: files.files || [] }; draw(); }
 
   guard(async () => {
     await load();
+    if (/^#f\d+$/.test(location.hash)) { document.querySelector(location.hash)?.scrollIntoView(); return; }
     const want = Number(location.hash.slice(1));  // dalla notifica: apre subito quel rapporto
     if (want && data.tasks.some((t) => t.id === want && t.status === 'done')) { open.set(want, await call('GET', '/v1/tasks/' + want)); draw(); $('t' + want)?.scrollIntoView(); }
   })();
