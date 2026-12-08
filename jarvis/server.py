@@ -1622,8 +1622,9 @@ async def mcp_catalog(q: str = Query(min_length=2, max_length=40)) -> dict:
             if remote.get("type") not in ("streamable-http", "sse") or not url.startswith("https://") or "{" in url:
                 continue
             key = any(h.get("isRequired") for h in remote.get("headers") or [])
-            short = re.sub(r"[^a-z0-9]", "", str(srv.get("name") or "").rsplit("/", 1)[-1].lower())[:20] or "servizio"
-            found[str(srv.get("name"))] = {"name": short, "title": str(srv.get("title") or srv.get("name") or short)[:60], "by": str(srv.get("name") or "").rsplit("/", 1)[0][:60],
+            space, _, last = str(srv.get("name") or "").lower().rpartition("/")
+            short = re.sub(r"[^a-z0-9]", "", re.sub(r"mcp|server", "", last))[:20] or re.sub(r"[^a-z0-9]", "", space.rsplit(".", 1)[-1])[:20] or "servizio"
+            found[str(srv.get("name"))] = {"name": short, "title": str(srv.get("title") or short.capitalize())[:60], "by": space[:60],
                                            "about": str(srv.get("description") or "")[:200], "url": url, "key": key}  # l'ultima versione vince
             break
     return {"servers": sorted(found.values(), key=lambda x: (x["key"], x["title"].lower()))[:20]}
