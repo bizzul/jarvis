@@ -87,7 +87,7 @@ class Routines:
         out = []
         for eid, s in self.ha.states.items():
             dom, value, attrs = eid.split(".")[0], s.get("state"), s.get("attributes", {})
-            if "linus_dashboard" in eid or "entity_id" in attrs or eid in self.ha.ignore:
+            if "linus_dashboard" in eid or "entity_id" in attrs or eid in self.ha.ignore or self.ha.stale(eid):
                 continue
             if skip_area and self.ha.entity_area.get(eid) == skip_area:
                 continue

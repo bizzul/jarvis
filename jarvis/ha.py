@@ -29,6 +29,10 @@ class HomeAssistant:
         self.entity_area: dict[str, str] = {}
         self.entity_entry: dict[str, tuple[str, str]] = {}  # entità -> (integrazione, id della sua configurazione)
         self.ignore: set[str] = set()  # sensori guasti da non riportare (li imposta il server)
+        # L'auto dorme per risparmiare batteria: da addormentata non riceve comandi e i suoi valori sono vecchi
+        # (dopo un riavvio di HA anche inventati: un baule "aperto"). Li imposta il server dalla configurazione.
+        self.car: dict[str, str] = {}  # anchor (una sua entità), status (on = sveglia), wake (script che la sveglia), port, cable
+        self.car_set: set[str] = set()  # tutte le entità dello stesso dispositivo dell'auto
         self.voice_players: set[str] = set()  # i media player degli speaker vocali: ci suona la voce di Jarvis
         self.listeners: list[Listener] = []
         self.event_listeners: list[EventListener] = []
@@ -136,6 +140,9 @@ class HomeAssistant:
         areas = {a["area_id"]: a["name"] for a in r[1]}
         dev_area = {d["id"]: d.get("area_id") for d in r[2]}
         self.entity_area = {}
+        device = {e["entity_id"]: e.get("device_id") for e in r[3]}
+        car = device.get(self.car.get("anchor", ""))
+        self.car_set = {eid for eid, dev in device.items() if dev == car} if car else set()
         self.entity_entry = {e["entity_id"]: (e.get("platform") or "", e.get("config_entry_id") or "") for e in r[3]}
         for e in r[3]:
             area_id = e.get("area_id") or dev_area.get(e.get("device_id"))
@@ -165,6 +172,41 @@ class HomeAssistant:
             except Exception:  # noqa: BLE001
                 log.exception("listener fallito")
 
+    # ---------- Auto ----------
+
+    def car_awake(self) -> bool:
+        status = self.car.get("status")
+        return not status or self.states.get(status, {}).get("state") == "on"
+
+    def stale(self, entity_id: str) -> bool:
+        """Vero per un'entità dell'auto mentre l'auto dorme: quel valore non dice com'è adesso."""
+        if entity_id not in self.car_set or entity_id == self.car.get("status"):
+            return False
+        if not self.car_awake():
+            return True
+        # con il cavo inserito lo sportellino di ricarica è aperto per forza: non è una cosa lasciata aperta
+        return entity_id == self.car.get("port") and self.states.get(self.car.get("cable", ""), {}).get("state") == "on"
+
+    async def _wake_car(self, domain: str, service: str, data: dict) -> None:
+        """Prima di un comando all'auto addormentata la sveglia (lo script vive in HA) e aspetta che sia in linea."""
+        targets = data.get("entity_id") or []
+        targets = {targets} if isinstance(targets, str) else set(targets)
+        wake = self.car.get("wake", "")
+        if not wake or domain == "script" or not (targets & self.car_set) or self.car_awake():
+            return
+        assert self._session
+        log.info("l'auto dorme: la sveglio prima di %s.%s", domain, service)
+        url = f"{self.url}/api/services/{wake.replace('.', '/', 1)}"
+        async with self._session.post(url, json={}, headers=self._headers, timeout=aiohttp.ClientTimeout(total=180)) as resp:
+            if resp.status >= 400:
+                raise RuntimeError(f"non riesco a svegliare l'auto (HA {resp.status}): comando non inviato")
+        for _ in range(20):  # lo stato arriva dal WebSocket un attimo dopo
+            if self.car_awake():
+                log.info("auto sveglia")
+                return
+            await asyncio.sleep(0.5)
+        raise RuntimeError("l'auto non si è svegliata dopo due minuti: comando non inviato. Riprova tra poco.")
+
     # ---------- Lettura ----------
 
     def describe(self, entity_id: str, full: bool = False) -> str:
@@ -176,6 +218,8 @@ class HomeAssistant:
         area = self.entity_area.get(entity_id, "")
         unit = attrs.get("unit_of_measurement", "")
         line = f"{entity_id} | {name} | {area or '-'} | {s['state']}{unit}"
+        if entity_id in self.car_set and not self.car_awake() and entity_id != self.car.get("status"):
+            line += " (l'auto dorme: valore vecchio, non affidabile; un comando la sveglia da solo)"
         if full:
             extra = {k: v for k, v in attrs.items() if k not in ("friendly_name", "icon", "entity_picture")}
             line += f" | {str(extra)[:700]}"
@@ -217,7 +261,7 @@ class HomeAssistant:
 
         for eid, s in self.states.items():
             dom, value, attrs = eid.split(".")[0], str(s.get("state", "")), s.get("attributes", {})
-            if value in DEAD or "linus_dashboard" in eid or eid in self.ignore:  # i riepiloghi della dashboard ripetono le entità vere
+            if value in DEAD or "linus_dashboard" in eid or eid in self.ignore or self.stale(eid):  # i riepiloghi della dashboard ripetono le entità vere
                 continue
             name = attrs.get("friendly_name") or eid
             if dom == "person":
@@ -307,6 +351,7 @@ class HomeAssistant:
 
     async def call_service(self, domain: str, service: str, data: dict, want_response: bool = False) -> Any:
         assert self._session
+        await self._wake_car(domain, service, data)
         url = f"{self.url}/api/services/{domain}/{service}"
         if want_response:
             url += "?return_response"

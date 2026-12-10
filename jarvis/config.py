@@ -115,6 +115,10 @@ class Settings(BaseSettings):
     car_range_entity: str = "sensor.the_dark_side_of_the_road_battery_range"
     car_cable_entity: str = "binary_sensor.the_dark_side_of_the_road_charge_cable"
     car_preheat_minutes: int = 10
+    # L'auto dorme: da addormentata non riceve comandi e i suoi valori sono vecchi. Prima di ogni comando la si sveglia.
+    car_status_entity: str = "binary_sensor.the_dark_side_of_the_road_status"  # on = sveglia e in linea
+    car_wake_script: str = "script.jarvis_auto_sveglia"  # vive in Home Assistant: sveglia e aspetta che sia in linea
+    car_port_entity: str = "cover.the_dark_side_of_the_road_charge_port_door"  # aperto per forza quando il cavo è inserito
     # Cucina e casa
     fridge_doors: dict[str, str] = {
         "binary_sensor.family_hub_fridge_door": "Il frigorifero",

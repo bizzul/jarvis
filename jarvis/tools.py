@@ -61,7 +61,8 @@ HOME_GET = _tool(
 HOME_CALL = _tool(
     "home_call",
     "Esegue un servizio Home Assistant (accendere luci, clima, tapparelle, scene, script, media, aspirapolvere...). "
-    "Esempio: domain=light, service=turn_on, entity_id=['light.cucina'], data={'brightness_pct': 40}.",
+    "Esempio: domain=light, service=turn_on, entity_id=['light.cucina'], data={'brightness_pct': 40}. "
+    "I comandi all'auto (clima, sedili, ricarica) la svegliano da soli se dorme: può volerci fino a un minuto, non serve altro.",
     {
         "domain": {"type": "string"},
         "service": {"type": "string"},

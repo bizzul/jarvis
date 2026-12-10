@@ -429,6 +429,8 @@ class Background:
                 )
         for entity_id, since in list(self._open.items()):
             key = f"open:{entity_id}"
+            if self.ha.stale(entity_id):  # l'auto dorme: quel finestrino "aperto" è un valore vecchio
+                continue
             if time.time() - since > self.s.open_alert_minutes * 60 and key not in self._told:
                 self._told.add(key)
                 name = self.ha.states.get(entity_id, {}).get("attributes", {}).get("friendly_name", entity_id)

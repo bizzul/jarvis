@@ -67,6 +67,8 @@ async def lifespan(_: FastAPI):
     asyncio.get_running_loop().run_in_executor(None, memory.warmup)
     ha = HomeAssistant(settings.ha_url, settings.ha_token)
     ha.ignore = settings.stuck
+    ha.car = {"anchor": settings.car_climate_entity, "status": settings.car_status_entity, "wake": settings.car_wake_script,
+              "port": settings.car_port_entity, "cable": settings.car_cable_entity}
     tools = ToolBox(settings, ha, memory)
     brain = Brain(settings, memory, tools)
     bg = Background(settings, ha, memory, brain, tools)
