@@ -765,6 +765,26 @@ async def client_note(body: ClientNote, request: Request) -> dict:
     return {"ok": True}
 
 
+_BAD_TERM = re.compile(r"[<>{}\[\]\\]")
+
+
+def _keyterms() -> list[str]:
+    """I nomi di casa che la trascrizione sbaglia più facilmente: come si chiama lei, lui, le persone, il gatto,
+    le stanze di Home Assistant e quelli aggiunti a mano. Letti dal vivo, al massimo 90."""
+    ha = state["ha"]
+    names = ["Jarvis", settings.user_name, settings.cat_name]
+    names += [s.get("attributes", {}).get("friendly_name", "") for eid, s in ha.states.items() if eid.startswith("person.")]
+    names += [t.strip() for t in settings.stt_keyterms.split(",")]
+    names += sorted(set(ha.entity_area.values()))
+    out, seen = [], set()
+    for name in names:
+        name = " ".join(_BAD_TERM.sub(" ", name or "").split()[:5])[:50].strip()
+        if len(name) > 1 and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(name)
+    return out[:90]
+
+
 @app.post("/v1/stt", dependencies=[Depends(auth)])
 async def stt(request: Request) -> dict:
     """Trascrive una registrazione del microfono: il corpo della richiesta è il file audio."""
@@ -774,7 +794,7 @@ async def stt(request: Request) -> dict:
     if len(audio) > 8_000_000:
         raise HTTPException(413, "registrazione troppo lunga")
     try:
-        return {"text": await _voice().transcribe(audio, request.headers.get("content-type", "audio/webm"))}
+        return {"text": await _voice().transcribe(audio, request.headers.get("content-type", "audio/webm"), _keyterms())}
     except RuntimeError as err:
         log.error("stt fallito: %s", err)
         raise HTTPException(502, str(err)) from None

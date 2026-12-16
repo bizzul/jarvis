@@ -213,14 +213,17 @@ class Voice:
                 path.write_bytes(audio)
             return path.read_bytes()
 
-    async def transcribe(self, audio: bytes, content_type: str) -> str:
-        """Testo di una registrazione del microfono (ElevenLabs Scribe)."""
+    async def transcribe(self, audio: bytes, content_type: str, keyterms: list[str] | None = None) -> str:
+        """Testo di una registrazione del microfono (ElevenLabs Scribe). `keyterms`: nomi di casa che deve
+        riconoscere (stanze, persone, il gatto). Mai più di 100: oltre, ogni richiesta si paga almeno 20 secondi."""
         assert self._session
         ext = "mp4" if "mp4" in content_type else "ogg" if "ogg" in content_type else "wav" if "wav" in content_type else "webm"
         form = aiohttp.FormData()
         form.add_field("model_id", self.s.stt_model)
         form.add_field("language_code", self.s.stt_language)
         form.add_field("tag_audio_events", "false")
+        for term in (keyterms or [])[:100]:
+            form.add_field("keyterms", term)
         form.add_field("file", audio, filename=f"voce.{ext}", content_type=content_type.split(";")[0] or "audio/webm")
         async with self._session.post(
             f"{self.s.tts_api_url}/speech-to-text", headers={"xi-api-key": self.s.elevenlabs_api_key}, data=form

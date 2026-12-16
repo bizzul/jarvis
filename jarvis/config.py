@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     tts_api_url: str = "https://api.elevenlabs.io/v1"
     stt_model: str = "scribe_v3"
     stt_language: str = "it"
+    stt_keyterms: str = ""  # altri nomi che la trascrizione deve riconoscere, separati da virgola (stanze, persone e gatto li prende da soli)
     # Posta in sola lettura. Gmail: accesso Google, `python -m jarvis.google_auth` crea data/google.json
     # (ha la precedenza). In alternativa IMAP con utente e password qui sotto.
     mail_host: str = "imap.gmail.com"
