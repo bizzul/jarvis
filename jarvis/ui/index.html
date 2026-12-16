@@ -1007,7 +1007,7 @@
   }
   // Flirt mode: al posto della costellazione un personaggio 3D. Librerie e modello si scaricano solo qui.
   // Uno schermo che non regge la grafica 3D torna alla costellazione e se lo ricorda.
-  let avatar = null, avatarWant = false, avatarBusy = false;
+  let avatar = null, avatarWant = false, avatarBusy = false, avatarV = 0;
   const face = { state: 'idle', open: 0, smile: 0 };
   async function avatarSet(on) {
     avatarWant = on;
@@ -1016,8 +1016,9 @@
     if (avatar || store.get('jarvis_avatar') === 'slow') return;
     avatarBusy = true;
     try {
-      const mod = await import('/avatar.js');
-      avatar = await mod.start($('av'), { url: '/v1/avatar/model.vrm', headers: auth(), face: () => face,
+      const ver = avatarV || Date.now();
+      const mod = await import('/avatar.js?v=' + ver);
+      avatar = await mod.start($('av'), { url: '/v1/avatar/model.vrm?v=' + ver, headers: auth(), face: () => face,
         onSlow: () => { store.set('jarvis_avatar', 'slow'); tell('personaggio 3D troppo lento su questo schermo: torno alla costellazione'); avatarSet(false); } });
       document.body.classList.add('avatar');
     } catch (err) { tell('personaggio 3D non caricato: ' + (err?.message || err)); }
@@ -1031,6 +1032,10 @@
     if (d.perf) perfReport();
     if (d.sign) sign(d.sign);
     if (d.tariff !== undefined) pin('tariff', 'bolt', d.tariff);
+    if (d.avatar_v !== undefined && d.avatar_v !== avatarV) {
+      avatarV = d.avatar_v;
+      if (avatar) { avatar.stop(); avatar = null; document.body.classList.remove('avatar'); if (avatarWant) avatarSet(true); }
+    }
     if (d.flirt_avatar !== undefined) avatarSet(!!d.flirt_avatar);
     if (d.avatar && avatar) avatar.do(d.avatar.action, d.avatar.view, d.avatar.wear);
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }

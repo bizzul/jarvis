@@ -716,7 +716,7 @@ async def events(kiosk: bool = False, room: str = "") -> StreamingResponse:
         try:
             yield ": connesso\n\n"
             # timer in corso, meteo e sottovoce, per chi si collega adesso
-            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build(), "tariff": state["house"].tariff_badge(), "flirt_avatar": _avatar_on()})
+            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build(), "tariff": state["house"].tariff_badge(), "flirt_avatar": _avatar_on(), "avatar_v": _avatar_ver()})
             if cur := state["live"].now():  # un video in diretta già aperto altrove: lo ritrova anche chi arriva adesso
                 yield _sse("live", cur)
             while True:
@@ -1318,11 +1318,17 @@ def _avatar_on() -> bool:
     return state["memory"].get("flirt") == "1" and not guests and _avatar_model().is_file()
 
 
+def _avatar_ver() -> int:
+    """Cambia quando cambia il modello: la pagina lo mette nell'URL e non resta sulla copia in cache."""
+    path = _avatar_model()
+    return int(path.stat().st_mtime) if path.is_file() else 0
+
+
 @app.get("/v1/avatar/model.vrm", dependencies=[Depends(auth)])
 async def avatar_model() -> FileResponse:
     if not _avatar_model().is_file():
         raise HTTPException(404, "nessun modello: metti un file VRM in data/avatar/model.vrm")
-    return FileResponse(_avatar_model(), media_type="model/gltf-binary", headers={"Cache-Control": "private, max-age=3600"})
+    return FileResponse(_avatar_model(), media_type="model/gltf-binary", headers={"Cache-Control": "private, no-cache"})
 
 
 @app.get("/lib/{path:path}", include_in_schema=False)
@@ -1356,7 +1362,7 @@ async def prefs_set(body: PrefsIn) -> dict:
     if body.flirt is not None:
         state["memory"].set("flirt", "1" if body.flirt else "0")
         log.info("flirt mode: %s", "accesa" if body.flirt else "spenta")
-        state["brain"].bus.publish({"type": "ui", "flirt_avatar": _avatar_on()})
+        state["brain"].bus.publish({"type": "ui", "flirt_avatar": _avatar_on(), "avatar_v": _avatar_ver()})
     return _prefs()
 
 
@@ -1812,4 +1818,6 @@ _APP_FILES = {
 async def app_file(name: str) -> FileResponse:
     if name not in _APP_FILES:
         raise HTTPException(404)
-    return FileResponse(Path(__file__).parent / "ui" / name, media_type=_APP_FILES[name])
+    # avatar.js cambia spesso con il personaggio: senza no-cache il browser tiene la copia vecchia
+    headers = {"Cache-Control": "no-cache"} if name.endswith(".js") else None
+    return FileResponse(Path(__file__).parent / "ui" / name, media_type=_APP_FILES[name], headers=headers)
