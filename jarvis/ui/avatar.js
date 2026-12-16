@@ -31,6 +31,8 @@ function tagOf(...names) {
     if (!raw) continue;
     const name = String(raw).replace(/[._\-\s]/g, '').toLowerCase();
     if (/harness|plugtail|pupper/.test(name)) return 'kink';
+    // la mesh dell'harness si chiama punkskirt (senza 001/002): non è la gonna
+    if (/^punkskirt\d*$/.test(name) && !/^punkskirt00/.test(name)) return 'kink';
     if (/bikini|punkbottom/.test(name)) return 'underwear';
     if (/choker/.test(name)) return 'choker';
     if (/nipple/.test(name)) return 'nipple';
