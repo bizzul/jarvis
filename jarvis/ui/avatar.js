@@ -11,7 +11,29 @@ const VIEWS = {
   bust: [[0, 1.3, 1.75], [0, 1.24, 0]],
   face: [[0, 1.42, 0.95], [0, 1.4, 0]],
   legs: [[0, 0.55, 2.3], [0, 0.5, 0]],
+  hips: [[0, 0.82, 1.15], [0, 0.78, 0]],
   feet: [[0, 0.28, 1.25], [0, 0.2, 0.25]],
+};
+
+// Yume (BanchouForte): i vestiti sono mesh a parte. Il corpo, i capelli e le unghie restano sempre.
+// alt = l'altro completo (pantaloni, leggings): nascosto, se no sta sopra la gonna.
+const PIECE = {
+  'glasses.punk': 'outer', 'head.flower': 'outer', 'chest.pendant.Midori': 'outer',
+  'punk.arm.belts': 'outer', 'punk.armspikes': 'outer', 'punk.armsStrippedSocks': 'outer',
+  'punk.boots': 'outer', 'punk.leg.bandaids': 'outer', 'punk.leg.belts': 'outer',
+  'punk.shirt.flat': 'outer', 'punk.net.shirt': 'outer', 'punk.skirt': 'outer', 'punk.skirt.chain': 'outer',
+  'punk.pants': 'alt', 'punk.leggins': 'alt',
+  'punk.bikini.top': 'underwear', 'punk.bottom': 'underwear',
+  'punk.choker': 'choker',
+  'punk.earPiercings': 'jewel', 'punk.piercing.navel': 'jewel', 'punk.ring': 'jewel',
+  'nipple.piercings': 'nipple', 'pubic.hair.wild': 'bare',
+  'pupper.Plugtail': 'kink', 'punk.skirt.harness': 'kink',
+};
+const WEAR = {
+  dressed: new Set(['outer', 'choker', 'jewel']),
+  underwear: new Set(['underwear', 'choker', 'jewel', 'nipple']),
+  nude: new Set(['jewel', 'nipple', 'bare']),
+  kink: new Set(['jewel', 'nipple', 'bare', 'kink', 'choker']),
 };
 
 // Pose: rotazioni (x, y, z in radianti) delle ossa, scritte per un modello che guarda verso la camera.
@@ -53,6 +75,9 @@ const ACTIONS = {
   // in piedi, una gamba alzata verso la camera
   foot: { view: 'legs', expr: { happy: 0.5 }, pose: { rightUpperLeg: [-1.25, 0, 0], rightLowerLeg: [0.25, 0, 0], leftUpperArm: [0, 0, -0.9], rightUpperArm: [0, 0, 0.9], spine: [-0.1, 0, 0] },
     anim: (t, p) => { p.rightFoot[0] = Math.sin(t * 2.4) * 0.35; p.rightToes[0] = Math.sin(t * 5) * 0.3; p.hips[2] = Math.sin(t * 1.3) * 0.03; } },
+  bend: { view: 'bust', expr: { relaxed: 0.5 }, pose: { spine: [0.55, 0, 0], chest: [0.32, 0, 0], head: [0.28, 0, 0], leftUpperArm: [0.35, 0, -0.35], rightUpperArm: [0.35, 0, 0.35] } },
+  arch: { view: 'full', expr: { happy: 0.35 }, pose: { spine: [-0.28, 0, 0], chest: [-0.34, 0, 0], hips: [0.14, 0, 0.06], head: [0.18, 0, 0], leftUpperArm: [0.2, 0, -0.95], rightUpperArm: [0.2, 0, 0.95] },
+    anim: (t, p) => { p.hips[1] = Math.sin(t * 1.4) * 0.06; } },
 };
 const BONES = ['hips', 'spine', 'chest', 'neck', 'head', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'leftHand', 'rightHand',
   'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg', 'leftFoot', 'rightFoot', 'leftToes', 'rightToes'];
@@ -80,6 +105,20 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   const flip = old ? -1 : 1;
   vrm.scene.traverse((o) => { o.frustumCulled = false; });
   scene.add(vrm.scene);
+  const fitted = new THREE.Box3().setFromObject(vrm.scene);
+  const tall = Math.max(0.3, fitted.max.y - fitted.min.y);
+  vrm.scene.scale.setScalar(1.62 / tall);
+  vrm.scene.position.y -= fitted.min.y * (1.62 / tall);
+  function applyWear(name) {
+    const show = WEAR[name];
+    if (!show) return false;
+    vrm.scene.traverse((o) => {
+      const tag = PIECE[o.name];
+      if (tag) o.visible = show.has(tag);
+    });
+    return true;
+  }
+  applyWear('dressed');
   const bones = Object.fromEntries(BONES.map((n) => [n, vrm.humanoid.getNormalizedBoneNode(n)]));
   const hipsY = bones.hips.position.y;
   const eyeAt = new THREE.Object3D(); scene.add(eyeAt);
@@ -158,9 +197,10 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
 
   return {
     // azione e inquadratura chieste da Jarvis; un'inquadratura data a mano resta finché non se ne chiede un'altra
-    do(name, v) {
+    do(name, v, wear) {
       if (name && ACTIONS[name]) { action = ACTIONS[name]; actionAt = t; if (!v) { viewHold = ''; view = action.view || 'full'; } }
       if (v && VIEWS[v]) { view = v; viewHold = v === 'full' ? '' : v; }
+      if (wear) applyWear(wear);
     },
     stop() { running = false; renderer.dispose(); VRMUtils.deepDispose(vrm.scene); },
   };

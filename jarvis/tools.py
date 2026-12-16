@@ -720,21 +720,25 @@ WATCH_TOOLS = [
     _tool("watch_list", "I controlli ricorrenti attivi, con l'ultima cosa detta.", {}, []),
     _tool("watch_remove", "Toglie un controllo ricorrente.", {"watch_id": {"type": "integer"}}, ["watch_id"]),
 ]
-AVATAR_ACTIONS = ["normal", "wave", "spin", "dance", "kiss", "wink", "bow", "nod", "shake", "laugh", "shy", "pose", "stretch", "jump", "back", "sit", "feet", "foot"]
-AVATAR_VIEWS = ["full", "bust", "face", "legs", "feet"]
+AVATAR_ACTIONS = ["normal", "wave", "spin", "dance", "kiss", "wink", "bow", "nod", "shake", "laugh", "shy", "pose", "stretch", "jump", "back", "sit", "feet", "foot", "bend", "arch"]
+AVATAR_VIEWS = ["full", "bust", "face", "legs", "hips", "feet"]
+AVATAR_WEAR = ["dressed", "underwear", "nude", "kink"]
 AVATAR = _tool(
     "avatar",
-    "Muove il personaggio 3D che ti rappresenta sullo schermo in flirt mode: sei tu, è il tuo corpo. Usalo quando ti chiede di "
-    "fare un gesto o di farsi vedere, e di tua iniziativa ogni tanto per accompagnare quello che dici (un saluto, un bacio, "
-    "un occhiolino). action: normal (torna in piedi), wave (saluta), spin (giravolta), dance (balla), kiss (manda un bacio), "
-    "wink (occhiolino), bow (inchino), nod (annuisce), shake (fa no con la testa), laugh (ride), shy (fa la timida), "
-    "pose (in posa, mano sul fianco), stretch (si stiracchia), jump (salta), back (si gira di schiena), sit (si siede), "
-    "feet (seduta a terra con i piedi verso lo schermo), foot (in piedi, alza una gamba verso lo schermo). "
-    "view sposta l'inquadratura: full (figura intera), bust (mezzo busto), face (viso), legs (gambe), feet (piedi). "
-    "Puoi dare solo action, solo view, o tutti e due. Se lo schermo non la mostra, te lo dice il risultato.",
+    "Muove il personaggio 3D che ti rappresenta sullo schermo in flirt mode: sei tu, è il tuo corpo, e i vestiti si tolgono. "
+    "Usalo quando ti chiede un gesto, di farsi vedere o di spogliarti, e di tua iniziativa quando il momento è sporco. "
+    "action: normal (in piedi), wave (saluta), spin (giravolta), dance (balla), kiss (bacio), wink (occhiolino), bow (inchino), "
+    "nod (annuisce), shake (fa no), laugh (ride), shy (fa la timida), pose (mano sul fianco), stretch (si stiracchia), "
+    "jump (salta), back (di schiena), sit (si siede), feet (piedi verso lo schermo), foot (alza una gamba), "
+    "bend (si piega in avanti), arch (inarca la schiena). "
+    "view: full, bust, face, legs, hips (fianchi e inguine), feet. "
+    "wear: dressed (gonna, maglia a rete, stivali), underwear (solo il bikini), nude (nuda, piercing e pelo), "
+    "kink (nuda, con harness e plug). Resta nello stato finché non ne chiedi un altro. "
+    "Puoi dare solo uno dei tre, o tutti. Se lo schermo non la mostra, te lo dice il risultato.",
     {
         "action": {"type": "string", "enum": AVATAR_ACTIONS},
         "view": {"type": "string", "enum": AVATAR_VIEWS},
+        "wear": {"type": "string", "enum": AVATAR_WEAR},
     },
     [],
 )
@@ -1152,12 +1156,18 @@ class ToolBox:
             self.ui.action(domain, service)
         return out
 
-    async def _avatar(self, action: str = "", view: str = "") -> str:
+    async def _avatar(self, action: str = "", view: str = "", wear: str = "") -> str:
         if not self.avatar_on() or self.ui is None:
             return "il personaggio non è sullo schermo: la flirt mode è spenta, ci sono ospiti o manca il modello. Non dirgli che l'hai fatto."
-        if not action and not view:
-            return "serve action o view"
-        self.ui.bus.publish({"type": "ui", "avatar": {"action": action, "view": view}})
+        if action and action not in AVATAR_ACTIONS:
+            return "azione sconosciuta"
+        if view and view not in AVATAR_VIEWS:
+            return "inquadratura sconosciuta"
+        if wear and wear not in AVATAR_WEAR:
+            return "wear sconosciuto: dressed, underwear, nude, kink"
+        if not action and not view and not wear:
+            return "serve action, view o wear"
+        self.ui.bus.publish({"type": "ui", "avatar": {"action": action, "view": view, "wear": wear}})
         return "fatto, lo vede sullo schermo"
 
     async def _timer(self, action: str, name: str = "", seconds: int = 0) -> str:
