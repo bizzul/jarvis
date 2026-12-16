@@ -1031,8 +1031,8 @@
       avatar = await mod.start($('av'), { url: '/v1/avatar/model.vrm?v=' + (avatarV || Date.now()), headers: auth(), face: () => face,
         onSlow: () => { store.set('jarvis_avatar', 'slow'); tell('personaggio 3D troppo lento su questo schermo: torno alla costellazione'); avatarSet(false); } });
       document.body.classList.add('avatar');
-      if (mod.build) tell('personaggio ' + mod.build);  // conferma che è la copia nuova
-    } catch (err) { tell('personaggio 3D non caricato: ' + (err?.message || err)); }
+      if (mod.build) { tell('personaggio ' + mod.build); sayNote('personaggio ' + mod.build); }  // in pagina, non solo nel registro
+    } catch (err) { tell('personaggio 3D non caricato: ' + (err?.message || err)); sayNote('Personaggio non caricato: ' + (err?.message || err)); }
     document.body.classList.remove('avatar-loading');
     avatarBusy = false;
     if (!avatarWant) avatarSet(false);
