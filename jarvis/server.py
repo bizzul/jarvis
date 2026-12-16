@@ -147,6 +147,7 @@ async def lifespan(_: FastAPI):
     tools.files = Files(settings, tools.browser)
     bg._learned()
     brain.on_usage, voice.on_chars, tools.guest_link = extras.record, extras.spoke, _guest_link
+    tools.avatar_on = _avatar_on
     # Diario: ogni comando alla casa, ogni frase detta da solo e ogni notifica passano di qui
     call, speak, notify = ha.call_service, bg._speak, routines._notify
 
@@ -715,7 +716,7 @@ async def events(kiosk: bool = False, room: str = "") -> StreamingResponse:
         try:
             yield ": connesso\n\n"
             # timer in corso, meteo e sottovoce, per chi si collega adesso
-            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build(), "tariff": state["house"].tariff_badge()})
+            yield _sse("ui", {**state["ui"].snapshot(), "hush": state["hush"].refresh(), "build": _ui_build(), "tariff": state["house"].tariff_badge(), "flirt_avatar": _avatar_on()})
             if cur := state["live"].now():  # un video in diretta già aperto altrove: lo ritrova anche chi arriva adesso
                 yield _sse("live", cur)
             while True:
@@ -1307,6 +1308,33 @@ class PrefsIn(BaseModel):
     flirt: bool | None = None
 
 
+def _avatar_model() -> Path:
+    return Path(settings.data_dir) / "avatar" / "model.vrm"
+
+
+def _avatar_on() -> bool:
+    """Il personaggio 3D si mostra? Flirt mode accesa da lui, niente ospiti in casa, e un modello da mostrare."""
+    guests = state["ha"].states.get(settings.guests_entity, {}).get("state") == "on"
+    return state["memory"].get("flirt") == "1" and not guests and _avatar_model().is_file()
+
+
+@app.get("/v1/avatar/model.vrm", dependencies=[Depends(auth)])
+async def avatar_model() -> FileResponse:
+    if not _avatar_model().is_file():
+        raise HTTPException(404, "nessun modello: metti un file VRM in data/avatar/model.vrm")
+    return FileResponse(_avatar_model(), media_type="model/gltf-binary", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/lib/{path:path}", include_in_schema=False)
+async def ui_lib(path: str) -> FileResponse:
+    """Le librerie 3D del personaggio: file fissi dentro la cartella della pagina."""
+    root = (Path(__file__).parent / "ui" / "lib").resolve()
+    target = (root / path).resolve()
+    if not path.endswith(".js") or root not in target.parents or not target.is_file():
+        raise HTTPException(404)
+    return FileResponse(target, media_type="text/javascript", headers={"Cache-Control": "public, max-age=86400"})
+
+
 def _prefs() -> dict:
     mem = state["memory"]
     return {"verbosity": int(mem.get("verbosity") or 3), "flirt": mem.get("flirt") == "1",
@@ -1328,6 +1356,7 @@ async def prefs_set(body: PrefsIn) -> dict:
     if body.flirt is not None:
         state["memory"].set("flirt", "1" if body.flirt else "0")
         log.info("flirt mode: %s", "accesa" if body.flirt else "spenta")
+        state["brain"].bus.publish({"type": "ui", "flirt_avatar": _avatar_on()})
     return _prefs()
 
 
@@ -1775,6 +1804,7 @@ _APP_FILES = {
     "icon-512.png": "image/png",
     "apple-touch-icon.png": "image/png",
     "cast-keepalive.js": "text/javascript",  # tiene sveglio il Nest Hub quando la pagina è castata
+    "avatar.js": "text/javascript",  # il personaggio 3D della flirt mode, caricato solo quando serve
 }
 
 

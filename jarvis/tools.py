@@ -720,7 +720,26 @@ WATCH_TOOLS = [
     _tool("watch_list", "I controlli ricorrenti attivi, con l'ultima cosa detta.", {}, []),
     _tool("watch_remove", "Toglie un controllo ricorrente.", {"watch_id": {"type": "integer"}}, ["watch_id"]),
 ]
-CONVERSATION_TOOLS = [MUSIC, LOCAL_MUSIC, YOUTUBE, CHOICES, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
+AVATAR_ACTIONS = ["normal", "wave", "spin", "dance", "kiss", "wink", "bow", "nod", "shake", "laugh", "shy", "pose", "stretch", "jump", "back", "sit", "feet", "foot"]
+AVATAR_VIEWS = ["full", "bust", "face", "legs", "feet"]
+AVATAR = _tool(
+    "avatar",
+    "Muove il personaggio 3D che ti rappresenta sullo schermo in flirt mode: sei tu, è il tuo corpo. Usalo quando ti chiede di "
+    "fare un gesto o di farsi vedere, e di tua iniziativa ogni tanto per accompagnare quello che dici (un saluto, un bacio, "
+    "un occhiolino). action: normal (torna in piedi), wave (saluta), spin (giravolta), dance (balla), kiss (manda un bacio), "
+    "wink (occhiolino), bow (inchino), nod (annuisce), shake (fa no con la testa), laugh (ride), shy (fa la timida), "
+    "pose (in posa, mano sul fianco), stretch (si stiracchia), jump (salta), back (si gira di schiena), sit (si siede), "
+    "feet (seduta a terra con i piedi verso lo schermo), foot (in piedi, alza una gamba verso lo schermo). "
+    "view sposta l'inquadratura: full (figura intera), bust (mezzo busto), face (viso), legs (gambe), feet (piedi). "
+    "Puoi dare solo action, solo view, o tutti e due. Se lo schermo non la mostra, te lo dice il risultato.",
+    {
+        "action": {"type": "string", "enum": AVATAR_ACTIONS},
+        "view": {"type": "string", "enum": AVATAR_VIEWS},
+    },
+    [],
+)
+
+CONVERSATION_TOOLS = [AVATAR, MUSIC, LOCAL_MUSIC, YOUTUBE, CHOICES, TV_TOOL, TRAVEL_TIME, HOME_OVERVIEW, HOME_SEARCH, HOME_GET, HOME_CALL, TIMER, REMEMBER, RECALL, FORGET]
 PROACTIVE_TOOLS = [HOME_SEARCH, HOME_GET, RECALL, SPEAK]
 CHECK_TOOLS = [HOME_SEARCH, HOME_GET, CHECK_REPORT]  # il controllo fatto più tardi: guarda e riferisce, non tocca niente
 _SCHEMAS = {t["name"]: t["input_schema"] for t in (*CONVERSATION_TOOLS, *MAIL_TOOLS, MAIL_WAITING, MAIL_DEADLINES, MEETING_NOTES, *PAPERCLIP_TOOLS, *VISITOR_TOOLS, *HOUSE_TOOLS, *REMINDER_TOOLS, *SHOP_TOOLS, *EXTRA_TOOLS, *TASK_TOOLS, *FILE_TOOLS, *BROWSER_TOOLS, *WATCH_TOOLS, TASK_REPORT, SPEAK, CHECK_REPORT)}
@@ -755,6 +774,7 @@ class ToolBox:
         self.local = None  # LocalMusic: la musica di casa da Jellyfin (lo collega il server, che ha il canale eventi)
         self.on_speak: Callable[[str, bool], Awaitable[None]] | None = None
         self.ui = None  # UiBridge: timer e figure sul display (lo collega il server)
+        self.avatar_on = lambda: False  # il personaggio 3D è sullo schermo adesso? (lo collega il server)
 
     async def run(self, name: str, args: object) -> tuple[str, bool]:
         """Esegue uno strumento. Ritorna (risultato, is_error)."""
@@ -1131,6 +1151,14 @@ class ToolBox:
         if self.ui and not want_response:
             self.ui.action(domain, service)
         return out
+
+    async def _avatar(self, action: str = "", view: str = "") -> str:
+        if not self.avatar_on() or self.ui is None:
+            return "il personaggio non è sullo schermo: la flirt mode è spenta, ci sono ospiti o manca il modello. Non dirgli che l'hai fatto."
+        if not action and not view:
+            return "serve action o view"
+        self.ui.bus.publish({"type": "ui", "avatar": {"action": action, "view": view}})
+        return "fatto, lo vede sullo schermo"
 
     async def _timer(self, action: str, name: str = "", seconds: int = 0) -> str:
         if self.ui is None:

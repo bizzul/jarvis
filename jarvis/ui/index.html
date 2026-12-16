@@ -236,6 +236,9 @@
   #wx svg { width: 1.35em; height: 1.35em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .kiosk .captions { bottom: max(36px, env(safe-area-inset-bottom)); }
   .kiosk canvas { cursor: none; }
+  #av { display: none; pointer-events: none; }
+  body.avatar #av { display: block; }
+  body.avatar #c { opacity: 0; }
   .kiosk #aura { background: radial-gradient(ellipse 75% 60% at 50% 50%, currentColor, transparent 70%); }
   .kiosk #timers { top: max(18px, env(safe-area-inset-top)); left: auto; right: 22px; justify-items: end; }
   /* auto (/car): Jarvis e il microfono come sempre, sotto pochi bottoni grandi al posto della barra */
@@ -300,9 +303,11 @@
   .gate button.ghost { background: none; border: 1px solid var(--line); color: var(--ink); font-weight: 400; }
   .gate button { height: 46px; border-radius: 10px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
 </style>
+<script type="importmap">{"imports":{"three":"/lib/three.module.js","three/addons/":"/lib/addons/","@pixiv/three-vrm":"/lib/three-vrm.module.min.js"}}</script>
 </head>
 <body>
 <canvas id="c" aria-label="Jarvis. Tocca per parlare."></canvas>
+<canvas id="av" aria-hidden="true"></canvas>
 <div id="aura" aria-hidden="true"></div>
 <canvas id="sky" aria-hidden="true"></canvas>
 <div class="mark"><b>Jarvis</b><span id="status" class="soft">in attesa</span></div>
@@ -1000,6 +1005,25 @@
     el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SIGN[icon] || SIGN.bolt) + '</svg>';
     el.append(text);
   }
+  // Flirt mode: al posto della costellazione un personaggio 3D. Librerie e modello si scaricano solo qui.
+  // Uno schermo che non regge la grafica 3D torna alla costellazione e se lo ricorda.
+  let avatar = null, avatarWant = false, avatarBusy = false;
+  const face = { state: 'idle', open: 0, smile: 0 };
+  async function avatarSet(on) {
+    avatarWant = on;
+    if (avatarBusy) return;
+    if (!on) { avatar?.stop(); avatar = null; return document.body.classList.remove('avatar'); }
+    if (avatar || store.get('jarvis_avatar') === 'slow') return;
+    avatarBusy = true;
+    try {
+      const mod = await import('/avatar.js');
+      avatar = await mod.start($('av'), { url: '/v1/avatar/model.vrm', headers: auth(), face: () => face,
+        onSlow: () => { store.set('jarvis_avatar', 'slow'); tell('personaggio 3D troppo lento su questo schermo: torno alla costellazione'); avatarSet(false); } });
+      document.body.classList.add('avatar');
+    } catch (err) { tell('personaggio 3D non caricato: ' + (err?.message || err)); }
+    avatarBusy = false;
+    if (!avatarWant) avatarSet(false);
+  }
   function ui(d) {
     if (d.build) { if (build && d.build !== build) return location.reload(); build = d.build; }
     if (d.weather !== undefined) { weather = d.weather; auraHold = 0; ambient(); setTimeout(wxNow, 1500); }
@@ -1007,6 +1031,8 @@
     if (d.perf) perfReport();
     if (d.sign) sign(d.sign);
     if (d.tariff !== undefined) pin('tariff', 'bolt', d.tariff);
+    if (d.flirt_avatar !== undefined) avatarSet(!!d.flirt_avatar);
+    if (d.avatar && avatar) avatar.do(d.avatar.action, d.avatar.view);
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
     if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
       const names = d.timers.map((t) => String(t.name || '').trim().toLowerCase());
@@ -1278,6 +1304,7 @@
     if (state === 'speaking') drawSaid(speech.pos); else if (said.page >= 0 && speech.done) drawSaid(Infinity);
     [open, openV] = glide(open, openV, want, want > open ? 0.06 : 0.11, dt);  // si apre svelta, si richiude morbida
     if (open < 0) open = 0;
+    face.state = state; face.open = open; face.smile = smile;
     if (state === 'speaking' && open > 0.5 && now - lastRing > 230) { rings.push({ r: M * 0.2, t: 0 }); lastRing = now; }
 
     if (gesture && now > gesture.end) { if (gesture.mini) { gesture = null; miniEnd = now; } else nextFigure(); }
