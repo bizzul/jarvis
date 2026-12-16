@@ -1,0 +1,3 @@
+Clip .vrma da Shapeweld (https://shapeweld.com/tools/vrm-animations), uso libero.
+Male_Idle, Wave, Bow, Nod_Yes, Shake_No, Laugh, samba_dancing, Bashful, Catwalk_Idle, Sitting_Idle.
+Libreria @pixiv/three-vrm-animation (MIT), pixiv.

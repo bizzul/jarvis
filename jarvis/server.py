@@ -1347,6 +1347,18 @@ async def ui_lib(path: str) -> FileResponse:
     return FileResponse(target, media_type="text/javascript", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/anim/{name}", include_in_schema=False)
+async def ui_anim(name: str) -> FileResponse:
+    """Clip VRMA del personaggio (idle, saluti, ballo): pubbliche, senza segreti."""
+    if not name.endswith(".vrma") or "/" in name or "\\" in name or name.startswith("."):
+        raise HTTPException(404)
+    root = (Path(__file__).parent / "ui" / "anim").resolve()
+    target = (root / name).resolve()
+    if target.parent != root or not target.is_file():
+        raise HTTPException(404)
+    return FileResponse(target, media_type="model/gltf-binary", headers={"Cache-Control": "public, max-age=86400"})
+
+
 def _prefs() -> dict:
     mem = state["memory"]
     return {"verbosity": int(mem.get("verbosity") or 3), "flirt": mem.get("flirt") == "1",

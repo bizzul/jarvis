@@ -303,7 +303,7 @@
   .gate button.ghost { background: none; border: 1px solid var(--line); color: var(--ink); font-weight: 400; }
   .gate button { height: 46px; border-radius: 10px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
 </style>
-<script type="importmap">{"imports":{"three":"/lib/three.module.js","three/addons/":"/lib/addons/","@pixiv/three-vrm":"/lib/three-vrm.module.min.js"}}</script>
+<script type="importmap">{"imports":{"three":"/lib/three.module.js","three/addons/":"/lib/addons/","@pixiv/three-vrm":"/lib/three-vrm.module.min.js","@pixiv/three-vrm-animation":"/lib/three-vrm-animation.module.min.js"}}</script>
 </head>
 <body>
 <canvas id="c" aria-label="Jarvis. Tocca per parlare."></canvas>
@@ -1010,6 +1010,8 @@
   let avatar = null, avatarWant = false, avatarBusy = false, avatarV = 0;
   const face = { state: 'idle', open: 0, smile: 0 };
   async function avatarSet(on) {
+    // i tablet a parete (Shelly Wall Display in ?kiosk) non reggono il VRM: restano sulla costellazione
+    if (on && (KIOSK || CAR)) return;
     avatarWant = on;
     if (avatarBusy) return;
     if (!on) { avatar?.stop(); avatar = null; return document.body.classList.remove('avatar'); }
