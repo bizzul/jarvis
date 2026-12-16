@@ -239,6 +239,7 @@
   #av { display: none; pointer-events: none; }
   body.avatar #av { display: block; }
   body.avatar #c { opacity: 0; }
+  body.avatar-loading #c { opacity: 0.35; transition: opacity .4s ease; }
   .kiosk #aura { background: radial-gradient(ellipse 75% 60% at 50% 50%, currentColor, transparent 70%); }
   .kiosk #timers { top: max(18px, env(safe-area-inset-top)); left: auto; right: 22px; justify-items: end; }
   /* auto (/car): Jarvis e il microfono come sempre, sotto pochi bottoni grandi al posto della barra */
@@ -1014,9 +1015,14 @@
     if (on && (KIOSK || CAR)) return;
     avatarWant = on;
     if (avatarBusy) return;
-    if (!on) { avatar?.stop(); avatar = null; return document.body.classList.remove('avatar'); }
+    if (!on) {
+      avatar?.stop(); avatar = null;
+      document.body.classList.remove('avatar', 'avatar-loading');
+      return;
+    }
     if (avatar || store.get('jarvis_avatar') === 'slow') return;
     avatarBusy = true;
+    document.body.classList.add('avatar-loading');  // ferma la costellazione: altrimenti scatta mentre il modello (pesante) arriva
     try {
       const ver = avatarV || Date.now();
       const mod = await import('/avatar.js?v=' + ver);
@@ -1024,6 +1030,7 @@
         onSlow: () => { store.set('jarvis_avatar', 'slow'); tell('personaggio 3D troppo lento su questo schermo: torno alla costellazione'); avatarSet(false); } });
       document.body.classList.add('avatar');
     } catch (err) { tell('personaggio 3D non caricato: ' + (err?.message || err)); }
+    document.body.classList.remove('avatar-loading');
     avatarBusy = false;
     if (!avatarWant) avatarSet(false);
   }
@@ -1259,6 +1266,10 @@
 
   let prev = performance.now();
   function frame(now) {
+    // con l'avatar (o mentre carica) la costellazione non gira: libera CPU/GPU e non scatta
+    if (document.body.classList.contains('avatar') || document.body.classList.contains('avatar-loading')) {
+      prev = now; requestAnimationFrame(frame); return;
+    }
     const f0 = performance.now(), seen = !document.hidden && now - PERF.back > 1500;  // diagnosi: solo a pagina visibile
     if (document.hidden) PERF.back = now + 1e9; else if (PERF.back > now) PERF.back = now;
     PERF.lag = 0;

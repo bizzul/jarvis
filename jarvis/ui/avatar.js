@@ -80,18 +80,39 @@ const EXPR = ['happy', 'relaxed', 'blinkLeft', 'blinkRight', 'ou', 'aa', 'blink'
 export const actions = [...new Set([...Object.keys(CLIPS), ...Object.keys(POSES), 'normal'])];
 export const views = Object.keys(VIEWS);
 
+const yieldPaint = () => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 0)));
+
+async function cachedBuffer(url, headers) {
+  // seconda apertura: dal Cache API, senza riscaricare i ~300 MB
+  try {
+    const cache = await caches.open('jarvis-avatar');
+    const hit = await cache.match(url);
+    if (hit) return hit.arrayBuffer();
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error('modello non scaricato');
+    cache.put(url, res.clone()).catch(() => {});
+    return res.arrayBuffer();
+  } catch {
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error('modello non scaricato');
+    return res.arrayBuffer();
+  }
+}
+
 export async function start(canvas, { url, headers = {}, face = () => ({}), onSlow = () => {} }) {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(26, 1, 0.1, 30);
   scene.add(new THREE.AmbientLight(0xffffff, 1.5));
   const sun = new THREE.DirectionalLight(0xfff2e6, 2.2); sun.position.set(1, 2, 3); scene.add(sun);
 
   const loader = new GLTFLoader();
-  loader.setRequestHeader(headers);
   loader.register((parser) => new VRMLoaderPlugin(parser));
   loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
-  const gltf = await loader.loadAsync(url);
+  const buf = await cachedBuffer(url, headers);
+  await yieldPaint();
+  const gltf = await loader.parseAsync(buf, '');
+  await yieldPaint();
   const vrm = gltf.userData.vrm;
   if (!vrm) throw new Error('il file non è un modello VRM');
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
@@ -130,28 +151,44 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   }
   applyWear('dressed');
 
-  // Clip VRMA: stesso loader, senza token (sono file pubblici della pagina).
+  // Prima solo l'idle: le altre clip arrivano in sottofondo, così compare subito.
   const animLoader = new GLTFLoader();
   animLoader.register((parser) => new VRMAnimationLoaderPlugin(parser));
   const mixer = new THREE.AnimationMixer(vrm.scene);
-  const clipActs = {};
-  await Promise.all(Object.entries(CLIPS).map(async ([name, spec]) => {
-    try {
-      const g = await animLoader.loadAsync('/anim/' + spec.file);
-      const anim = g.userData.vrmAnimations?.[0];
-      if (!anim) return;
-      const clip = createVRMAnimationClip(anim, vrm);
-      const act = mixer.clipAction(clip);
-      act.setLoop(spec.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-      if (!spec.loop) act.clampWhenFinished = true;
-      clipActs[name] = act;
-    } catch (err) { console.warn('avatar clip', name, err); }
-  }));
+  const clipActs = {}, clipWait = {};
+  async function ensureClip(name) {
+    if (clipActs[name]) return clipActs[name];
+    if (clipWait[name]) return clipWait[name];
+    const spec = CLIPS[name];
+    if (!spec) return null;
+    clipWait[name] = (async () => {
+      try {
+        const g = await animLoader.loadAsync('/anim/' + spec.file);
+        const anim = g.userData.vrmAnimations?.[0];
+        if (!anim) return null;
+        await yieldPaint();
+        const clip = createVRMAnimationClip(anim, vrm);
+        const act = mixer.clipAction(clip);
+        act.setLoop(spec.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+        if (!spec.loop) act.clampWhenFinished = true;
+        clipActs[name] = act;
+        return act;
+      } catch (err) {
+        console.warn('avatar clip', name, err);
+        return null;
+      } finally { delete clipWait[name]; }
+    })();
+    return clipWait[name];
+  }
+  await ensureClip('normal');
 
   let mode = 'clip', currentClip = null, pose = null, poseAt = 0, clipExpr = {};
   function fadeToClip(name) {
     const act = clipActs[name] || clipActs.normal;
-    if (!act) return false;
+    if (!act) {
+      if (CLIPS[name]) ensureClip(name).then((a) => { if (a && mode === 'clip') fadeToClip(name); });
+      return !!clipActs.normal && name !== 'normal' ? fadeToClip('normal') : false;
+    }
     if (currentClip && currentClip !== act) currentClip.fadeOut(0.4);
     act.reset().setEffectiveWeight(1).fadeIn(0.4).play();
     currentClip = act;
@@ -185,6 +222,15 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   const has = (name) => !!vrm.expressionManager?.getExpression(name);
 
   let W = 0, H = 0, running = true, last = performance.now(), t = 0;
+  // il resto delle clip: a riposo, una alla volta (dopo che running esiste)
+  const rest = Object.keys(CLIPS).filter((n) => n !== 'normal');
+  (async () => {
+    for (const name of rest) {
+      if (!running) break;
+      await ensureClip(name);
+      await yieldPaint();
+    }
+  })();
   let view = 'full', viewHold = '';
   const cur = Object.fromEntries(BONES.map((n) => [n, [0, 0, 0]]));
   const camPos = new THREE.Vector3(...VIEWS.full[0]), camAim = new THREE.Vector3(...VIEWS.full[1]);
