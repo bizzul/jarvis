@@ -79,6 +79,7 @@ const EXPR = ['happy', 'relaxed', 'blinkLeft', 'blinkRight', 'ou', 'aa', 'blink'
 
 export const actions = [...new Set([...Object.keys(CLIPS), ...Object.keys(POSES), 'normal'])];
 export const views = Object.keys(VIEWS);
+export const build = 'b5';  // se in pagina non compare «personaggio b5», il browser ha ancora lo script vecchio
 
 const yieldPaint = () => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 0)));
 
