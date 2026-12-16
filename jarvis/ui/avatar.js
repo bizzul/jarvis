@@ -17,24 +17,29 @@ const VIEWS = {
 
 // Yume (BanchouForte): i vestiti sono mesh a parte. Il corpo, i capelli e le unghie restano sempre.
 // alt = l'altro completo (pantaloni, leggings): nascosto, se no sta sopra la gonna.
-const PIECE = {
-  'glasses.punk': 'outer', 'head.flower': 'outer', 'chest.pendant.Midori': 'outer',
-  'punk.arm.belts': 'outer', 'punk.armspikes': 'outer', 'punk.armsStrippedSocks': 'outer',
-  'punk.boots': 'outer', 'punk.leg.bandaids': 'outer', 'punk.leg.belts': 'outer',
-  'punk.shirt.flat': 'outer', 'punk.net.shirt': 'outer', 'punk.skirt': 'outer', 'punk.skirt.chain': 'outer',
-  'punk.pants': 'alt', 'punk.leggins': 'alt',
-  'punk.bikini.top': 'underwear', 'punk.bottom': 'underwear',
-  'punk.choker': 'choker',
-  'punk.earPiercings': 'jewel', 'punk.piercing.navel': 'jewel', 'punk.ring': 'jewel',
-  'nipple.piercings': 'nipple', 'pubic.hair.wild': 'bare',
-  'pupper.Plugtail': 'kink', 'punk.skirt.harness': 'kink',
-};
+// Chiavi = nome del nodo O della mesh dopo il carico (Three a volte tiene il nome mesh, es. punk.shirt.002).
 const WEAR = {
   dressed: new Set(['outer', 'choker', 'jewel']),
   underwear: new Set(['underwear', 'choker', 'jewel', 'nipple']),
   nude: new Set(['jewel', 'nipple', 'bare']),
   kink: new Set(['jewel', 'nipple', 'bare', 'kink', 'choker']),
 };
+
+// Nome del pezzo → cosa è. Controlla il nodo e il genitore: il loader a volte tiene il nome della mesh.
+function tagOf(...names) {
+  for (const name of names) {
+    if (!name) continue;
+    if (/harness|plugtail|pupper/i.test(name)) return 'kink';
+    if (/bikini|punk\.bottom/i.test(name)) return 'underwear';
+    if (/choker/i.test(name)) return 'choker';
+    if (/nipple/i.test(name)) return 'nipple';
+    if (/pubic|Plane\.017/i.test(name)) return 'bare';
+    if (/earPiercing|piercing\.navel|punk\.ring|Circle\.009|body\.gen2\.001/i.test(name)) return 'jewel';
+    if (/pants|leggin/i.test(name)) return 'alt';
+    if (/glasses\.punk|Plane\.005|head\.flower|pendant|punk\.(arm|boot|leg\.|shirt|net\.shirt|skirt)/i.test(name)) return 'outer';
+  }
+  return '';
+}
 
 // Pose: rotazioni (x, y, z in radianti) delle ossa, scritte per un modello che guarda verso la camera.
 // `anim(t, p)` aggiunge il movimento nel tempo; `dur` in secondi (0 = resta così finché non le si dice altro).
@@ -109,18 +114,31 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   const tall = Math.max(0.3, fitted.max.y - fitted.min.y);
   vrm.scene.scale.setScalar(1.62 / tall);
   vrm.scene.position.y -= fitted.min.y * (1.62 / tall);
+  // Dopo lo scale le spring del seno restano “tese” e ballano da sole: le spegniamo, e ricalcoliamo le altre.
+  if (vrm.springBoneManager?.joints) {
+    for (const joint of [...vrm.springBoneManager.joints]) {
+      const n = `${joint.bone?.name || ''} ${joint.bone?.parent?.name || ''}`;
+      if (/breast|bust|boob|oppai|tit/i.test(n)) vrm.springBoneManager.joints.delete(joint);
+    }
+  }
+  vrm.springBoneManager?.setInitState?.();
+  const wardrobe = [];  // pezzi di vestito trovati sul modello, con il loro tag
+  vrm.scene.traverse((o) => {
+    if (!o.isMesh && !o.isSkinnedMesh) return;
+    const tag = tagOf(o.name, o.parent?.name);
+    if (tag) wardrobe.push({ obj: o, tag, name: o.name });
+  });
+  let wearing = 'dressed';
   function applyWear(name) {
     const show = WEAR[name];
     if (!show) return false;
-    vrm.scene.traverse((o) => {
-      const tag = PIECE[o.name];
-      if (tag) o.visible = show.has(tag);
-    });
+    wearing = name;
+    for (const { obj, tag } of wardrobe) obj.visible = show.has(tag);
     return true;
   }
   applyWear('dressed');
   const bones = Object.fromEntries(BONES.map((n) => [n, vrm.humanoid.getNormalizedBoneNode(n)]));
-  const hipsY = bones.hips.position.y;
+  const hipsY = bones.hips?.position.y || 0;
   const eyeAt = new THREE.Object3D(); scene.add(eyeAt);
   if (vrm.lookAt) vrm.lookAt.target = eyeAt;
   const has = (name) => !!vrm.expressionManager?.getExpression(name);
@@ -156,8 +174,9 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
     p.root = 0; p.drop = 0; p.bob = 0;
     action.anim?.(t - actionAt, p, k);
     const breath = Math.sin(t * 1.5);
-    p.chest[0] += breath * 0.018; p.spine[0] += breath * 0.01;
-    p.leftUpperArm[2] += breath * 0.012; p.rightUpperArm[2] -= breath * 0.012;
+    // respiro leggero sul torace: se è marcato le spring del seno (anche residue) ripartono
+    p.chest[0] += breath * 0.004; p.spine[0] += breath * 0.006;
+    p.leftUpperArm[2] += breath * 0.008; p.rightUpperArm[2] -= breath * 0.008;
     p.hips[2] += Math.sin(t * 0.6) * 0.015; p.head[1] += Math.sin(t * 0.43) * 0.04; p.head[2] += Math.sin(t * 0.31) * 0.02;
     if (f.state === 'listening') { p.head[2] += 0.1; p.head[0] += 0.04; }
     if (f.state === 'thinking') { p.head[0] -= 0.08; p.head[1] += 0.18; }
@@ -195,13 +214,18 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   const e2 = new THREE.Vector3(), e3 = new THREE.Vector3();
   requestAnimationFrame(frame);
 
-  return {
+  const api = {
     // azione e inquadratura chieste da Jarvis; un'inquadratura data a mano resta finché non se ne chiede un'altra
     do(name, v, wear) {
       if (name && ACTIONS[name]) { action = ACTIONS[name]; actionAt = t; if (!v) { viewHold = ''; view = action.view || 'full'; } }
       if (v && VIEWS[v]) { view = v; viewHold = v === 'full' ? '' : v; }
       if (wear) applyWear(wear);
     },
-    stop() { running = false; renderer.dispose(); VRMUtils.deepDispose(vrm.scene); },
+    wear: applyWear,
+    wearing: () => wearing,
+    pieces: () => wardrobe.map(({ name, tag, obj }) => ({ name, tag, visible: obj.visible })),
+    stop() { running = false; renderer.dispose(); VRMUtils.deepDispose(vrm.scene); if (window.__jarvisAvatar === api) delete window.__jarvisAvatar; },
   };
+  window.__jarvisAvatar = api;
+  return api;
 }
