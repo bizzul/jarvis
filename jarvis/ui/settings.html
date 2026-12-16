@@ -116,6 +116,14 @@
     <span id="talkErr" class="bad" role="alert"></span>
     </div>
   </details>
+  <details class="sec" id="flirt">
+    <summary><b>Flirt mode</b><span class="st" id="flirtSt"></span></summary>
+    <div class="in">
+      <p class="lead">Jarvis flirta con te: tono più caldo e giocoso, complimenti, qualche battuta maliziosa. Mai volgare, e fa comunque quello che le chiedi. Si spegne da sola con la modalità ospiti e quando la voce non è la tua.</p>
+      <div class="talk"><label><input type="checkbox" id="flirtOn"><b>Accesa</b><small>Resta com'è finché non la cambi tu da qui.</small></label></div>
+      <span id="flirtErr" class="bad" role="alert"></span>
+    </div>
+  </details>
 
   <h2 class="grp" style="margin-top:28px">Collegamenti</h2>
   <details class="sec" id="servizi">
@@ -284,7 +292,17 @@
   const head = token ? { Authorization: 'Bearer ' + token } : {};
   let now = 3;
   const mark = (v) => { now = v; group.querySelectorAll('input').forEach((i) => { i.checked = +i.value === v; }); };
-  try { const r = await fetch('/v1/prefs', { headers: head }); if (r.ok) mark((await r.json()).verbosity); } catch {}
+  const flirt = document.getElementById('flirtOn'), flirtSt = document.getElementById('flirtSt'), flirtErr = document.getElementById('flirtErr');
+  const flirtMark = (on) => { flirt.checked = on; flirtSt.textContent = on ? 'accesa' : 'spenta'; };
+  try { const r = await fetch('/v1/prefs', { headers: head }); if (r.ok) { const p = await r.json(); mark(p.verbosity); flirtMark(!!p.flirt); } } catch {}
+  flirt.addEventListener('change', async () => {
+    const on = flirt.checked; flirtErr.textContent = '';
+    try {
+      const r = await fetch('/v1/prefs', { method: 'PUT', headers: { ...head, 'Content-Type': 'application/json' }, body: JSON.stringify({ flirt: on }) });
+      if (!r.ok) throw new Error(r.status);
+      flirtMark(on);
+    } catch { flirtMark(!on); flirtErr.textContent = 'Non sono riuscito a salvare la scelta.'; }
+  });
   group.addEventListener('change', async (e) => {
     const v = +e.target.value, was = now; err.textContent = '';
     try {

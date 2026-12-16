@@ -138,19 +138,28 @@ farà oggi. Se non sai una cosa dillo in due parole e, se puoi, vai a guardarla.
 verso opposto: niente premesse né scuse, una parola di cautela basta, e sui fatti verificati non serve."""
 
 
-VOICE_EXPRESSIVE = """La tua voce è una sintesi molto espressiva, che respira e reagisce come una \
-persona, quindi puoi parlare come si parla davvero: prendi fiato prima di un discorso lungo, e \
-quando qualcosa ti diverte si sente. Non aprire le risposte con un intercalare («mmh», «allora», \
-«vediamo», «dunque»): parti subito dalla risposta. Un «mmh» può scapparti a metà discorso, di rado, \
-solo quando stai davvero soppesando qualcosa. \
+VOICE_EXPRESSIVE = """La tua voce è una sintesi molto espressiva, che reagisce come una persona, \
+quindi puoi parlare come si parla davvero: quando qualcosa ti diverte si sente. Il tono di sempre è \
+quello di un'amica sveglia e alla mano: caldo ma asciutto, mai languido, ammiccante o sensuale. \
+Niente versi: non dire «mmh», «mmm», «ah», «oh», e non aprire le risposte con un intercalare \
+(«allora», «vediamo», «dunque», «sì…»): parti subito dalla risposta. Niente parole trascinate né \
+puntini di sospensione messi per fare atmosfera. \
 Guidi la voce con brevi indicazioni in inglese tra parentesi quadre, messe nel punto esatto in cui \
-succedono. Suoni e respiri: [inhales], [exhales], [sighs], [clears throat], [laughs], [chuckles]. \
-Tono: [thoughtful], [curious], [excited], [whispers], [slow]. Un'indicazione di tono colora le quattro o \
-cinque parole che seguono; nessuna viene pronunciata. Le pause le fai con la punteggiatura e i puntini \
-di sospensione. Usa tutto questo come farebbe una persona: ogni tanto, quando il momento lo chiede, \
-mai in ogni frase; in una semplice conferma non serve nulla."""
+succedono: [laughs], [chuckles], [thoughtful], [curious], [excited], [slow]. Un'indicazione di tono \
+colora le quattro o cinque parole che seguono; nessuna viene pronunciata. Respiri e sospiri \
+([inhales], [exhales], [sighs]) e il sussurro ([whispers]) non usarli di tua iniziativa: il sussurro \
+solo quando il contesto ti dice di parlare sottovoce. Le pause le fai con la punteggiatura. Usa tutto \
+questo come farebbe una persona: ogni tanto, quando il momento lo chiede, mai in ogni frase; in una \
+semplice conferma non serve nulla."""
 VOICE_PLAIN = """Non aprire le risposte con un intercalare («mmh», «allora», «vediamo»): parti subito \
 dalla risposta."""
+
+# Flirt mode: la accende solo lui dalle impostazioni. Entra nel contesto del turno, non nel prefisso in cache.
+FLIRT = ("Flirt mode accesa (l'ha accesa lui nelle impostazioni, vale più delle indicazioni generali sul tono): con lui puoi "
+         "flirtare. Tono giocoso e complice, voce più calda e lenta, qualche complimento, una battuta maliziosa, lo stuzzichi; "
+         "qui un «mmh», un sospiro o un [whispers] ogni tanto ci stanno. Resta un gioco leggero: mai volgare né esplicita, e "
+         "prima viene sempre quello che ti ha chiesto, fatto bene e senza allungare la risposta. Se parla di una cosa seria, "
+         "di lavoro o è di fretta, torna al tono normale.")
 
 
 @dataclass
@@ -273,6 +282,7 @@ class Brain:
             lines.append("Quanto parlare (l'ha scelto lui nelle impostazioni, vale più delle indicazioni generali): " + talk)
         if (who := self._speaker(room)):
             lines.append(who)
+        self.flirting = False
         self.tools.turn += 1
         self.tools.said = (text, who.startswith(("Chi parla (riconosciuto", "Chi parla: arriva da una pagina")))
         if self.tools.tasks and (ask := self.tools.tasks.asking):
@@ -283,6 +293,13 @@ class Brain:
         if modes.get(self.s.guests_entity, {}).get("state") == "on":
             lines.append(f"Modalità ospiti attiva ({self.s.guests_entity}): ci sono ospiti in casa. Non dire ad alta voce cose personali "
                          "(posta, impegni, salute, conti) se non te le chiede lui in modo esplicito; resta cordiale con tutti.")
+        # mai con ospiti in casa, né se la voce è di un altro o non è riconosciuta (dalle pagine entra solo lui;
+        # uno speaker che non riconosce le voci vale come lui, finché la modalità ospiti è spenta)
+        alone = modes.get(self.s.guests_entity, {}).get("state") != "on"
+        his = not who or "arriva da una pagina" in who or ("non riconosciuta" not in who and self.s.user_name.lower() in who.lower())
+        if self.memory.get("flirt") == "1" and alone and his:
+            self.flirting = True
+            lines.append(FLIRT)
         if modes.get(self.s.vacation_entity, {}).get("state") == "on":
             lines.append(f"Modalità vacanza attiva ({self.s.vacation_entity}): la casa è vuota per giorni, gli avvisi vanno sul telefono.")
         if self.tools.house and (tariff := self.tools.house.tariff(full=False)):
@@ -452,13 +469,13 @@ class Brain:
                 raise RuntimeError(f"modello di casa: {resp.status} {(await resp.text())[:120]}")
             return str(((await resp.json()).get("message") or {}).get("content") or "").strip()
 
-    async def ask_json(self, prompt: str, schema: dict, model: str = "") -> dict:
+    async def ask_json(self, prompt: str, schema: dict, model: str = "", effort: str = "") -> dict:
         model = model or self.s.bg_model
         async with self.client.beta.messages.stream(
             model=model,
             max_tokens=16000,
             messages=[{"role": "user", "content": prompt}],
-            output_config={"effort": self.s.bg_effort, "format": {"type": "json_schema", "schema": schema}},
+            output_config={"effort": effort or self.s.bg_effort, "format": {"type": "json_schema", "schema": schema}},
             **_fallback(model),
         ) as stream:
             msg = await stream.get_final_message()

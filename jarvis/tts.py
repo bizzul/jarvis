@@ -20,26 +20,27 @@ log = logging.getLogger("jarvis.tts")
 
 # Intercalari riprodotti mentre Jarvis pensa, prima che arrivi la risposta.
 # Pochi e brevi: si sentono solo quando l'attesa è lunga (vedi `hum` nell'interfaccia).
+# Solo parole asciutte: niente «mmh», «sì…», respiri o sospiri, che detti da soli suonano ammiccanti.
 FILLERS = [
-    "[thoughtful] Mmh…",
     "Un attimo.",
-    "[inhales] Sì…",
     "Guardo subito.",
+    "Vediamo.",
+    "Subito.",
     # da qui in poi: quando l'attesa continua (un'azione lenta, più passaggi)
     "Aspetta…",
-    "[thoughtful] Hmm, ancora un secondo.",
+    "Ancora un secondo.",
     "Ci sono quasi.",
-    "[exhales] Ci sta mettendo un po'…",
+    "Ci sta mettendo un po'…",
     "Ancora un attimo.",
 ]
 FILLERS_EARLY = 4  # i primi: per il primo silenzio
 
 # Dagli speaker di casa la voce la monta Home Assistant, frase per frase: lì il silenzio si riempie con parole
 # infilate nel testo della risposta. Una sola chiusura di frase per ognuna, in fondo.
-WAITS_FIRST = ["[thoughtful] Mmh…", "Un attimo…", "Aspetta…", "[thoughtful] Hmm…"]
+WAITS_FIRST = ["Un attimo…", "Aspetta…", "Vediamo…", "Guardo subito…"]
 WAITS_MORE = {
-    "tool": ["Ci sta mettendo un po', aspetta…", "Ancora un attimo, sta rispondendo…", "Aspetta, ci sono quasi…", "[exhales] Ancora un secondo…"],
-    "model": ["Ancora un secondo, ci sto pensando…", "[thoughtful] Hmm, fammi vedere bene…", "Ci sono quasi…", "Aspetta, un attimo ancora…"],
+    "tool": ["Ci sta mettendo un po', aspetta…", "Ancora un attimo, sta rispondendo…", "Aspetta, ci sono quasi…", "Ancora un secondo…"],
+    "model": ["Ancora un secondo, ci sto pensando…", "Fammi vedere bene…", "Ci sono quasi…", "Aspetta, un attimo ancora…"],
 }
 
 

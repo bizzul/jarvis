@@ -1471,7 +1471,7 @@
     } catch { photoSet(''); }
   };
   let typed = false;  // la richiesta in partenza è stata scritta nella barra, non detta
-  async function send(text, whisper, shown) {  // whisper: true/false se il microfono l'ha misurato
+  async function send(text, whisper, shown, open) {  // whisper: true/false se il microfono l'ha misurato; open: frase presa a microfono aperto, senza che l'abbia chiamata
     const written = typed; typed = false;
     text = text.trim();
     if (!text && photo) text = 'Guarda questa foto.';
@@ -1487,18 +1487,20 @@
     if (speech.tts && serverVoice) { audio(); fillerTimer = setTimeout(hum, 3000); }  // solo se la risposta tarda davvero
     try {
       const r = await fetch('/v1/converse', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() },
-        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper, image, car: CAR }), signal: ctl.signal });
+        body: JSON.stringify({ text, room: ROOM, client: CLIENT, audio_tags: speech.tts && serverVoice, whisper, image, car: CAR, open: !!open }), signal: ctl.signal });
       if (my !== turn) return;
       if (r.status === 401) { setState('idle'); return gate(); }
       if (!r.ok) throw new Error(r.status);
-      let cont = false;
+      let cont = false, ignored = false;
       for await (const [event, data] of sse(r)) {
         if (my !== turn) return;  // interrotto: quello che arriva ancora non conta
         if (event === 'delta') feed(data.text);
         else if (event === 'ui') ui(data);
-        else if (event === 'done') cont = data.continue_conversation;
+        else if (event === 'done') { cont = data.continue_conversation; ignored = !!data.ignored; }
       }
-      if (my === turn) finish(cont);
+      if (my !== turn) return;
+      if (ignored) { interrupt(); mine = false; setText($('heard'), ''); return setState('idle'); }  // non parlava con Jarvis: si torna in ascolto senza dire niente
+      finish(cont);
     } catch {
       if (my !== turn) return;
       speech.tts = false; feed('Non riesco a raggiungere il server.'); finish(false);
@@ -2153,7 +2155,7 @@
   const LIVE_IDLE_MS = 5 * 60000;
   async function converse() {
     let stream;
-    const L = live = { stop() { this.closed = true; } };
+    const L = live = { turns: 0, stop() { this.closed = true; } };
     audioMode('play-and-record');
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch (err) { live = null; audioMode('playback'); return micError(err); }
@@ -2272,7 +2274,7 @@
         if (!r.ok) throw new Error(r.status);
         const { text } = await r.json();
         if (L.closed) return;
-        if (text) { revives = 0; send(text, whisper); } else setState('listening');
+        if (text) { revives = 0; send(text, whisper, undefined, L.turns++ > 0); } else setState('listening');
       } catch { if (!L.closed) { setState('listening'); sayNote('Non sono riuscito a capire l\'audio.'); } }
       finally { busyStt = false; if (!L.closed) arm(); }
     }, 60);

@@ -51,6 +51,9 @@ class Settings(BaseSettings):
 
     speaker_audio_tags: bool = False
     follow_up: bool = True  # dopo ogni risposta lo speaker resta in ascolto qualche secondo, senza parola di attivazione  # true solo se il TTS della pipeline HA capisce le indicazioni
+    addressed_check: bool = True  # a microfono aperto (dopo una risposta, senza parola di attivazione) si controlla se la frase è per Jarvis
+    addressed_window: float = 20.0  # secondi dopo la fine della risposta in cui una frase conta come «a microfono aperto»
+    addressed_timeout: float = 4.0  # oltre, si risponde senza controllo
 
     # Persona
     user_name: str = "Omar"

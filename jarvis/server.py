@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Stre
 from pydantic import BaseModel
 
 from .background import Background
+from .addressed import Addressed
 from .brain import VERBOSITY, Brain
 from .config import Settings
 from .extras import Extras
@@ -171,7 +172,7 @@ async def lifespan(_: FastAPI):
     house.start()
     extras.start()
     ui_bridge.start()
-    state.update(sent=sent, chats=chats, live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp)
+    state.update(sent=sent, chats=chats, live=live, glance=glance, extras=extras, reminders=tools.reminders, house=house, visitors=visitors, routines=routines, memory=memory, ha=ha, brain=brain, bg=bg, voice=voice, ui=ui_bridge, hush=hush, mcp=tools.mcp, addressed=Addressed(brain, settings))
     yield
     ui_bridge.stop()
     if tools.browser:
@@ -319,6 +320,7 @@ class ConverseIn(BaseModel):
     whisper: bool | None = None  # la persona ha sussurrato (lo misura l'interfaccia dal microfono)
     image: str = ""  # una foto allegata dall'app, JPEG in base64
     car: bool = False  # la richiesta arriva dalla pagina dell'auto (/car)
+    open: bool = False  # frase presa a microfono aperto dalla pagina (conversazione continua), non dopo un tocco
 
 
 class ClientNote(BaseModel):
@@ -642,7 +644,7 @@ async def converse(body: ConverseIn, request: Request) -> StreamingResponse:
 
     async def gen():
         full = ""
-        bus.publish({"type": "user", "text": body.text, "client": body.client})
+        ears, where = state["addressed"], body.client or "stanza:" + body.room.lower()
         if not body.client and (cam := state["live"].take_relay()):  # frase chiesta dal tasto sul display: va dritta al campanello
             out = await state["live"].say(body.text, cam)
             full = "Detto." if out.startswith("detto") else "Non sono riuscito a farlo sentire fuori."
@@ -650,6 +652,13 @@ async def converse(body: ConverseIn, request: Request) -> StreamingResponse:
             yield _sse("done", {"continue_conversation": False})
             bus.publish({"type": "done", "text": full, "client": body.client})
             return
+        # a microfono aperto, senza parola di attivazione: se la frase non era per Jarvis si tace e si smette di ascoltare
+        guests = state["ha"].states.get(settings.guests_entity, {}).get("state") == "on"
+        if (body.open or (not body.client and ears.pending(where))) and not await ears.check(where, body.text, True, guests):
+            ears.closed(where)
+            yield _sse("done", {"continue_conversation": False, "ignored": True})
+            return
+        bus.publish({"type": "user", "text": body.text, "client": body.client})
         state["hush"].hear(body.text, body.whisper)
         tags = settings.speaker_audio_tags if body.audio_tags is None else body.audio_tags
         if video := state["brain"].tools.video:
@@ -678,7 +687,9 @@ async def converse(body: ConverseIn, request: Request) -> StreamingResponse:
                 full += delta
                 bus.publish({"type": "delta", "text": delta, "client": body.client})
                 yield _sse("delta", {"text": delta})
-            yield _sse("done", {"continue_conversation": _keep_listening(body.text, full)})
+            again = _keep_listening(body.text, full)
+            ears.opened(where, body.text, strip_tags(full)) if again or body.client else ears.closed(where)
+            yield _sse("done", {"continue_conversation": again})
         finally:
             bus.publish({"type": "done", "text": strip_tags(full), "client": body.client})
             _chat_add(body.text, strip_tags(full), "pagina" if body.client else "voce")
@@ -1272,21 +1283,32 @@ async def history() -> dict:
 
 
 class PrefsIn(BaseModel):
-    verbosity: int
+    verbosity: int | None = None
+    flirt: bool | None = None
+
+
+def _prefs() -> dict:
+    mem = state["memory"]
+    return {"verbosity": int(mem.get("verbosity") or 3), "flirt": mem.get("flirt") == "1",
+            "levels": [{"value": int(k), "name": v[0]} for k, v in VERBOSITY.items()]}
 
 
 @app.get("/v1/prefs", dependencies=[Depends(auth)])
 async def prefs() -> dict:
-    """Le scelte fatte nelle impostazioni: quanto parla Jarvis."""
-    return {"verbosity": int(state["memory"].get("verbosity") or 3), "levels": [{"value": int(k), "name": v[0]} for k, v in VERBOSITY.items()]}
+    """Le scelte fatte nelle impostazioni: quanto parla Jarvis, e se può flirtare."""
+    return _prefs()
 
 
 @app.put("/v1/prefs", dependencies=[Depends(auth)])
 async def prefs_set(body: PrefsIn) -> dict:
-    if str(body.verbosity) not in VERBOSITY:
-        raise HTTPException(400, "valore non valido")
-    state["memory"].set("verbosity", str(body.verbosity))
-    return {"verbosity": body.verbosity}
+    if body.verbosity is not None:
+        if str(body.verbosity) not in VERBOSITY:
+            raise HTTPException(400, "valore non valido")
+        state["memory"].set("verbosity", str(body.verbosity))
+    if body.flirt is not None:
+        state["memory"].set("flirt", "1" if body.flirt else "0")
+        log.info("flirt mode: %s", "accesa" if body.flirt else "spenta")
+    return _prefs()
 
 
 @app.get("/v1/costs", dependencies=[Depends(auth)])
