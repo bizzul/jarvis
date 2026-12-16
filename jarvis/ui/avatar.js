@@ -25,18 +25,19 @@ const WEAR = {
   kink: new Set(['jewel', 'nipple', 'bare', 'kink', 'choker']),
 };
 
-// Nome del pezzo → cosa è. Controlla il nodo e il genitore: il loader a volte tiene il nome della mesh.
+// Nome del pezzo → cosa è. Three toglie i punti (punk.shirt.flat → punkshirtflat): si confronta la forma “liscia”.
 function tagOf(...names) {
-  for (const name of names) {
-    if (!name) continue;
-    if (/harness|plugtail|pupper/i.test(name)) return 'kink';
-    if (/bikini|punk\.bottom/i.test(name)) return 'underwear';
-    if (/choker/i.test(name)) return 'choker';
-    if (/nipple/i.test(name)) return 'nipple';
-    if (/pubic|Plane\.017/i.test(name)) return 'bare';
-    if (/earPiercing|piercing\.navel|punk\.ring|Circle\.009|body\.gen2\.001/i.test(name)) return 'jewel';
-    if (/pants|leggin/i.test(name)) return 'alt';
-    if (/glasses\.punk|Plane\.005|head\.flower|pendant|punk\.(arm|boot|leg\.|shirt|net\.shirt|skirt)/i.test(name)) return 'outer';
+  for (const raw of names) {
+    if (!raw) continue;
+    const name = String(raw).replace(/[._\-\s]/g, '').toLowerCase();
+    if (/harness|plugtail|pupper/.test(name)) return 'kink';
+    if (/bikini|punkbottom/.test(name)) return 'underwear';
+    if (/choker/.test(name)) return 'choker';
+    if (/nipple/.test(name)) return 'nipple';
+    if (/pubic|plane017/.test(name)) return 'bare';
+    if (/earpiercing|piercingnavel|punkring|circle009|bodygen2001/.test(name)) return 'jewel';
+    if (/pants|leggin/.test(name)) return 'alt';
+    if (/glassespunk|plane005|headflower|pendant|punk(arm|boot|leg|shirt|netshirt|skirt)|flower|bandaid/.test(name)) return 'outer';
   }
   return '';
 }
@@ -123,8 +124,10 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   }
   vrm.springBoneManager?.setInitState?.();
   const wardrobe = [];  // pezzi di vestito trovati sul modello, con il loro tag
+  const allMeshes = [];
   vrm.scene.traverse((o) => {
     if (!o.isMesh && !o.isSkinnedMesh) return;
+    allMeshes.push(o.name);
     const tag = tagOf(o.name, o.parent?.name);
     if (tag) wardrobe.push({ obj: o, tag, name: o.name });
   });
@@ -137,6 +140,8 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
     return true;
   }
   applyWear('dressed');
+  // per controllo da browser: pezzi riconosciuti e nomi grezzi delle mesh
+  console.info('jarvis avatar wardrobe', wardrobe.length, '/', allMeshes.length, allMeshes);
   const bones = Object.fromEntries(BONES.map((n) => [n, vrm.humanoid.getNormalizedBoneNode(n)]));
   const hipsY = bones.hips?.position.y || 0;
   const eyeAt = new THREE.Object3D(); scene.add(eyeAt);
@@ -224,6 +229,7 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
     wear: applyWear,
     wearing: () => wearing,
     pieces: () => wardrobe.map(({ name, tag, obj }) => ({ name, tag, visible: obj.visible })),
+    meshes: () => allMeshes.slice(),
     stop() { running = false; renderer.dispose(); VRMUtils.deepDispose(vrm.scene); if (window.__jarvisAvatar === api) delete window.__jarvisAvatar; },
   };
   window.__jarvisAvatar = api;
