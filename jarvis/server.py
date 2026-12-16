@@ -1319,9 +1319,15 @@ def _avatar_on() -> bool:
 
 
 def _avatar_ver() -> int:
-    """Cambia quando cambia il modello: la pagina lo mette nell'URL e non resta sulla copia in cache."""
+    """Cambia quando cambiano modello o avatar.js: la pagina lo mette nell'URL e non resta sulla copia in cache."""
+    times = []
     path = _avatar_model()
-    return int(path.stat().st_mtime) if path.is_file() else 0
+    if path.is_file():
+        times.append(path.stat().st_mtime)
+    js = Path(__file__).parent / "ui" / "avatar.js"
+    if js.is_file():
+        times.append(js.stat().st_mtime)
+    return int(max(times)) if times else 0
 
 
 @app.get("/v1/avatar/model.vrm", dependencies=[Depends(auth)])
