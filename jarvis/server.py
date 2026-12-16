@@ -655,7 +655,7 @@ async def converse(body: ConverseIn, request: Request) -> StreamingResponse:
             return
         # a microfono aperto, senza parola di attivazione: se la frase non era per Jarvis si tace e si smette di ascoltare
         guests = state["ha"].states.get(settings.guests_entity, {}).get("state") == "on"
-        if (body.open or (not body.client and ears.pending(where))) and not await ears.check(where, body.text, True, guests):
+        if (body.open or (not body.client and ears.pending(where))) and not await ears.check(where, body.text, True, guests, own=bool(body.client), body=_avatar_on()):
             ears.closed(where)
             yield _sse("done", {"continue_conversation": False, "ignored": True})
             return

@@ -24,19 +24,25 @@ PROMPT = """Sei il filtro di un assistente vocale di casa che si chiama Jarvis. 
 microfono aperto qualche secondo senza parola di attivazione. Nella stanza possono esserci altre persone che parlano \
 tra loro, o una TV accesa: devi dire se l'ultima frase sentita è rivolta a Jarvis oppure no.
 
-{guests}Ultimo scambio:
+{guests}{body}Ultimo scambio:
 {history}
 
 Frase sentita adesso a microfono aperto: «{text}»
 
 È per Jarvis quando: risponde a ciò che Jarvis ha appena detto o chiesto; è una richiesta o una domanda che ha senso \
-fare a un assistente di casa (luci, musica, clima, auto, impegni, informazioni); prosegue il discorso che stava \
-facendo con Jarvis; oppure chiude il discorso («grazie», «basta così»).
+fare a un assistente di casa (luci, musica, clima, auto, impegni, informazioni); le parla dandole del tu, anche \
+solo per chiacchierare, scherzare o chiederle di fare qualcosa lei («salutami», «dimmi», «fammi vedere», «balla»); \
+prosegue il discorso che stava facendo con Jarvis; oppure chiude il discorso («grazie», «basta così»).
 Non è per Jarvis quando: è rivolta a un'altra persona (la chiama per nome, le dà del tu su cose loro, è un pezzo di \
 chiacchierata, un commento, una risata); parla di Jarvis in terza persona («hai visto che ha capito?»); è un \
 frammento senza senso o l'audio di un film, della TV o di una canzone.
-Se Jarvis aveva appena fatto una domanda e la frase può esserne la risposta, è per Jarvis. Negli altri casi dubbi \
-non lo è: chi vuole parlarle può sempre chiamarla per nome."""
+Se Jarvis aveva appena fatto una domanda e la frase può esserne la risposta, è per Jarvis. {doubt}"""
+
+_DOUBT_ROOM = "Negli altri casi dubbi non lo è: chi vuole parlarle può sempre chiamarla per nome."
+_DOUBT_OWN = ("La frase arriva dal suo telefono o computer, dove il microfono l'ha aperto lui apposta per parlare con Jarvis: "
+              "nel dubbio è per Jarvis. Scarta solo ciò che è chiaramente rivolto ad altri o è rumore di fondo.")
+_BODY = ("Jarvis in questo momento ha anche un personaggio animato sullo schermo: chiederle di salutare, muoversi, girarsi, "
+         "ballare o mostrare qualcosa di sé è una richiesta per lei.\n\n")
 
 
 class Addressed:
@@ -55,7 +61,7 @@ class Addressed:
     def pending(self, key: str) -> bool:
         return time.time() < self._open.get(key, (0, "", ""))[0]
 
-    async def check(self, key: str, text: str, open_mic: bool = False, guests: bool = False) -> bool:
+    async def check(self, key: str, text: str, open_mic: bool = False, guests: bool = False, own: bool = False, body: bool = False) -> bool:
         """La frase è per Jarvis? In caso di errore o di attesa lunga si risponde come prima: sì."""
         until, said, reply = self._open.get(key, (0, "", ""))
         if not self.s.addressed_check or not (open_mic or time.time() < until):
@@ -63,7 +69,7 @@ class Addressed:
         if _NAME.search(text):
             return True
         history = f"- Lui: «{said[:300]}»\n- Jarvis: «{reply[-500:]}»" if reply else "(nessuno: la conversazione è appena cominciata)"
-        prompt = PROMPT.format(history=history, text=text[:600],
+        prompt = PROMPT.format(history=history, text=text[:600], doubt=_DOUBT_OWN if own else _DOUBT_ROOM, body=_BODY if body else "",
                                guests="In casa ci sono ospiti (modalità ospiti accesa): è probabile che si parlino tra loro.\n\n" if guests else "")
         started = time.monotonic()
         try:
