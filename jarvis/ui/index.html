@@ -1024,9 +1024,9 @@
     avatarBusy = true;
     document.body.classList.add('avatar-loading');  // ferma la costellazione: altrimenti scatta mentre il modello (pesante) arriva
     try {
-      const ver = avatarV || Date.now();
+      const ver = (avatarV || Date.now()) + '.b4';  // b4: spring seno, crossfade, niente zoom automatico
       const mod = await import('/avatar.js?v=' + ver);
-      avatar = await mod.start($('av'), { url: '/v1/avatar/model.vrm?v=' + ver, headers: auth(), face: () => face,
+      avatar = await mod.start($('av'), { url: '/v1/avatar/model.vrm?v=' + (avatarV || Date.now()), headers: auth(), face: () => face,
         onSlow: () => { store.set('jarvis_avatar', 'slow'); tell('personaggio 3D troppo lento su questo schermo: torno alla costellazione'); avatarSet(false); } });
       document.body.classList.add('avatar');
     } catch (err) { tell('personaggio 3D non caricato: ' + (err?.message || err)); }

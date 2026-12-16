@@ -731,7 +731,8 @@ AVATAR = _tool(
     "nod (annuisce), shake (fa no), laugh (ride), shy (fa la timida), pose (mano sul fianco), stretch (si stiracchia), "
     "jump (salta), back (di schiena), sit (si siede), feet (piedi verso lo schermo), foot (alza una gamba), "
     "bend (si piega in avanti), arch (inarca la schiena). "
-    "view: full, bust, face, legs, hips (fianchi e inguine), feet. "
+    "view: full, bust, face, legs, hips (fianchi e inguine), feet. Usala solo se chiede di avvicinare "
+    "o inquadrare qualcosa: non cambiare l'inquadratura a ogni gesto, resta su full. "
     "wear: dressed (gonna, maglia a rete, stivali), underwear (solo il bikini), nude (nuda, piercing e pelo), "
     "kink (nuda, con harness e plug). Resta nello stato finché non ne chiedi un altro. "
     "Puoi dare solo uno dei tre, o tutti. Se lo schermo non la mostra, te lo dice il risultato.",

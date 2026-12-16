@@ -126,13 +126,21 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   const tall = Math.max(0.3, fitted.max.y - fitted.min.y);
   vrm.scene.scale.setScalar(1.62 / tall);
   vrm.scene.position.y -= fitted.min.y * (1.62 / tall);
+  // seno: spegne le spring (c_breast_…) — dopo lo scale restano “caricate” e ballano da sole
   if (vrm.springBoneManager?.joints) {
     for (const joint of [...vrm.springBoneManager.joints]) {
-      const n = `${joint.bone?.name || ''} ${joint.bone?.parent?.name || ''}`;
-      if (/breast|bust|boob|oppai|tit/i.test(n)) vrm.springBoneManager.joints.delete(joint);
+      let b = joint.bone, hit = false;
+      while (b) {
+        if (/breast|bust|boob|oppai|tit/i.test(b.name || '')) { hit = true; break; }
+        b = b.parent;
+      }
+      if (!hit) continue;
+      try { if (joint.settings) { joint.settings.gravityPower = 0; joint.settings.stiffness = 1; joint.settings.dragForce = 1; } } catch {}
+      if (vrm.springBoneManager.deleteJoint) vrm.springBoneManager.deleteJoint(joint);
+      else vrm.springBoneManager.joints.delete(joint);
     }
   }
-  vrm.springBoneManager?.setInitState?.();
+  try { vrm.springBoneManager?.setInitState?.(); } catch {}
 
   const wardrobe = [], allMeshes = [];
   vrm.scene.traverse((o) => {
@@ -182,26 +190,38 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
   }
   await ensureClip('normal');
 
-  let mode = 'clip', currentClip = null, pose = null, poseAt = 0, clipExpr = {};
+  let mode = 'clip', currentClip = null, pose = null, poseAt = 0, clipExpr = {}, playGen = 0;
+  const FADE = 0.7;
   function fadeToClip(name) {
-    const act = clipActs[name] || clipActs.normal;
+    const act = clipActs[name];
     if (!act) {
-      if (CLIPS[name]) ensureClip(name).then((a) => { if (a && mode === 'clip') fadeToClip(name); });
-      return !!clipActs.normal && name !== 'normal' ? fadeToClip('normal') : false;
+      // aspetta il clip senza tornare all'idle (evita il taglio secco)
+      if (CLIPS[name]) {
+        const gen = ++playGen;
+        ensureClip(name).then((a) => { if (a && gen === playGen) fadeToClip(name); });
+      }
+      return false;
     }
-    if (currentClip && currentClip !== act) currentClip.fadeOut(0.4);
-    act.reset().setEffectiveWeight(1).fadeIn(0.4).play();
+    if (currentClip === act && act.isRunning()) return true;
+    act.enabled = true;
+    act.setEffectiveWeight(1);
+    if (currentClip && currentClip !== act) {
+      act.reset().play();
+      currentClip.crossFadeTo(act, FADE, false);
+    } else {
+      act.reset().fadeIn(FADE).play();
+    }
     currentClip = act;
     mode = 'clip';
     pose = null;
-    clipExpr = CLIPS[name]?.expr || CLIPS.normal?.expr || {};
-    vrm.humanoid?.resetNormalizedPose?.();
+    clipExpr = CLIPS[name]?.expr || {};
     return true;
   }
   function playPose(name) {
     const p = POSES[name];
     if (!p) return false;
-    if (currentClip) { currentClip.fadeOut(0.25); currentClip = null; }
+    playGen++;
+    if (currentClip) { currentClip.fadeOut(FADE); currentClip = null; }
     mode = 'pose';
     pose = p;
     poseAt = t;
@@ -302,8 +322,9 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
     }
 
     const [pos, aim] = VIEWS[view] || VIEWS.full, far = Math.max(1, 0.62 / (camera.aspect || 1));
-    camPos.lerp(e2.set(pos[0], pos[1], aim[2] + (pos[2] - aim[2]) * far), 1 - Math.exp(-dt * 3));
-    camAim.lerp(e3.set(...aim), 1 - Math.exp(-dt * 3));
+    // camera lenta: niente scatti quando (di rado) cambia inquadratura
+    camPos.lerp(e2.set(pos[0], pos[1], aim[2] + (pos[2] - aim[2]) * far), 1 - Math.exp(-dt * 1.6));
+    camAim.lerp(e3.set(...aim), 1 - Math.exp(-dt * 1.6));
     camera.position.copy(camPos); camera.lookAt(camAim);
     vrm.update(dt);
     renderer.render(scene, camera);
@@ -312,12 +333,10 @@ export async function start(canvas, { url, headers = {}, face = () => ({}), onSl
 
   const api = {
     do(name, v, wear) {
+      // la camera si muove solo se chiede esplicitamente una view: niente zoom a ogni gesto
       if (name) {
-        if (CLIPS[name] && fadeToClip(name)) {
-          if (!v) { viewHold = ''; view = 'full'; }
-        } else if (POSES[name] && playPose(name)) {
-          if (!v) { viewHold = ''; view = POSES[name].view || 'full'; }
-        }
+        if (CLIPS[name]) fadeToClip(name);
+        else if (POSES[name]) playPose(name);
       }
       if (v && VIEWS[v]) { view = v; viewHold = v === 'full' ? '' : v; }
       if (wear) applyWear(wear);
