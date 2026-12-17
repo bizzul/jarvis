@@ -40,6 +40,7 @@
   .captions { position: fixed; left: 0; right: 0; bottom: 96px; padding: 0 24px; text-align: center; pointer-events: none; }
   .captions p { margin: 0 auto; max-width: 46ch; }
   #heard { color: var(--dim); font-size: 14px; min-height: 1.45em; margin-bottom: 8px; text-wrap: balance; }
+  #heard.missed { pointer-events: auto; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
   #said { font-size: clamp(17px, 2.3vw, 22px); height: 4.35em; }  /* tre righe fisse: il testo non sposta nulla */
   /* Dissolvenze: tutto il testo entra ed esce piano, mai di colpo. */
   .soft { transition: opacity .6s ease, filter .6s ease, transform .6s cubic-bezier(.22,.61,.36,1); }
@@ -1518,6 +1519,16 @@
       photoSet(c.toDataURL('image/jpeg', 0.82).split(',')[1]); $('text').focus();
     } catch { photoSet(''); }
   };
+  // Frase scartata dal filtro «a chi parla»: resta visibile pochi secondi, e toccandola parte lo stesso.
+  let missedTimer = 0, missedSaid = null;
+  function missedClear() { clearTimeout(missedTimer); missedSaid = null; $('heard').classList.remove('missed'); }
+  function missed(text, whisper) {
+    missedClear(); missedSaid = { text, whisper };
+    const short = text.length > 60 ? text.slice(0, 58) + '…' : text;
+    setText($('heard'), '«' + short + '» · non era per me? Tocca per mandarla'); $('heard').classList.add('missed');
+    missedTimer = setTimeout(() => { if (missedSaid) { missedClear(); setText($('heard'), ''); } }, 6000);
+  }
+  $('heard').addEventListener('click', () => { const m = missedSaid; if (!m) return; missedClear(); send(m.text, m.whisper); });
   let typed = false;  // la richiesta in partenza è stata scritta nella barra, non detta
   async function send(text, whisper, shown, open) {  // whisper: true/false se il microfono l'ha misurato; open: frase presa a microfono aperto, senza che l'abbia chiamata
     const written = typed; typed = false;
@@ -1525,7 +1536,7 @@
     if (!text && photo) text = 'Guarda questa foto.';
     if (!text) return;
     const image = photo || undefined; photoSet('');
-    interrupt();
+    missedClear(); interrupt();
     const my = turn, ctl = asking = new AbortController();
     mine = true; elsewhere = false; pickNext();
     setText($('heard'), shown || text);
@@ -1547,7 +1558,7 @@
         else if (event === 'done') { cont = data.continue_conversation; ignored = !!data.ignored; }
       }
       if (my !== turn) return;
-      if (ignored) { interrupt(); mine = false; setText($('heard'), ''); return setState('idle'); }  // non parlava con Jarvis: si torna in ascolto senza dire niente
+      if (ignored) { interrupt(); mine = false; missed(text, whisper); return setState('idle'); }  // non parlava con Jarvis: si torna in ascolto senza dire niente
       finish(cont);
     } catch {
       if (my !== turn) return;
