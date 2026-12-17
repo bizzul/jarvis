@@ -65,17 +65,20 @@ class JarvisConversationEntity(conversation.ConversationEntity):
                     elif line.startswith("data: "):
                         data = json.loads(line[6:])
                         if event == "delta":
+                            self._spoke = True
                             yield {"content": data["text"]}
                         elif event == "done":
                             self._continue = bool(data.get("continue_conversation"))
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Server Jarvis non raggiungibile: %s", err)
+            self._spoke = True
             yield {"content": "Non riesco a raggiungere il mio server."}
 
     async def _async_handle_message(
         self, user_input: conversation.ConversationInput, chat_log: conversation.ChatLog
     ) -> conversation.ConversationResult:
         self._continue = False
+        self._spoke = False
         async for _ in chat_log.async_add_delta_content_stream(
             user_input.agent_id,
             # da uno speaker parla la voce di Jarvis, che sa recitare le indicazioni [tra quadre]
@@ -83,7 +86,9 @@ class JarvisConversationEntity(conversation.ConversationEntity):
         ):
             pass
         response = intent.IntentResponse(language=user_input.language)
-        response.async_set_speech(chat_log.content[-1].content or "")
+        # Se Jarvis ha taciuto (la frase non era per lei) l'ultima voce del registro è quella di chi ha parlato: non va letta.
+        last = chat_log.content[-1]
+        response.async_set_speech((last.content or "") if self._spoke and last.role == "assistant" else "")
         return conversation.ConversationResult(
             response=response, conversation_id=chat_log.conversation_id, continue_conversation=self._continue
         )
