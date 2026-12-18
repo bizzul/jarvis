@@ -531,6 +531,9 @@ SHOP_TOOLS = [
            "image_url": {"type": "string", "description": "Indirizzo https di un'immagine del prodotto."},
            "link": {"type": "string", "description": "Indirizzo https di una pagina del prodotto: la foto la trovo io lì."}}, ["item_id"]),
     _tool("shop_list", "La lista «Da comprare», per categoria, con i numeri degli articoli.", {}, []),
+    _tool("shop_show", "Apre sul suo schermo la pagina «Spesa», dove vede le liste della spesa (Cookidoo e «Da comprare») e spunta con un dito "
+          "quello che ha preso. Usalo quando chiede di vedere, mostrare o aprire la lista della spesa o le cose da comprare, invece di leggergliela. "
+          "Poi dì solo che l'hai aperta, in poche parole.", {}, []),
     _tool("shop_done", "Segna un articolo della lista «Da comprare» come comprato, o lo toglie.",
           {"item_id": {"type": "integer", "description": "Numero dell'articolo (da shop_list)."},
            "remove": {"type": "boolean", "description": "true se non serve più, invece che comprato."}}, ["item_id"]),
@@ -823,6 +826,12 @@ class ToolBox:
 
     async def _shop_list(self) -> str:
         return self.shopping.listing() if self.shopping else "lista «Da comprare» non disponibile"
+
+    async def _shop_show(self) -> str:
+        if self.ui is None:
+            return "non ho uno schermo su cui aprirla: leggigliela"
+        self.ui.bus.publish({"type": "ui", "open": "/shopping"})
+        return "aperta sullo schermo da cui ha chiesto; se ha chiesto da uno speaker senza schermo non la vede: digli che è in Impostazioni → Spesa"
 
     async def _shop_done(self, item_id: int, remove: bool = False) -> str:
         return self.shopping.done(item_id, remove) if self.shopping else "lista «Da comprare» non disponibile"

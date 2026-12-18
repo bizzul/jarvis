@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jarvis · Da comprare</title>
+<title>Jarvis · Spesa</title>
 <style>
   :root { --bg: #06080c; --ink: #e8edf5; --dim: #7c8798; --line: rgba(232,237,245,.14); --card: rgba(255,255,255,.04); --bad: #ff8f8f; --ok: #5adcc8; }
   * { box-sizing: border-box; }
@@ -34,16 +34,25 @@
   .item .more { font-size: 13px; }
   .act { display: flex; gap: 8px; margin-top: auto; padding-top: 4px; }
   .act .got { flex: 1; }
+  .rows { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  button.row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 60px; padding: 12px 16px; border-radius: 14px; background: var(--card);
+    text-align: left; font-size: 18px; line-height: 1.3; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button.row i { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--dim); display: grid; place-items: center; font-style: normal; font-size: 17px; color: var(--bg); }
+  button.row span { overflow-wrap: anywhere; } button.row small { display: block; color: var(--dim); font-size: 14px; }
+  button.row.done { opacity: .5; } button.row.done i { background: var(--ok); border-color: var(--ok); } button.row.done b { text-decoration: line-through; font-weight: 400; }
+  button.row b { font-weight: 500; }
+  h2 .n { color: var(--ink); }
   #err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 10px; }
   .empty { color: var(--dim); font-size: 14px; margin-top: 24px; }
 </style>
 </head>
 <body>
 <main>
-  <header><b>Jarvis</b><a href="/settings">← Impostazioni</a></header>
-  <h1>Da comprare</h1>
-  <p class="lead">Le cose che ti servono, divise per tipo di negozio. Si aggiungono a voce: «mi servono le viti per cartongesso». Quando passi vicino a un negozio di quel tipo, questa lista ti arriva sul telefono.</p>
+  <header><b>Jarvis</b><span><a href="/">← Jarvis</a> · <a href="/settings">Impostazioni</a></span></header>
+  <h1>Spesa</h1>
+  <p class="lead">Tocca una voce quando l'hai presa; toccala di nuovo se hai sbagliato. Si aggiunge a voce: «metti il latte nella lista della spesa».</p>
   <div id="err" role="alert"></div>
+  <div id="lists"></div>
   <div id="list"></div>
 </main>
 <script>
@@ -53,8 +62,8 @@
   try { token = localStorage.getItem('jarvis_token') || ''; } catch {}
   const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
   const head = () => (token ? { Authorization: 'Bearer ' + token } : {});
-  async function call(method, path) {
-    const res = await fetch(path, { method, headers: head() });
+  async function call(method, path, body) {
+    const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json', ...head() } : head(), body: body ? JSON.stringify(body) : undefined });
     if (!res.ok) throw new Error(res.status === 401 ? 'Serve l\'accesso: apri prima la pagina di Jarvis.' : 'Richiesta non riuscita (' + res.status + ')');
     return res.json();
   }
@@ -85,10 +94,52 @@
     return box;
   }
 
+  // Le liste della spesa di Home Assistant (Cookidoo): righe grandi da toccare, le prese scendono in fondo.
+  function row(list, it) {
+    const b = el('button', { type: 'button', className: 'row' + (it.done ? ' done' : '') }, el('i', { textContent: it.done ? '✓' : '' }),
+      /^di /.test(it.name) && it.note  // Cookidoo scrive «di burro» e a parte «15 g»: insieme si leggono meglio
+        ? el('span', {}, el('b', { textContent: it.note + ' ' + it.name }))
+        : el('span', {}, el('b', { textContent: it.name }), ...(it.note ? [el('small', { textContent: it.note })] : [])));
+    b.setAttribute('aria-pressed', String(it.done));
+    b.onclick = async () => {
+      it.done = !it.done; ticks.set(it.uid, { done: it.done, at: Date.now() }); draw();  // subito sullo schermo, poi a Home Assistant
+      try { await call('POST', '/v1/shopping/check', { entity: list.entity, uid: it.uid, done: it.done }); $('err').textContent = ''; }
+      catch (e) { it.done = !it.done; ticks.delete(it.uid); draw(); $('err').textContent = 'Spunta non salvata: ' + e.message; }
+    };
+    return b;
+  }
+  let lists = [];
+  const ticks = new Map();  // spunte appena date: Home Assistant per qualche secondo può ancora rispondere con lo stato di prima
+  const shown = new Set();  // liste di cui si vedono anche le cose già prese
+  function draw() {
+    const box = $('lists'); box.replaceChildren();
+    const left = (l) => l.items.filter((i) => !i.done).length;
+    for (const l of [...lists].sort((a, b) => (left(b) > 0) - (left(a) > 0))) {  // prima le liste con qualcosa da prendere
+      if (!l.items.length && !l.error) continue;
+      const n = left(l), got = l.items.length - n;
+      box.append(el('h2', {}, l.name + ' · ', el('span', { className: 'n', textContent: l.error ? 'non disponibile' : n ? n + ' da prendere' : 'tutto preso' })));
+      const rows = el('div', { className: 'rows' }, ...l.items.filter((i) => !i.done).map((it) => row(l, it)));
+      if (got) {
+        const open = shown.has(l.entity), more = el('button', { type: 'button', className: 'x', textContent: open ? 'Nascondi le ' + got + ' già prese' : 'Mostra le ' + got + ' già prese' });
+        more.onclick = () => { open ? shown.delete(l.entity) : shown.add(l.entity); draw(); };
+        rows.append(more);
+        if (open) rows.append(...l.items.filter((i) => i.done).map((it) => row(l, it)));
+      }
+      box.append(rows);
+    }
+  }
+
   async function load() {
     const data = await call('GET', '/v1/shopping'), list = $('list'), here = decodeURIComponent(location.hash.slice(1));
+    lists = data.lists || [];
+    for (const l of lists) for (const it of l.items) {
+      const t = ticks.get(it.uid);
+      if (t && Date.now() - t.at < 90000 && t.done !== it.done) it.done = t.done; else ticks.delete(it.uid);
+    }
+    draw();
     list.replaceChildren();
-    if (!data.groups.length) list.append(el('p', { className: 'empty', textContent: 'La lista è vuota. Di\' a Jarvis cosa ti serve.' }));
+    const food = lists.some((l) => l.items.length || l.error);
+    if (!data.groups.length && !food) list.append(el('p', { className: 'empty', textContent: 'Le liste sono vuote. Di\' a Jarvis cosa ti serve.' }));
     const groups = [...data.groups].sort((a, b) => (b.key === here) - (a.key === here));  // la categoria del negozio in cui sei, per prima
     for (const g of groups) {
       list.append(el('h2', { id: g.key, className: g.key === here ? 'here' : '', textContent: g.name + ' · ' + g.items.length }));

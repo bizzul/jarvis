@@ -17,7 +17,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from pathlib import Path
 
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .background import Background
 from .addressed import Addressed
@@ -1080,9 +1080,43 @@ async def shopping_page() -> FileResponse:
     return FileResponse(Path(__file__).parent / "ui" / "shopping.html", headers={"Cache-Control": "no-cache"})
 
 
+async def _grocery() -> list[dict]:
+    """Le liste della spesa di Home Assistant (quelle di settings.shopping_lists), con le voci prese e da prendere."""
+    out = []
+    for label, entity in settings.shopping_lists.items():
+        try:
+            got = await state["ha"].service_response("todo", "get_items", {"entity_id": entity})
+        except Exception as err:  # noqa: BLE001
+            log.warning("lista %s non disponibile: %s", entity, err)
+            out.append({"name": label, "entity": entity, "items": [], "error": True})
+            continue
+        items = [{"uid": str(i.get("uid") or i.get("summary") or ""), "name": str(i.get("summary") or ""), "note": str(i.get("description") or ""),
+                  "done": i.get("status") == "completed"} for body in got.values() for i in body.get("items", [])]
+        out.append({"name": label, "entity": entity, "items": [i for i in items if i["uid"]][:300]})
+    return out
+
+
+class ShoppingCheckIn(BaseModel):
+    entity: str
+    uid: str = Field(min_length=1, max_length=300)
+    done: bool = True
+
+
 @app.get("/v1/shopping", dependencies=[Depends(auth)])
 async def shopping_list() -> dict:
-    return state["brain"].tools.shopping.page()
+    return {**state["brain"].tools.shopping.page(), "lists": await _grocery()}
+
+
+@app.post("/v1/shopping/check", dependencies=[Depends(auth)])
+async def shopping_check(body: ShoppingCheckIn) -> dict:
+    if body.entity not in settings.shopping_lists.values():
+        raise HTTPException(404, "lista sconosciuta")
+    try:
+        await state["ha"].call_service("todo", "update_item", {"entity_id": body.entity, "item": body.uid, "status": "completed" if body.done else "needs_action"})
+    except Exception as err:  # noqa: BLE001
+        log.warning("spunta su %s non riuscita: %s", body.entity, err)
+        raise HTTPException(502, "Home Assistant non ha accettato la spunta") from err
+    return {"ok": True}
 
 
 @app.get("/v1/shopping/{item_id}/image", dependencies=[Depends(auth)])

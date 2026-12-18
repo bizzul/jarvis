@@ -1051,6 +1051,7 @@
     }
     if (d.flirt_avatar !== undefined) avatarSet(!!d.flirt_avatar);
     if (d.avatar && avatar) avatar.do(d.avatar.action, d.avatar.view, d.avatar.wear);
+    if (d.open === '/shopping' && mine) { location.href = '/shopping'; return; }  // «mostrami la lista della spesa»: si apre solo sullo schermo che l'ha chiesto
     if (d.hush !== undefined) { quiet = !!d.hush; if (out) out.gain.setTargetAtTime(quiet ? 0.6 : 1, actx.currentTime, 0.2); }
     if (Array.isArray(d.timers)) {  // fotografia completa: toglie quelli che non esistono più
       const names = d.timers.map((t) => String(t.name || '').trim().toLowerCase());
