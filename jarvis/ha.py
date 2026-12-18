@@ -27,6 +27,7 @@ class HomeAssistant:
         self.token = token
         self.states: dict[str, dict] = {}
         self.entity_area: dict[str, str] = {}
+        self.area_aliases: dict[str, list[str]] = {}  # nome della stanza in HA → i suoi altri nomi (gli «alias» dati in HA)
         self.entity_entry: dict[str, tuple[str, str]] = {}  # entità -> (integrazione, id della sua configurazione)
         self.ignore: set[str] = set()  # sensori guasti da non riportare (li imposta il server)
         # L'auto dorme per risparmiare batteria: da addormentata non riceve comandi e i suoi valori sono vecchi
@@ -138,6 +139,7 @@ class HomeAssistant:
 
     def _load_areas(self, r: dict[int, Any]) -> None:
         areas = {a["area_id"]: a["name"] for a in r[1]}
+        self.area_aliases = {a["name"]: [str(x) for x in a.get("aliases") or []] for a in r[1]}
         dev_area = {d["id"]: d.get("area_id") for d in r[2]}
         self.entity_area = {}
         device = {e["entity_id"]: e.get("device_id") for e in r[3]}
@@ -225,6 +227,18 @@ class HomeAssistant:
             line += f" | {str(extra)[:700]}"
         return line
 
+    def rooms(self) -> str:
+        """Le stanze come si chiamano in Home Assistant, con gli altri nomi dati lì e quante luci hanno."""
+        lights: dict[str, int] = {}
+        for eid, room in self.entity_area.items():
+            if eid.startswith("light.") and str(self.states.get(eid, {}).get("state", "")) not in DEAD:
+                lights[room] = lights.get(room, 0) + 1
+        names = sorted(set(self.area_aliases) | set(self.entity_area.values()))
+        return "; ".join(n + (f" (anche: {', '.join(self.area_aliases[n])})" if self.area_aliases.get(n) else "") + f" [{lights.get(n, 0)} luci]" for n in names)
+
+    def _area_words(self, room: str) -> str:
+        return " ".join([room, *self.area_aliases.get(room, [])]).lower()
+
     def search(self, query: str = "", domain: str = "", area: str = "", state: str = "", limit: int = 60) -> list[str]:
         """Righe 'entity_id | nome | stanza | stato'. Le entità spente dalla rete (unavailable) restano
         fuori se non le si chiede con state; quelle con una stanza vengono prima."""
@@ -239,9 +253,9 @@ class HomeAssistant:
             if not state and value in DEAD:
                 continue
             ent_area = self.entity_area.get(eid, "")
-            if area and area.lower() not in ent_area.lower():
+            if area and area.lower() not in self._area_words(ent_area):
                 continue
-            hay = f"{eid} {s.get('attributes', {}).get('friendly_name', '')} {ent_area}".lower()
+            hay = f"{eid} {s.get('attributes', {}).get('friendly_name', '')} {self._area_words(ent_area)}".lower()
             if all(t in hay for t in tokens):
                 found.append(eid)
         found.sort(key=lambda e: (e not in self.entity_area, self.entity_area.get(e, ""), e))

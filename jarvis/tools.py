@@ -35,7 +35,11 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
 HOME_SEARCH = _tool(
     "home_search",
     "Cerca entità di casa per parole chiave (nome, entity_id, stanza). Restituisce righe "
-    "'entity_id | nome | stanza | stato'. Usalo prima di agire se non conosci l'entity_id esatto.",
+    "'entity_id | nome | stanza | stato'. Usalo prima di agire se non conosci l'entity_id esatto. "
+    "Per le luci (o altro) di una stanza usa il filtro area, non una parola come 'spot': i nomi delle stanze in casa sono in parte "
+    "in italiano e in parte in inglese, e la stessa stanza può comparire con due nomi; con area ti torna in fondo l'elenco delle stanze, "
+    "e se quella che hai cercato ha poche o nessuna luce riprova con l'altro nome. Guarda sempre la colonna stanza: non agire su "
+    "un'entità di un'altra stanza e non dire che una stanza è accesa perché lo è una luce che sta altrove.",
     {
         "query": {"type": "string", "description": "Parole chiave, es. 'luce cucina' o 'temperatura'. Vuoto = tutte."},
         "domain": {"type": "string", "description": "Filtro dominio opzionale: light, climate, cover, sensor, media_player..."},
@@ -1147,6 +1151,8 @@ class ToolBox:
 
     async def _home_search(self, query: str = "", domain: str = "", area: str = "", state: str = "") -> str:
         rows = self.ha.search(query, domain, area, state)
+        if area:  # i nomi delle stanze sono quelli di HA: senza l'elenco il modello cerca «soggiorno» e non trova «Living Room»
+            rows = [*rows, f"[stanze della casa: {self.ha.rooms()}]"]
         return "\n".join(rows) or "nessuna entità trovata"
 
     async def _home_get(self, entity_ids: list[str]) -> str:
